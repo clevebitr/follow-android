@@ -35,10 +35,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.StorageState
 import dev.follow.music.ui.theme.FollowRadius
@@ -61,22 +65,18 @@ fun SettingsScreen(
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var logVisible by remember { mutableStateOf(false) }
 
+    val topBar = rememberFollowTopBarState()
+
     Column(modifier = modifier.fillMaxSize()) {
-        Text(
-            text = "设置",
-            style = FollowTypeEmphasized.headlineLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp),
-        )
-        Text(
-            text = "缓存、日志与播放数据都在应用私有目录里",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp),
+        FollowTopBar(
+            title = "设置",
+            state = topBar,
         )
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBar.nestedScrollConnection),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
@@ -85,6 +85,10 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item {
+                FollowSectionCaption(text = "缓存、日志与播放数据都在应用私有目录里")
+            }
+
             item { SectionTitle("缓存占用") }
             items(storage.usages) { usage ->
                 UsageRow(

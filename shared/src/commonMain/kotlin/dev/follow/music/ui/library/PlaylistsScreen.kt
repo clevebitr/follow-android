@@ -35,11 +35,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
@@ -68,40 +72,32 @@ fun PlaylistsScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 20.dp, top = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "歌单",
-                    style = FollowTypeEmphasized.headlineLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "${playlists.size} 个自建列表",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    val topBar = rememberFollowTopBarState()
 
-            FilledTonalButton(onClick = { state.openPlaylistEditor() }) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("新建")
-            }
-        }
+    Column(modifier = modifier.fillMaxSize()) {
+        FollowTopBar(
+            title = "歌单",
+            state = topBar,
+            actions = {
+                IconButton(onClick = { state.openPlaylistEditor() }) {
+                    Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                }
+            },
+        )
 
         if (playlists.isEmpty()) {
+            FollowSectionCaption(
+                text = "0 个自建列表",
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
             EmptyPlaylists()
             return@Column
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBar.nestedScrollConnection),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 20.dp,
                 end = 20.dp,

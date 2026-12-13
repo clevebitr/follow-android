@@ -51,6 +51,10 @@ data class ListeningStats(
     val recent: List<RecentPlay> = emptyList(),
     /** 截至今天连续有收听记录的天数。 */
     val streakDays: Int = 0,
+    /** 热力图：按周对齐的最近十二周，每列七天，周一在首位，未来日期补零。 */
+    val heatmap: List<List<DailyListening>> = emptyList(),
+    /** 热力图窗口内的单日峰值，用于决定色阶。 */
+    val heatmapPeakMs: Long = 0L,
 ) {
     val isEmpty: Boolean get() = trackCount == 0
 
@@ -66,6 +70,7 @@ data class ListeningStats(
 private const val RECENT_LIMIT = 12
 private const val TOP_LIMIT = 5
 private const val DAILY_WINDOW = 7
+private const val HEATMAP_WEEKS = 12
 
 /** 聚合曲库与播放记录。nowMs 决定「今日」与最近七天的窗口。 */
 fun listeningStats(
@@ -93,6 +98,10 @@ fun listeningStats(
 
     val daily = dailySlots.map { startMs -> DailyListening(startMs, dailyTotals[startMs] ?: 0L) }
     val todayStart = dateStartMs(today, zone)
+
+    val heatmap = heatmapWeeks(today, zone) { date ->
+        dailyTotals[dateStartMs(date, zone)] ?: 0L
+    }
 
     val topArtists = tracks
         .groupBy { it.artist.ifBlank { "未知艺人" } }
@@ -128,7 +137,30 @@ fun listeningStats(
         topTracks = topTracks,
         recent = recent,
         streakDays = streakOf(history, today, zone),
+        heatmap = heatmap,
+        heatmapPeakMs = heatmap.flatten().maxOfOrNull { it.listenedMs } ?: 0L,
     )
+}
+
+/**
+ * 生成按周对齐的热力图。
+ *
+ * 最后一列是今天所在的自然周，周一位于首位；
+ * 本周尚未到来的日期留零值，保证每列都是七天，格子不会错位。
+ */
+private fun heatmapWeeks(
+    today: LocalDate,
+    zone: TimeZone,
+    listenedOn: (LocalDate) -> Long,
+): List<List<DailyListening>> {
+    val weekStart = today.minusDays(today.dayOfWeek.ordinal)
+    return (HEATMAP_WEEKS - 1 downTo 0).map { back ->
+        val columnStart = weekStart.minusDays(back * 7)
+        (0..6).map { offset ->
+            val date = columnStart.plusDays(offset)
+            DailyListening(dateStartMs(date, zone), listenedOn(date))
+        }
+    }
 }
 
 /** 连续天数：从今天往回数，遇到没有收听记录的日期即停。 */

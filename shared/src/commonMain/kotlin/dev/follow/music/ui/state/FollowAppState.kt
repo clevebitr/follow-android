@@ -81,6 +81,12 @@ data class MatchState(
     val message: String? = null,
 )
 
+/** 歌词偏移面板。 */
+data class OffsetPanelState(
+    val visible: Boolean = false,
+    val trackId: String? = null,
+)
+
 /** 歌单新建/重命名/加入选择。 */
 data class PlaylistDialogState(
     val visible: Boolean = false,
@@ -161,6 +167,9 @@ class FollowAppState(private val scope: CoroutineScope) {
         private set
 
     var playlistDialog by mutableStateOf(PlaylistDialogState())
+        private set
+
+    var offsetPanel by mutableStateOf(OffsetPanelState())
         private set
 
     var storage by mutableStateOf(StorageState())
@@ -291,6 +300,12 @@ class FollowAppState(private val scope: CoroutineScope) {
                     importState = ImportState.Failure(error.message ?: "音轨解析失败")
                 }
         }
+    }
+
+    /** 从曲库第一首开始，按曲库顺序播放。 */
+    fun playAll() {
+        val first = library.tracks.firstOrNull() ?: return
+        play(first, context = library.tracks.map { it.id })
     }
 
     fun playPlaylist(playlist: Playlist) {
@@ -559,6 +574,15 @@ class FollowAppState(private val scope: CoroutineScope) {
                     )
                 }
         }
+    }
+
+    fun openLyricOffsetPanel() {
+        val track = currentTrack(playback.value) ?: return
+        offsetPanel = OffsetPanelState(visible = true, trackId = track.id)
+    }
+
+    fun closeLyricOffsetPanel() {
+        offsetPanel = OffsetPanelState()
     }
 
     fun adjustLyricOffset(trackId: String, deltaMs: Long) {

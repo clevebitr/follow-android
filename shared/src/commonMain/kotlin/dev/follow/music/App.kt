@@ -2,21 +2,19 @@ package dev.follow.music
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,7 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +64,7 @@ import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
 import dev.follow.music.ui.library.PlaylistsScreen
 import dev.follow.music.ui.platform.PlatformBackHandler
+import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
 import dev.follow.music.ui.player.MetadataMatchSheet
 import dev.follow.music.ui.player.PlaylistPickerSheet
@@ -78,6 +78,7 @@ import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.DefaultSeedColor
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.FollowShapes
 import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.rememberArtworkSeedColor
 
@@ -128,7 +129,7 @@ fun App(
     }
 
     val overlayVisible = state.search.visible || state.edit.visible ||
-        state.match.visible || state.playlistDialog.visible
+        state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
 
     PlatformBackHandler(
         enabled = state.screen !is Screen.Library || overlayVisible,
@@ -136,6 +137,7 @@ fun App(
         when {
             state.search.visible -> state.closeLyricSearch()
             state.match.visible -> state.closeMatch()
+            state.offsetPanel.visible -> state.closeLyricOffsetPanel()
             state.edit.visible -> state.closeEditTrack()
             state.playlistDialog.visible -> state.closePlaylistDialog()
             else -> state.back()
@@ -158,16 +160,16 @@ fun App(
                                 dampingRatio = FollowMotion.SLOW_SPATIAL_DAMPING,
                                 stiffness = FollowMotion.SLOW_SPATIAL_STIFFNESS,
                             ),
-                        ) { it / 6 } + fadeIn(tween(durationMillis = 180))) togetherWith fadeOut(tween(durationMillis = 120))
+                        ) { it / 6 } + fadeIn(tween(durationMillis = 160))) togetherWith fadeOut(tween(durationMillis = 100))
                     } else {
-                        fadeIn(tween(durationMillis = 200)) togetherWith
+                        fadeIn(tween(durationMillis = 160)) togetherWith
                             (slideOutVertically(
                                 animationSpec = spring(
                                     dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
                                     stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
                                 ),
-                            ) { it / 6 } + fadeOut(tween(durationMillis = 160)))
-                    }.using(SizeTransform(clip = false))
+                            ) { it / 6 } + fadeOut(tween(durationMillis = 120)))
+                    }
                 },
                 label = "player",
             ) { isPlayer ->
@@ -187,6 +189,7 @@ fun App(
             LyricSearchSheet(state = state)
             MetadataMatchSheet(match = state.match, state = state)
             TrackEditDialog(edit = state.edit, state = state)
+            LyricOffsetSheet(state = state)
             PlaylistPickerSheet(dialog = state.playlistDialog, state = state)
             PlaylistNameDialog(
                 dialog = state.playlistDialog,
@@ -276,19 +279,17 @@ private fun MainShell(
             // 播放页不属于分区，过渡期间退出的分区不能被换成播放页。
             targetState = activeScreen,
             transitionSpec = {
+                // 分区切换只做淡入淡出加一点点横移：整屏内容做尺寸动画会逐帧重排，必然掉帧。
                 val forward = tabIndexOf(targetState) >= tabIndexOf(initialState)
                 val enter = slideInHorizontally(
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = FollowMotion.DEFAULT_SPATIAL_STIFFNESS),
-                ) { full -> if (forward) full / 8 else -full / 8 } + fadeIn(tween(160))
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
+                ) { full -> if (forward) full / 16 else -full / 16 } + fadeIn(tween(120))
 
                 val exit = slideOutHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS,
-                    ),
-                ) { full -> if (forward) -full / 10 else full / 10 } + fadeOut(tween(120))
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
+                ) { full -> if (forward) -full / 24 else full / 24 } + fadeOut(tween(90))
 
-                (enter togetherWith exit).using(SizeTransform(clip = true))
+                enter togetherWith exit
             },
             label = "tab",
             modifier = Modifier
@@ -381,8 +382,8 @@ private fun MiniPlayer(
 /**
  * 悬浮胶囊导航。
  *
- * 选中项展开成图标加文字的胶囊，未选中只留图标；
- * 展开宽度由内容决定，因此用 AnimatedVisibility 而不是固定宽度动画。
+ * 四个入口平分宽度、图标在上文字在下，选中只换颜色与底色：
+ * 不做宽度动画，切换时不会把相邻项挤开，也不会逐帧重排整条导航。
  */
 @Composable
 private fun FloatingNavBar(
@@ -409,15 +410,15 @@ private fun FloatingNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, entry ->
-                NavCapsuleItem(
+                NavItem(
                     entry = entry,
                     selected = index == currentIndex,
                     onClick = { onSelect(entry.screen) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -431,61 +432,53 @@ private data class NavEntry(
 )
 
 @Composable
-private fun NavCapsuleItem(
+private fun NavItem(
     entry: NavEntry,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.96f,
-        animationSpec = spring(
-            dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
-            stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
-        ),
-        label = "nav-scale",
-    )
-
-    Surface(
-        onClick = onClick,
-        shape = CapsuleShape,
-        color = if (selected) {
+    val container by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             Color.Transparent
         },
-        contentColor = if (selected) {
+        animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+        label = "nav-container",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.onSecondaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = Modifier.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        },
+        animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+        label = "nav-content",
+    )
+
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clip(FollowShapes.extraLarge)
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = entry.icon,
-                contentDescription = entry.label,
-                modifier = Modifier.size(if (selected) 22.dp else 24.dp),
-            )
-            AnimatedVisibility(
-                visible = selected,
-                enter = fadeIn(tween(140)) + slideInHorizontally { it / 2 } + scaleIn(initialScale = 0.9f),
-                exit = fadeOut(tween(90)) + scaleOut(targetScale = 0.9f),
-            ) {
-                Row {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        Icon(
+            imageVector = entry.icon,
+            contentDescription = entry.label,
+            tint = content,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = entry.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            maxLines = 1,
+        )
     }
 }

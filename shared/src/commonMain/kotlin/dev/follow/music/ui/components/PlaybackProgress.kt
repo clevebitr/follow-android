@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
@@ -59,21 +60,33 @@ fun ProgressLine(
     }
 }
 
-/** 秒级刷新的位置文本；只更新这一个标签，不牵动整条控制区。 */
+/**
+ * 位置文本。
+ *
+ * 只在整秒边界刷新，并强制等宽数字：否则「1:09 → 1:10」会让整行时间左右抖动，
+ * 与秒表一样的跳动感比数字本身跳动更显眼。
+ */
 @Composable
 fun PositionText(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     style: TextStyle = MaterialTheme.typography.labelSmall,
+    textAlign: TextAlign? = null,
 ) {
     val position by produceState(0L) {
         while (true) {
             value = Playback.controller.progress.value.positionMs
-            delay(POSITION_LABEL_INTERVAL_MS)
+            delay(POSITION_LABEL_INTERVAL_MS - (value % POSITION_LABEL_INTERVAL_MS))
         }
     }
 
-    Text(text = formatDuration(position), style = style, color = color, modifier = modifier)
+    Text(
+        text = formatDuration(position),
+        style = style.copy(fontFeatureSettings = style.fontFeatureSettings ?: "tnum"),
+        color = color,
+        textAlign = textAlign,
+        modifier = modifier,
+    )
 }
 
 /** 播放页的进度条。拖动期间以本地值为准，松手后才写回播放器。 */
@@ -106,4 +119,4 @@ fun PlaybackSlider(
     )
 }
 
-private const val POSITION_LABEL_INTERVAL_MS = 500L
+private const val POSITION_LABEL_INTERVAL_MS = 1_000L

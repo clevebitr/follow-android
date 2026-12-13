@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -47,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +61,9 @@ import dev.follow.music.core.RecentPlay
 import dev.follow.music.core.Track
 import dev.follow.music.core.TrackListening
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
@@ -79,20 +85,13 @@ fun StatsWall(
 ) {
     val stats = remember(state.library.tracks, state.library.history) { state.stats() }
     val gridState = rememberLazyStaggeredGridState()
+    val topBar = rememberFollowTopBarState()
 
     Column(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(start = 24.dp, end = 20.dp, top = 20.dp)) {
-            Text(
-                text = "统计",
-                style = FollowTypeEmphasized.headlineLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = if (stats.isEmpty) "还没有可以统计的数据" else "共 ${stats.trackCount} 首 · ${stats.totalPlayCount} 次播放",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        FollowTopBar(
+            title = "统计",
+            state = topBar,
+        )
 
         if (stats.isEmpty) {
             EmptyStats()
@@ -102,11 +101,20 @@ fun StatsWall(
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Fixed(2),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBar.nestedScrollConnection),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
             verticalItemSpacing = 10.dp,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(span = StaggeredGridItemSpan.FullLine) {
+                FollowSectionCaption(
+                    text = "共 ${stats.trackCount} 首 · ${stats.totalPlayCount} 次播放",
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+
             item(span = StaggeredGridItemSpan.FullLine) {
                 TodayHero(stats = stats)
             }
@@ -131,6 +139,10 @@ fun StatsWall(
 
             item(span = StaggeredGridItemSpan.FullLine) {
                 WeeklyCard(daily = stats.daily)
+            }
+
+            item(span = StaggeredGridItemSpan.FullLine) {
+                HeatmapCard(heatmap = stats.heatmap)
             }
 
             if (stats.topArtists.isNotEmpty()) {
@@ -572,6 +584,132 @@ private fun EmptyStats() {
     }
 }
 
+/**
+ * 收听热力图：十二周 × 七天，格子按当日收听时长分五档着色。
+ *
+ * 色阶取绝对分钟数而不是相对峰值，否则刚用两天时满屏都是最亮格。
+ * 网格用一次绘制完成，八十四格不产生八十四次布局。
+ */
+@Composable
+private fun HeatmapCard(heatmap: List<List<DailyListening>>) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "收听热力图",
+                    style = FollowTypeEmphasized.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${heatmap.size} 周",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            val colors = heatmapColors()
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(HEATMAP_ASPECT_RATIO),
+            ) {
+                if (heatmap.isEmpty()) return@Canvas
+                val columns = heatmap.size
+                val rows = 7
+                val gap = 3.dp.toPx()
+                val cell = minOf(
+                    (size.width - gap * (columns - 1)) / columns,
+                    (size.height - gap * (rows - 1)) / rows,
+                )
+                if (cell <= 0f) return@Canvas
+
+                val gridWidth = cell * columns + gap * (columns - 1)
+                val gridHeight = cell * rows + gap * (rows - 1)
+                val left = (size.width - gridWidth) / 2f
+                val top = (size.height - gridHeight) / 2f
+                val radius = CornerRadius(cell * 0.24f)
+
+                heatmap.forEachIndexed { column, week ->
+                    week.forEachIndexed { row, day ->
+                        val level = heatLevel(day.listenedMs)
+                        drawRoundRect(
+                            color = colors[level],
+                            topLeft = Offset(left + column * (cell + gap), top + row * (cell + gap)),
+                            size = Size(cell, cell),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "少",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    heatmapColors().forEach { color ->
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(color),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "多",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "每格一天",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 五档色阶：零值用容器色，其余逐档加深，最高档用主色。 */
+@Composable
+private fun heatmapColors(): List<Color> {
+    val primary = MaterialTheme.colorScheme.primary
+    return listOf(
+        MaterialTheme.colorScheme.surfaceContainerHighest,
+        primary.copy(alpha = 0.22f),
+        primary.copy(alpha = 0.42f),
+        primary.copy(alpha = 0.68f),
+        primary,
+    )
+}
+
+/** 按当日收听分钟数分档，十分钟以下都算最浅一档。 */
+private fun heatLevel(listenedMs: Long): Int {
+    val minutes = listenedMs / 60_000L
+    return when {
+        minutes <= 0L -> 0
+        minutes < 10L -> 1
+        minutes < 30L -> 2
+        minutes < 60L -> 3
+        else -> 4
+    }
+}
+
 /** 入场时把条形与柱状图从零长到目标值，避免整屏数据一次性弹出。 */
 @Composable
 private fun rememberEntrance(): State<Float> {
@@ -626,3 +764,6 @@ private fun formatRelative(startedAtMs: Long): String {
 private fun nowMillis(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
 private const val MAX_BAR_HEIGHT_DP = 84
+
+/** 热力图区高宽比：十二列七行加间隙后的近似值，留白由绘制时居中处理。 */
+private const val HEATMAP_ASPECT_RATIO = 1.9f

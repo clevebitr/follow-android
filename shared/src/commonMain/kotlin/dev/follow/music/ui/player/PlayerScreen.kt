@@ -1,8 +1,10 @@
 package dev.follow.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -50,11 +55,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +85,7 @@ import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import kotlinx.coroutines.launch
 
 /** 播放页的两个视图：歌词与歌曲信息。 */
 private enum class PlayerTab(val label: String) {
@@ -88,8 +96,8 @@ private enum class PlayerTab(val label: String) {
 /**
  * 播放页：歌词为主体，控制条压在底部，右侧可切到歌曲信息。
  *
- * 背景用封面自身放大模糊再加主题色遮罩，歌词因此始终有稳定对比度；
- * 信息视图承担 Apple Music 里「点开正在播放」的职责：看封面、看来源、改元数据。
+ * 两个视图放在横向分页里，左右滑动与点标题都能切换；
+ * 背景用封面自身放大模糊再加主题色遮罩，歌词因此始终有稳定对比度。
  *
  * 这里的组合只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
  */
@@ -104,10 +112,12 @@ fun PlayerScreen(
 
     val background = MaterialTheme.colorScheme.surface
 
-    var tab by remember { mutableStateOf(PlayerTab.Lyrics) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(pageCount = { PlayerTab.entries.size })
+    val scope = rememberCoroutineScope()
+    val currentTab = PlayerTab.entries[pagerState.currentPage]
 
     val durationMs = playback.durationMs
     val lyricOffset = track?.lyricOffsetMs ?: 0L
@@ -124,7 +134,7 @@ fun PlayerScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(64.dp),
+                    .blur(56.dp),
             )
         }
 
@@ -144,7 +154,10 @@ fun PlayerScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                TabSwitcher(tab = tab, onChange = { tab = it })
+                TabSwitcher(
+                    current = currentTab,
+                    onSelect = { target -> scope.launch { pagerState.animateScrollToPage(target.ordinal) } },
+                )
 
                 Spacer(Modifier.weight(1f))
 
@@ -162,37 +175,44 @@ fun PlayerScreen(
                 }
             }
 
-            Box(
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 24.dp),
-            ) {
-                when (tab) {
-                    PlayerTab.Lyrics -> AppleMusicLyrics(
-                        lines = lyrics?.lines.orEmpty(),
-                        position = {
-                            if (scrubState.value) {
-                                (durationMs * scrubFractionState.value).toLong() - lyricOffset
-                            } else {
-                                Playback.controller.progress.value.positionMs - lyricOffset
-                            }
-                        },
-                        isPlaying = playback.isPlaying && !scrubbing,
-                        onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
-                        style = LyricStyle.Default,
-                        litColor = Color.White,
-                        baseColor = Color.White,
-                        emptyContent = {
-                            LyricPlaceholder(
-                                loadState = state.lyricState,
-                                onSearch = { state.openLyricSearch() },
-                                onReload = { track?.let { state.loadLyrics(it) } },
-                            )
-                        },
-                    )
+                    .weight(1f),
+                verticalAlignment = Alignment.Top,
+            ) { page ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                ) {
+                    when (PlayerTab.entries[page]) {
+                        PlayerTab.Lyrics -> AppleMusicLyrics(
+                            lines = lyrics?.lines.orEmpty(),
+                            position = {
+                                if (scrubState.value) {
+                                    (durationMs * scrubFractionState.value).toLong() - lyricOffset
+                                } else {
+                                    Playback.controller.progress.value.positionMs - lyricOffset
+                                }
+                            },
+                            isPlaying = playback.isPlaying && !scrubbing,
+                            onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
+                            style = LyricStyle.Default,
+                            litColor = Color.White,
+                            baseColor = Color.White,
+                            emptyContent = {
+                                LyricPlaceholder(
+                                    loadState = state.lyricState,
+                                    onSearch = { state.openLyricSearch() },
+                                    onReload = { track?.let { state.loadLyrics(it) } },
+                                )
+                            },
+                        )
 
-                    PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
+                        PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
+                    }
                 }
             }
 
@@ -218,37 +238,57 @@ fun PlayerScreen(
     }
 }
 
-/** 歌词 / 信息的切换胶囊，选中块用弹簧换色，不做整条滑动。 */
+// 两个视图放分页里，切换器用固定宽度与颜色过渡，不加底衬
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的两个视图与偏移面板
+/**
+ * 歌词 / 信息的切换。
+ *
+ * 不加底衬：两个标签占固定宽度，选中项只换颜色并长出一条短横线，
+ * 既不会因为背景色块显得重，也不会在切换时挤动相邻控件。
+ */
 @Composable
 private fun TabSwitcher(
-    tab: PlayerTab,
-    onChange: (PlayerTab) -> Unit,
+    current: PlayerTab,
+    onSelect: (PlayerTab) -> Unit,
 ) {
-    Surface(
-        shape = CapsuleShape,
-        color = Color.White.copy(alpha = 0.10f),
-    ) {
-        Row(modifier = Modifier.padding(3.dp)) {
-            PlayerTab.entries.forEach { entry ->
-                val selected = entry == tab
-                val container by animateColorAsState(
-                    targetValue = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
-                    label = "tab-container",
-                )
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        PlayerTab.entries.forEach { entry ->
+            val selected = entry == current
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
+                animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+                label = "tab-color",
+            )
+            val indicatorWidth by animateDpAsState(
+                targetValue = if (selected) 16.dp else 0.dp,
+                animationSpec = spring(
+                    dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
+                    stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
+                ),
+                label = "tab-indicator",
+            )
 
-                Surface(
-                    onClick = { onChange(entry) },
-                    shape = CapsuleShape,
-                    color = container,
-                    contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-                ) {
-                    Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                    )
-                }
+            Column(
+                modifier = Modifier
+                    .width(52.dp)
+                    .clip(RoundedCornerShape(FollowRadius.medium))
+                    .clickable { onSelect(entry) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = entry.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .width(indicatorWidth)
+                        .height(2.dp)
+                        .clip(CapsuleShape)
+                        .background(Color.White),
+                )
             }
         }
     }
@@ -312,7 +352,7 @@ private fun TrackInfoPanel(
         InfoLine("曲目编号", track?.bvid ?: "—")
         InfoLine("歌词来源", state.lyrics?.sourceLabel?.ifBlank { "—" } ?: "—")
         InfoLine("元数据来源", track?.metadataSource ?: "哔哩哔哩")
-        InfoLine("歌词偏移", "${track?.lyricOffsetMs ?: 0L} ms")
+        InfoLine("歌词偏移", formatOffsetLabel(track?.lyricOffsetMs ?: 0L))
 
         Spacer(Modifier.height(18.dp))
 
@@ -328,6 +368,16 @@ private fun TrackInfoPanel(
                     Spacer(Modifier.width(6.dp))
                     Text("匹配元数据")
                 }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (track != null) {
+            FilledTonalButton(onClick = { state.openLyricOffsetPanel() }) {
+                Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("调整歌词偏移")
             }
         }
 
@@ -411,7 +461,11 @@ private fun Controls(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PositionText(color = Color.White.copy(alpha = 0.7f))
+                PositionText(
+                    color = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.width(40.dp),
+                    textAlign = TextAlign.End,
+                )
 
                 PlaybackSlider(
                     durationMs = durationMs,
@@ -427,8 +481,12 @@ private fun Controls(
 
                 Text(
                     text = formatDuration(durationMs),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = Color.White.copy(alpha = 0.7f),
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(40.dp),
                 )
             }
 
@@ -590,26 +648,16 @@ private fun PlayerMenu(
             },
         )
         DropdownMenuItem(
-            text = { Text("歌词提前 0.25 秒") },
-            onClick = {
-                track?.let { state.adjustLyricOffset(it.id, -250L) }
-                onDismiss()
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("歌词偏移…")
+                }
             },
-            enabled = track != null,
-        )
-        DropdownMenuItem(
-            text = { Text("歌词延后 0.25 秒") },
             onClick = {
-                track?.let { state.adjustLyricOffset(it.id, 250L) }
                 onDismiss()
-            },
-            enabled = track != null,
-        )
-        DropdownMenuItem(
-            text = { Text("重置歌词偏移") },
-            onClick = {
-                track?.let { state.resetLyricOffset(it.id) }
-                onDismiss()
+                state.openLyricOffsetPanel()
             },
             enabled = track != null,
         )
@@ -644,6 +692,22 @@ private fun PlayerMenu(
             enabled = track != null,
         )
     }
+}
+
+/** 偏移量的统一写法：正数前加加号，单位用毫秒与秒各给一次。 */
+internal fun formatOffsetLabel(offsetMs: Long): String {
+    if (offsetMs == 0L) return "0 ms"
+    val sign = if (offsetMs > 0) "+" else "−"
+    val absolute = kotlin.math.abs(offsetMs)
+    val seconds = absolute / 1000.0
+    return "$sign${formatSeconds(seconds)} 秒（$sign$absolute ms）"
+}
+
+private fun formatSeconds(seconds: Double): String {
+    val rounded = kotlin.math.round(seconds * 100.0) / 100.0
+    val whole = rounded.toInt()
+    val fraction = ((rounded - whole) * 100).toInt()
+    return if (fraction == 0) "$whole" else "$whole.${fraction.toString().padStart(2, '0')}"
 }
 
 /** 供其他页面复用的空歌词提示行数统计。 */

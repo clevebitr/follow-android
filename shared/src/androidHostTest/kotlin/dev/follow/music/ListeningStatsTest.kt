@@ -83,6 +83,22 @@ class ListeningStatsTest {
     }
 
     @Test
+    fun 热力图按十二周对齐且末列是本周() {
+        val tracks = listOf(track("t1"))
+        val history = listOf(
+            record("t1", "2026-01-02T09:00:00+08:00", listenedMs = 60_000L),
+        )
+
+        val stats = listeningStats(tracks, history, ms("2026-01-02T10:00:00+08:00"), zone)
+
+        assertEquals(12, stats.heatmap.size)
+        assertTrue(stats.heatmap.all { it.size == 7 })
+        // 2026-01-02 是周五，本周从 12-29 周一开始，今天落在第五格。
+        assertEquals(60_000L, stats.heatmap.last()[4].listenedMs)
+        assertEquals(0L, stats.heatmap.last()[5].listenedMs)
+    }
+
+    @Test
     fun 空曲库返回空统计() {
         val stats = listeningStats(emptyList(), emptyList(), ms("2026-01-02T10:00:00+08:00"), zone)
 

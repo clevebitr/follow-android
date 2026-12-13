@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.palette.graphics.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -34,8 +36,10 @@ actual fun rememberArtworkSeedColor(url: String?, fallback: Color): Color {
             (result as? SuccessResult)?.image?.toBitmap()
         }.getOrNull() ?: return@LaunchedEffect
 
-        val palette = runCatching { Palette.from(bitmap).generate() }.getOrNull()
-            ?: return@LaunchedEffect
+        // 调色板要遍历整张位图，放后台算，避免换曲时卡住播放页的入场动画。
+        val palette = withContext(Dispatchers.Default) {
+            runCatching { Palette.from(bitmap).generate() }.getOrNull()
+        } ?: return@LaunchedEffect
 
         val picked = palette.vibrantSwatch
             ?: palette.dominantSwatch
