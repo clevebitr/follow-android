@@ -8,7 +8,12 @@ import dev.follow.music.net.FollowJson
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -34,6 +39,8 @@ data class LyricCandidate(
  * 两家都是网页端私有接口，只用来读取用户本来就能看到的歌词文本，不涉及音频流。
  * 接口随时可能调整，因此每个源都独立失败、互不影响，取不到时由上层换源。
  */
+// QQ 搜索带 new_json 时字段名与老接口不同，两套都要认
+// agents see: .agents/memories/codes/lyrics-LyricSources.md#qq-搜索的两套字段名
 // 两家的返回格式与参数要求截然不同，逐家独立失败
 // agents see: .agents/memories/codes/lyrics-LyricSources.md#两家歌词源的实际差异
 interface LyricProvider {
@@ -163,7 +170,12 @@ object NeteaseProvider : LyricProvider {
     }
 }
 
-/** QQ 音乐：只有整行 LRC，作为网易云缺词或时长不匹配时的备选。 */
+/**
+ * QQ 音乐：只有整行 LRC，作为网易云缺词或时长不匹配时的备选。
+ *
+ * 搜索接口带 `new_json=1` 时字段名与老接口不同（`mid` / `name` / `album.*`），
+ * 两种都要认，否则候选条目会带着空 id 与空标题进列表，取词时一律变成「没有歌词」。
+ */
 object QqMusicProvider : LyricProvider {
     override val id: String = "qq"
     override val displayName: String = "QQ 音乐"
@@ -181,19 +193,37 @@ object QqMusicProvider : LyricProvider {
 
     @Serializable
     private data class Song(
+        val mid: String = "",
         val songmid: String = "",
+        val name: String = "",
         val songname: String = "",
-        val albumname: String = "",
-        val albummid: String = "",
         val interval: Long = 0,
         val singer: List<Singer> = emptyList(),
+        val album: Album? = null,
+        val albumname: String = "",
+        val albummid: String = "",
     )
 
     @Serializable
     private data class Singer(val name: String = "")
 
     @Serializable
+    private data class Album(val mid: String = "", val name: String = "")
+
+    @Serializable
     private data class LyricRoot(
+        val lyric: String = "",
+        val trans: String = "",
+    )
+
+    @Serializable
+    private data class MusicuRoot(val req: MusicuReq? = null)
+
+    @Serializable
+    private data class MusicuReq(val data: MusicuLyric? = null)
+
+    @Serializable
+    private data class MusicuLyric(
         val lyric: String = "",
         val trans: String = "",
     )
@@ -209,38 +239,113 @@ object QqMusicProvider : LyricProvider {
             parameter("new_json", 1)
         }.bodyAsText()
 
-        val root = runCatching { FollowJson.decodeFromString<SearchRoot>(body) }.getOrNull()
-        return root?.data?.song?.list.orEmpty().map { song ->
+        return parseSearch(body)
+    }
+
+    /** 拆出来便于离线测试：两种字段名、缺 id 或缺标题的条目都在这里处理掉。 */
+    internal fun parseSearch(body: String): List<LyricCandidate> {
+        val root = runCatching { FollowJson.decodeFromString<SearchRoot>(stripWrapper(body)) }.getOrNull()
+            ?: return emptyList()
+
+        return root.data?.song?.list.orEmpty().mapNotNull { song ->
+            val songMid = song.mid.ifBlank { song.songmid }
+            val title = song.name.ifBlank { song.songname }
+            // 没有 mid 就没法取词，没有歌名就没法参与匹配，直接丢弃。
+            if (songMid.isBlank() || title.isBlank()) return@mapNotNull null
+
+            val albumMid = song.album?.mid?.takeIf { it.isNotBlank() } ?: song.albummid
             LyricCandidate(
                 provider = id,
-                id = song.songmid,
-                title = song.songname,
-                artist = song.singer.joinToString("/") { it.name },
-                durationMs = song.interval * 1000,
-                album = song.albumname,
-                coverUrl = if (song.albummid.isBlank()) "" else
-                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000${song.albummid}.jpg",
+                id = songMid,
+                title = title,
+                artist = song.singer.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
+                    .joinToString("/"),
+                durationMs = (song.interval * 1000L).coerceAtLeast(0L),
+                album = song.album?.name ?: song.albumname,
+                coverUrl = if (albumMid.isBlank()) {
+                    ""
+                } else {
+                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg"
+                },
             )
         }
     }
 
     override suspend fun fetch(candidate: LyricCandidate): LyricDocument? {
-        val body = FollowHttp.get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg") {
-            header("Referer", REFERER)
-            parameter("songmid", candidate.id)
-            parameter("format", "json")
-            parameter("nobase64", 1)
-        }.bodyAsText()
+        if (candidate.id.isBlank()) return null
 
-        val root = runCatching { FollowJson.decodeFromString<LyricRoot>(body) }.getOrNull() ?: return null
-        val lyric = unescapeHtml(root.lyric)
-        if (lyric.isBlank()) return null
+        // 老接口给明文 LRC，新接口给 base64；老接口失效时还有一条退路。
+        val source = fetchPlainLyric(candidate.id) ?: fetchMusicuLyric(candidate.id) ?: return null
+        val (lyricText, translationText) = source
 
-        val parsed = LrcParser.parse(lyric, "QQ 音乐")
-        val translation = LrcParser.parseTranslation(unescapeHtml(root.trans))
+        val parsed = LrcParser.parse(unescapeHtml(lyricText), "QQ 音乐")
+        if (parsed.lines.isEmpty()) return null
+
+        val translation = LrcParser.parseTranslation(unescapeHtml(translationText))
         if (translation.isEmpty()) return parsed
 
         return parsed.copy(lines = LrcParser.attachTranslation(parsed.lines, translation))
+    }
+
+    private suspend fun fetchPlainLyric(songMid: String): Pair<String, String>? {
+        val body = runCatching {
+            FollowHttp.get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg") {
+                header("Referer", REFERER)
+                parameter("songmid", songMid)
+                parameter("format", "json")
+                parameter("nobase64", 1)
+                parameter("g_tk", 5381)
+            }.bodyAsText()
+        }.getOrNull() ?: return null
+
+        val root = runCatching { FollowJson.decodeFromString<LyricRoot>(stripWrapper(body)) }.getOrNull()
+            ?: return null
+        val lyric = decodeIfBase64(root.lyric)
+        if (lyric.isBlank()) return null
+
+        return lyric to decodeIfBase64(root.trans)
+    }
+
+    private suspend fun fetchMusicuLyric(songMid: String): Pair<String, String>? {
+        // u.y.qq.com 只吃 POST + JSON 体，参数名是 songMID 而不是 songmid。
+        val payload = """
+            {"comm":{"ct":24,"cv":0},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$songMid","songID":0}}}
+        """.trimIndent()
+
+        val body = runCatching {
+            FollowHttp.post("https://u.y.qq.com/cgi-bin/musicu.fcg") {
+                header("Referer", REFERER)
+                header("Origin", "https://y.qq.com")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }.bodyAsText()
+        }.getOrNull() ?: return null
+
+        val root = runCatching { FollowJson.decodeFromString<MusicuRoot>(stripWrapper(body)) }.getOrNull()
+            ?: return null
+        val data = root.req?.data ?: return null
+
+        val lyric = decodeIfBase64(data.lyric)
+        if (lyric.isBlank()) return null
+
+        return lyric to decodeIfBase64(data.trans)
+    }
+
+    /** 接口偶尔会套一层 JSONP 回调，把首尾的包裹剥掉再交给序列化。 */
+    private fun stripWrapper(body: String): String {
+        val start = body.indexOf('{')
+        val end = body.lastIndexOf('}')
+        return if (start >= 0 && end > start) body.substring(start, end + 1) else body
+    }
+
+    /** 明文 LRC 以 `[` 开头；不是的话按 base64 再解一次，解不出来就原样返回。 */
+    private fun decodeIfBase64(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("[")) return trimmed
+
+        val compact = trimmed.filterNot { it.isWhitespace() }
+        val decoded = runCatching { Base64.decode(compact).decodeToString() }.getOrNull() ?: return trimmed
+        return if (decoded.contains('[')) decoded else trimmed
     }
 
     private fun unescapeHtml(text: String): String {

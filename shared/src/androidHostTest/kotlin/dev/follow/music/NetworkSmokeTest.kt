@@ -2,6 +2,7 @@ package dev.follow.music
 
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.lyrics.NeteaseProvider
+import dev.follow.music.lyrics.QqMusicProvider
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -33,6 +34,23 @@ class NetworkSmokeTest {
         println("non-video message: " + message)
 
         assertTrue(message != null && message.contains("动态"))
+    }
+
+    @Test
+    fun qq_search_and_lyric_work() = runBlocking {
+        if (!enabled) return@runBlocking
+
+        val candidates = QqMusicProvider.search("晴天 周杰伦")
+        println("qq candidates: " + candidates.take(3))
+        assertTrue(candidates.isNotEmpty(), "QQ 搜索没有结果")
+        assertTrue(candidates.all { it.id.isNotBlank() }, "QQ 候选出现空 id")
+        assertTrue(candidates.first().title.isNotBlank(), "QQ 候选标题为空")
+
+        val document = QqMusicProvider.fetch(candidates.first())
+        println("qq lyric lines=" + document?.lines?.size)
+        println("qq first lines=" + document?.lines?.take(3)?.map { it.text })
+
+        assertTrue(document != null && document.lines.size > 4, "QQ 歌词没有取到")
     }
 
     @Test
