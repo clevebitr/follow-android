@@ -3,7 +3,7 @@
 把「一条哔哩哔哩链接 + 一屏歌词」搬到手机上的播放器。
 界面遵循 Material 3 Expressive，歌词页以 Apple Music 的逐字效果为验收标准。
 
-![status](https://img.shields.io/badge/build-assembleDebug%20passing-brightgreen)
+> 截图为桌面版 Follow 的设计参考，Android 版的歌词页与歌曲墙按同一套视觉规则重做了。
 
 ## 能做什么
 
