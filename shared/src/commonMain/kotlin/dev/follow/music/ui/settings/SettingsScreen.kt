@@ -2,31 +2,30 @@ package dev.follow.music.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,24 +34,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.platform.StorageUsage
 import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.ListSection
+import dev.follow.music.ui.components.ListSectionContent
+import dev.follow.music.ui.components.ListSectionDivider
+import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.StorageState
-import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 设置页：缓存、日志与文件系统。
+ * 设置页：缓存、文件位置、日志与播放数据。
  *
+ * 版面按「分组卡片 + 标准条目」组织：每组一张卡片，组内条目同构，
+ * 条目之间用缩进分隔线切开，不再是一堆各自带背景的小卡片。
  * 只暴露能被用户理解的三个动作——看占用、清缓存、看日志；
- * 路径直接给出绝对地址，方便用户自己用文件管理器核对。
+ * 路径直接给出绝对地址并可一键复制，方便用文件管理器核对。
  */
 @Composable
 fun SettingsScreen(
@@ -62,8 +68,10 @@ fun SettingsScreen(
 ) {
     LaunchedEffect(Unit) { state.refreshStorage() }
 
+    val clipboard = LocalClipboardManager.current
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var logVisible by remember { mutableStateOf(false) }
+    var copiedPath by remember { mutableStateOf<String?>(null) }
 
     val topBar = rememberFollowTopBarState()
 
@@ -77,124 +85,90 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 16.dp,
-                bottom = 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item {
-                FollowSectionCaption(text = "缓存、日志与播放数据都在应用私有目录里")
-            }
-
-            item { SectionTitle("缓存占用") }
-            items(storage.usages) { usage ->
-                UsageRow(
-                    label = usage.label,
-                    detail = usage.detail,
-                    value = formatBytes(usage.bytes),
+                FollowSectionCaption(
+                    text = "缓存、日志与播放数据都在应用私有目录里",
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalButton(onClick = { state.clearMediaCaches() }) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("清理歌词与封面")
-                    }
-                    OutlinedButton(onClick = { state.clearImageCache() }) {
-                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("只清封面")
-                    }
-                }
-            }
+            item { StorageGroup(storage = storage, onClearAll = { state.clearMediaCaches() }, onClearImages = { state.clearImageCache() }) }
 
-            storage.message?.let { message ->
-                item {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+            item {
+                ListSection("文件位置") {
+                    PathItem(
+                        title = "应用数据目录",
+                        path = storage.rootPath,
+                        icon = Icons.Rounded.Folder,
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(storage.rootPath))
+                            copiedPath = storage.rootPath
+                        },
+                    )
+                    ListSectionDivider()
+                    PathItem(
+                        title = "运行日志",
+                        path = storage.logPath,
+                        icon = Icons.Rounded.Description,
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(storage.logPath))
+                            copiedPath = storage.logPath
+                        },
                     )
                 }
             }
 
-            item { SectionTitle("文件位置") }
             item {
-                PathCard(
-                    title = "应用数据目录",
-                    path = storage.rootPath,
-                    icon = Icons.Rounded.Folder,
-                )
-            }
-            item {
-                PathCard(
-                    title = "运行日志",
-                    path = storage.logPath,
-                    icon = Icons.Rounded.Description,
-                )
-            }
-
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { logVisible = true }) {
-                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("查看日志")
-                    }
-                    OutlinedButton(onClick = { state.clearLogs() }) {
-                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("清空日志")
-                    }
+                ListSection("运行日志") {
+                    ListSectionItem(
+                        title = "查看日志",
+                        detail = "最近一次运行到最后的关键节点",
+                        icon = Icons.Rounded.Description,
+                        onClick = { logVisible = true },
+                    )
+                    ListSectionDivider()
+                    ListSectionItem(
+                        title = "清空日志",
+                        icon = Icons.Rounded.Build,
+                        onClick = { state.clearLogs() },
+                    )
                 }
             }
 
-            item { SectionTitle("播放与数据") }
             item {
-                ActionRow(
-                    title = "清空续播位置",
-                    detail = "下次播放每首歌都从头开始",
-                    icon = Icons.Rounded.RestartAlt,
-                    onClick = { state.clearPlaybackProgress() },
-                )
-            }
-            item {
-                ActionRow(
-                    title = "清空曲库与歌单",
-                    detail = "只删应用内的数据，不影响哔哩哔哩上的内容",
-                    icon = Icons.Rounded.DeleteSweep,
-                    onClick = { confirmClearLibrary = true },
-                )
-            }
-
-            item { SectionTitle("关于") }
-            item {
-                Surface(
-                    shape = RoundedCornerShape(FollowRadius.large),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Follow 0.2.0",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
-                                "播放内容由使用者自行指定，版权归各自权利人所有。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                ListSection("播放与数据") {
+                    ListSectionItem(
+                        title = "清空续播位置",
+                        detail = "下次播放每首歌都从头开始",
+                        icon = Icons.Rounded.RestartAlt,
+                        onClick = { state.clearPlaybackProgress() },
+                    )
+                    ListSectionDivider()
+                    ListSectionItem(
+                        title = "清空曲库与歌单",
+                        detail = "只删应用内的数据，不影响哔哩哔哩上的内容",
+                        icon = Icons.Rounded.DeleteSweep,
+                        destructive = true,
+                        onClick = { confirmClearLibrary = true },
+                    )
                 }
             }
+
+            item {
+                ListSection("关于") {
+                    ListSectionItem(
+                        title = "Follow 0.2.0",
+                        detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
+                            "播放内容由使用者自行指定，版权归各自权利人所有。",
+                        icon = Icons.Rounded.Info,
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(8.dp)) }
         }
     }
 
@@ -237,128 +211,105 @@ fun SettingsScreen(
             },
         )
     }
-}
 
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = FollowTypeEmphasized.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-    )
-}
-
-@Composable
-private fun UsageRow(label: String, detail: String, value: String) {
-    Surface(
-        shape = RoundedCornerShape(FollowRadius.medium),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+    copiedPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { copiedPath = null },
+            title = { Text("路径已复制") },
+            text = {
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (detail.isNotBlank()) {
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PathCard(title: String, path: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Surface(
-        shape = RoundedCornerShape(FollowRadius.medium),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Text(
-                    text = path.ifBlank { "—" },
+                    text = path,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { copiedPath = null }) { Text("好") }
+            },
+        )
     }
 }
 
+/** 存储占用分组：四条数字 + 一行清理动作。 */
 @Composable
-private fun ActionRow(
-    title: String,
-    detail: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
+private fun StorageGroup(
+    storage: StorageState,
+    onClearAll: () -> Unit,
+    onClearImages: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(FollowRadius.medium),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column {
+    ListSection("存储占用") {
+        storage.usages.forEachIndexed { index, usage ->
+            if (index > 0) ListSectionDivider()
+            UsageItem(usage = usage)
+        }
+
+        storage.message?.let { message ->
+            ListSectionDivider()
+            ListSectionContent {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = detail,
+                    text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.primary,
                 )
+            }
+        }
+
+        ListSectionDivider()
+        ListSectionContent {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(onClick = onClearAll, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("清理歌词与封面", maxLines = 1)
+                }
+                OutlinedButton(onClick = onClearImages, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("只清封面", maxLines = 1)
+                }
             }
         }
     }
 }
 
 @Composable
+private fun UsageItem(usage: StorageUsage) {
+    ListSectionItem(
+        title = usage.label,
+        detail = usage.detail.takeIf { it.isNotBlank() },
+        trailing = { ListSectionValue(formatBytes(usage.bytes)) },
+    )
+}
+
+/** 路径条目：路径本身用等宽字体，右侧给一个复制入口。 */
+@Composable
+private fun PathItem(
+    title: String,
+    path: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onCopy: () -> Unit,
+) {
+    ListSectionItem(
+        title = title,
+        detail = path.ifBlank { "—" },
+        monospaceDetail = true,
+        icon = icon,
+        trailing = {
+            IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "复制路径",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
 private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
     bytes >= 1024 -> "${bytes / 1024} KB"

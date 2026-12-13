@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CoverArt
-import dev.follow.music.ui.components.ProgressLine
+import dev.follow.music.ui.components.CapsuleProgressBackground
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
@@ -179,6 +179,7 @@ fun App(
                     MainShell(
                         state = state,
                         playback = playback,
+                        hasNowPlaying = track != null,
                         title = track?.title ?: playback.title,
                         artist = track?.artist ?: playback.artist,
                         coverUrl = track?.coverUrl ?: playback.coverUrl,
@@ -241,6 +242,7 @@ private fun TabContent(
 private fun MainShell(
     state: FollowAppState,
     playback: PlaybackState,
+    hasNowPlaying: Boolean,
     title: String,
     artist: String,
     coverUrl: String?,
@@ -254,7 +256,8 @@ private fun MainShell(
         bottomBar = {
             Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
                 AnimatedVisibility(
-                    visible = playback.hasTrack,
+                    // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
+                    visible = playback.hasTrack && hasNowPlaying,
                     enter = slideInVertically { it } + fadeIn(tween(180)),
                     exit = slideOutVertically { it } + fadeOut(tween(140)),
                 ) {
@@ -310,29 +313,32 @@ private fun MiniPlayer(
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(FollowRadius.extraLargeIncreased)
+
     Surface(
         onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(FollowRadius.extraLargeIncreased),
+        shape = shape,
         tonalElevation = 1.dp,
         shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        Column {
-            ProgressLine(
+        Box {
+            // 进度做成整块背景，压暗到 0.22 透明度，封面与按钮继续压在它上面。
+            CapsuleProgressBackground(
                 durationMs = playback.durationMs,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = FollowRadius.extraLargeIncreased),
-                color = MaterialTheme.colorScheme.primary,
+                    .matchParentSize()
+                    .clip(shape),
             )
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverArt(

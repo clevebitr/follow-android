@@ -174,8 +174,12 @@ private class AndroidPlayerController(
     }
 
     override fun stop() {
-        controller?.stop()
+        val mediaController = controller ?: return
+        // 只 stop 不清队列的话，currentMediaItem 仍在，界面会继续显示上一首。
+        mediaController.stop()
+        runCatching { mediaController.clearMediaItems() }
         publish()
+        publishProgress()
         stopTicker()
     }
 

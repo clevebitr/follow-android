@@ -1,8 +1,6 @@
 package dev.follow.music.ui.components
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -12,12 +10,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
 import kotlinx.coroutines.delay
 
@@ -34,30 +31,38 @@ fun rememberPlaybackFraction(durationMs: Long): Float {
     return (progress.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 }
 
-/** 迷你播放条顶部的细进度线，进度变化只重画自身。 */
+/**
+ * 胶囊进度底色：把播放进度直接画成整个控件的背景，填充到当前播放位置。
+ *
+ * 两个约束：
+ *  1. 进度只读在绘制阶段，八分之一秒一次的进度变化只重画，不重组、不重排；
+ *  2. 颜色要压暗（外面传进来时就带透明），控件与封面画在它之上，仍是主角。
+ *
+ * 形状由调用方用 `Modifier.clip(...)` 给出，这里只负责填一块矩形。
+ */
 @Composable
-fun ProgressLine(
+fun CapsuleProgressBackground(
     durationMs: Long,
+    color: Color,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = Color.Transparent,
-    thickness: Dp = 2.dp,
 ) {
-    val fraction = rememberPlaybackFraction(durationMs)
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(thickness),
-    ) {
-        if (trackColor != Color.Transparent) {
-            drawRect(color = trackColor, size = Size(size.width, size.height))
-        }
-        val width = size.width * fraction
-        if (width > 0f) {
-            drawRect(color = color, size = Size(width, size.height))
+    val fraction = produceState(initialValue = 0f, key1 = durationMs) {
+        Playback.controller.progress.collect { progress ->
+            value = if (durationMs > 0L) {
+                (progress.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
         }
     }
+
+    Spacer(
+        modifier = modifier.drawBehind {
+            val width = size.width * fraction.value
+            if (width <= 0f) return@drawBehind
+            drawRect(color = color, size = Size(width, size.height))
+        },
+    )
 }
 
 /**

@@ -329,6 +329,8 @@ class FollowAppState(private val scope: CoroutineScope) {
     }
 
     fun removeTrack(track: Track) {
+        val playing = playback.value.trackId == track.id
+
         library = library.copy(
             tracks = library.tracks.filterNot { it.id == track.id },
             playlists = library.playlists.map { playlist ->
@@ -339,10 +341,22 @@ class FollowAppState(private val scope: CoroutineScope) {
         subtitleUrls.remove(track.id)
         prepared.remove(track.id)
         lyricsRepository.invalidate(track)
+
+        // 移出正在播放的曲目必须同时停掉播放器，
+        // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
+        if (playing) {
+            lyrics = null
+            lyricState = LyricLoadState.Idle
+            Playback.controller.stop()
+        }
+
         persistLibrary()
     }
 
     fun navigateTo(target: Screen) {
+        // 空曲库时播放页没有可播内容；有曲目就放行，
+        // 因为刚提交导入的那一刻播放快照还没跟上。
+        if (target is Screen.Player && library.tracks.isEmpty()) return
         if (target.isTab()) lastTab = target
         screen = target
     }
@@ -698,6 +712,13 @@ class FollowAppState(private val scope: CoroutineScope) {
     // agents see: .agents/memories/codes/state-FollowAppState.md#统计与进度分离
     private fun onPlaybackEvent(snapshot: PlaybackState) {
         val id = snapshot.trackId
+
+        // 曲目一旦不在曲库里就不再播放：队列里残留的媒体项会让状态与界面脱节。
+        if (id != null && trackById(id) == null) {
+            AppLog.warn("player", "播放中的曲目已不在曲库，停止播放：$id")
+            Playback.controller.stop()
+            return
+        }
 
         if (id != trackedTrackId) {
             flushProgress(force = true)
