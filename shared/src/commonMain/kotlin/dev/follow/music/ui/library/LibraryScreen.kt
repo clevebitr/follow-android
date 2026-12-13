@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.core.Track
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.rememberFollowTopBarState
@@ -123,7 +124,12 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "caption") {

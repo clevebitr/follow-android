@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,11 +24,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Insights
@@ -40,12 +44,12 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -54,11 +58,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.CapsuleProgressBackground
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
@@ -238,7 +244,13 @@ private fun TabContent(
     }
 }
 
-/** 底部导航 + 迷你播放条的容器。 */
+/**
+ * 底部导航 + 迷你播放条的容器。
+ *
+ * 两条控件是叠在内容之上的，不是占位的实体底栏：
+ * 内容一直画到屏幕底部，控件自身不着色的地方就能透出后面的列表，
+ * 这样才有「浮起来」的层次。列表的滚动余量由 [LocalBottomBarsInset] 给出。
+ */
 @Composable
 private fun MainShell(
     state: FollowAppState,
@@ -252,10 +264,45 @@ private fun MainShell(
     // 播放页是全屏页：过渡期间旧内容要停在原分区，导航高亮也不能跟着跳到播放页。
     val activeScreen = if (state.screen is Screen.Player) state.lastTabScreen else state.screen
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        bottomBar = {
-            Column {
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomBarsInset = navBarInset + BottomBarsHeight
+
+    CompositionLocalProvider(LocalBottomBarsInset provides bottomBarsInset) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                AnimatedContent(
+                    targetState = activeScreen,
+                    transitionSpec = {
+                        // 分区切换只做淡入淡出加一点点横移：整屏内容做尺寸动画会逐帧重排，必然掉帧。
+                        val forward = tabIndexOf(targetState) >= tabIndexOf(initialState)
+                        val enter = slideInHorizontally(
+                            animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
+                        ) { full -> if (forward) full / 16 else -full / 16 } + fadeIn(tween(120))
+
+                        val exit = slideOutHorizontally(
+                            animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
+                        ) { full -> if (forward) -full / 24 else full / 24 } + fadeOut(tween(90))
+
+                        enter togetherWith exit
+                    },
+                    label = "tab",
+                    modifier = Modifier.fillMaxSize(),
+                ) { screen -> content(screen) }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            ) {
                 AnimatedVisibility(
                     // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
                     visible = playback.hasTrack && hasNowPlaying,
@@ -277,40 +324,21 @@ private fun MainShell(
                     onSelect = { target -> state.navigateTo(target) },
                 )
             }
-        },
-    ) { padding ->
-        AnimatedContent(
-            // 播放页不属于分区，过渡期间退出的分区不能被换成播放页。
-            targetState = activeScreen,
-            transitionSpec = {
-                // 分区切换只做淡入淡出加一点点横移：整屏内容做尺寸动画会逐帧重排，必然掉帧。
-                val forward = tabIndexOf(targetState) >= tabIndexOf(initialState)
-                val enter = slideInHorizontally(
-                    animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-                ) { full -> if (forward) full / 16 else -full / 16 } + fadeIn(tween(120))
-
-                val exit = slideOutHorizontally(
-                    animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-                ) { full -> if (forward) -full / 24 else full / 24 } + fadeOut(tween(90))
-
-                enter togetherWith exit
-            },
-            label = "tab",
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) { screen -> content(screen) }
+        }
     }
 }
+
+/** 迷你播放条与导航栏占掉的总高度，列表据此留滚动余量。 */
+private val BottomBarsHeight: Dp = 148.dp
 
 // 迷你播放条只承担「正在播放的是什么」与一个播放键
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
 /**
  * 迷你播放条。
  *
- * 一个贴合内容的悬浮胶囊：宽度由封面、标题与播放键决定，右侧留白，
- * 与铺满整行的导航栏形成层级差。进度仍是胶囊自身的背景填充，
- * 因此胶囊不需要额外的进度线，也不会把整行染上颜色。
+ * 一条与导航栏同宽的悬浮胶囊，自身不铺底色，只描一圈极淡的边：
+ * 已播放的部分由压暗的强调色填出来，未播放的部分透出下面的列表，
+ * 因此它是「浮在内容上的一层」，而不是把一整行涂满的色带。
  */
 @Composable
 private fun MiniPlayer(
@@ -325,16 +353,15 @@ private fun MiniPlayer(
 
     Surface(
         onClick = onOpen,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = Color.Transparent,
         shape = shape,
-        tonalElevation = 1.dp,
-        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)),
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)
-            .widthIn(max = 320.dp),
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
     ) {
         Box {
-            // 进度做成胶囊自己的背景，压暗到 0.22 透明度，封面与按钮继续压在它上面。
+            // 进度只填已播放的部分，形状跟着胶囊走，内容压在它上面。
             CapsuleProgressBackground(
                 durationMs = playback.durationMs,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
@@ -355,9 +382,7 @@ private fun MiniPlayer(
 
                 Spacer(Modifier.width(10.dp))
 
-                Column(
-                    modifier = Modifier.widthIn(min = 88.dp, max = 164.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title.ifBlank { "未在播放" },
                         style = MaterialTheme.typography.titleSmall,

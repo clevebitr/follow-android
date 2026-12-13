@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -102,7 +103,7 @@ fun PlaylistsScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = 16.dp,
-                bottom = 28.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -304,7 +305,7 @@ fun PlaylistDetailScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = 12.dp,
-                bottom = 28.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

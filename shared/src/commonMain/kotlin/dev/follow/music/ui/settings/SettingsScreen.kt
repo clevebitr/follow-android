@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.platform.StorageUsage
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionDivider
@@ -85,7 +86,12 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item {

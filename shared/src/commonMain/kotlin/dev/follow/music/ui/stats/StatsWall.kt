@@ -62,6 +62,7 @@ import dev.follow.music.core.Track
 import dev.follow.music.core.TrackListening
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -104,7 +105,12 @@ fun StatsWall(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
+            ),
             verticalItemSpacing = 10.dp,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
