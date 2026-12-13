@@ -57,7 +57,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AppleMusicLyrics(
     lines: List<LyricLine>,
-    positionMs: Long,
+    position: () -> Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -94,7 +94,7 @@ fun AppleMusicLyrics(
         val maxScrollPx = (topSpacerPx + layout.contentHeightPx + bottomSpacerPx - viewportHeightPx)
             .coerceAtLeast(0f)
 
-        val smoothPosition by rememberSmoothPosition(positionMs, isPlaying)
+        val smoothPosition by rememberSmoothPosition(position, isPlaying)
         val currentIndex by remember(layout) {
             derivedStateOf { layout.indexAtTime(smoothPosition) }
         }

@@ -1,5 +1,7 @@
 package dev.follow.music.ui.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,19 +42,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,23 +66,32 @@ import dev.follow.music.core.Track
 import dev.follow.music.player.Playback
 import dev.follow.music.player.RepeatMode
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.PlaybackSlider
+import dev.follow.music.ui.components.PositionText
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.scrimBrush
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LyricLoadState
-import dev.follow.music.ui.state.Screen
+import dev.follow.music.ui.theme.CapsuleShape
+import dev.follow.music.ui.theme.FollowMotion
+import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /** 播放页的两个视图：歌词与歌曲信息。 */
-private enum class PlayerTab { Lyrics, Info }
+private enum class PlayerTab(val label: String) {
+    Lyrics("歌词"),
+    Info("信息"),
+}
 
 /**
  * 播放页：歌词为主体，控制条压在底部，右侧可切到歌曲信息。
  *
  * 背景用封面自身放大模糊再加主题色遮罩，歌词因此始终有稳定对比度；
  * 信息视图承担 Apple Music 里「点开正在播放」的职责：看封面、看来源、改元数据。
+ *
+ * 这里的组合只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
  */
 @Composable
 fun PlayerScreen(
@@ -95,14 +102,17 @@ fun PlayerScreen(
     val track = state.currentTrack(playback)
     val lyrics = state.lyrics
 
-    val colorScheme = MaterialTheme.colorScheme
-    val background = colorScheme.surface
+    val background = MaterialTheme.colorScheme.surface
 
     var tab by remember { mutableStateOf(PlayerTab.Lyrics) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
-    var tabIndex by remember { mutableIntStateOf(0) }
+
+    val durationMs = playback.durationMs
+    val lyricOffset = track?.lyricOffsetMs ?: 0L
+    val scrubState = rememberUpdatedState(scrubbing)
+    val scrubFractionState = rememberUpdatedState(scrubFraction)
 
     Box(modifier = modifier.fillMaxSize().background(background)) {
         val cover = track?.coverUrl ?: playback.coverUrl
@@ -134,29 +144,7 @@ fun PlayerScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                SingleChoiceSegmentedButtonRow {
-                    val options = listOf("歌词", "信息")
-                    options.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            selected = tabIndex == index,
-                            onClick = {
-                                tabIndex = index
-                                tab = if (index == 0) PlayerTab.Lyrics else PlayerTab.Info
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = Color.White.copy(alpha = 0.22f),
-                                activeContentColor = Color.White,
-                                activeBorderColor = Color.White.copy(alpha = 0.35f),
-                                inactiveContainerColor = Color.Transparent,
-                                inactiveContentColor = Color.White.copy(alpha = 0.6f),
-                                inactiveBorderColor = Color.White.copy(alpha = 0.2f),
-                            ),
-                        ) {
-                            Text(label)
-                        }
-                    }
-                }
+                TabSwitcher(tab = tab, onChange = { tab = it })
 
                 Spacer(Modifier.weight(1f))
 
@@ -181,31 +169,28 @@ fun PlayerScreen(
                     .padding(horizontal = 24.dp),
             ) {
                 when (tab) {
-                    PlayerTab.Lyrics -> {
-                        val position = if (scrubbing) {
-                            (playback.durationMs * scrubFraction).toLong()
-                        } else {
-                            playback.positionMs
-                        }
-                        val offset = track?.lyricOffsetMs ?: 0L
-
-                        AppleMusicLyrics(
-                            lines = lyrics?.lines.orEmpty(),
-                            positionMs = position - offset,
-                            isPlaying = playback.isPlaying && !scrubbing,
-                            onSeek = { target -> Playback.controller.seekTo(target + offset) },
-                            style = LyricStyle.Default,
-                            litColor = Color.White,
-                            baseColor = Color.White,
-                            emptyContent = {
-                                LyricPlaceholder(
-                                    loadState = state.lyricState,
-                                    onSearch = { state.openLyricSearch() },
-                                    onReload = { track?.let { state.loadLyrics(it) } },
-                                )
-                            },
-                        )
-                    }
+                    PlayerTab.Lyrics -> AppleMusicLyrics(
+                        lines = lyrics?.lines.orEmpty(),
+                        position = {
+                            if (scrubState.value) {
+                                (durationMs * scrubFractionState.value).toLong() - lyricOffset
+                            } else {
+                                Playback.controller.progress.value.positionMs - lyricOffset
+                            }
+                        },
+                        isPlaying = playback.isPlaying && !scrubbing,
+                        onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
+                        style = LyricStyle.Default,
+                        litColor = Color.White,
+                        baseColor = Color.White,
+                        emptyContent = {
+                            LyricPlaceholder(
+                                loadState = state.lyricState,
+                                onSearch = { state.openLyricSearch() },
+                                onReload = { track?.let { state.loadLyrics(it) } },
+                            )
+                        },
+                    )
 
                     PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
                 }
@@ -215,20 +200,56 @@ fun PlayerScreen(
                 track = track,
                 isPlaying = playback.isPlaying,
                 isBuffering = playback.isBuffering,
-                durationMs = playback.durationMs,
-                positionMs = if (scrubbing) (playback.durationMs * scrubFraction).toLong() else playback.positionMs,
+                durationMs = durationMs,
                 shuffle = playback.shuffle,
                 repeatMode = playback.repeatMode,
                 scrubbing = scrubbing,
+                scrubFraction = scrubFraction,
                 onScrub = { fraction ->
                     scrubbing = true
                     scrubFraction = fraction
                 },
                 onScrubFinished = {
                     scrubbing = false
-                    Playback.controller.seekTo((playback.durationMs * scrubFraction).toLong())
+                    Playback.controller.seekTo((durationMs * scrubFraction).toLong())
                 },
             )
+        }
+    }
+}
+
+/** 歌词 / 信息的切换胶囊，选中块用弹簧换色，不做整条滑动。 */
+@Composable
+private fun TabSwitcher(
+    tab: PlayerTab,
+    onChange: (PlayerTab) -> Unit,
+) {
+    Surface(
+        shape = CapsuleShape,
+        color = Color.White.copy(alpha = 0.10f),
+    ) {
+        Row(modifier = Modifier.padding(3.dp)) {
+            PlayerTab.entries.forEach { entry ->
+                val selected = entry == tab
+                val container by animateColorAsState(
+                    targetValue = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+                    label = "tab-container",
+                )
+
+                Surface(
+                    onClick = { onChange(entry) },
+                    shape = CapsuleShape,
+                    color = container,
+                    contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                ) {
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -252,7 +273,7 @@ private fun TrackInfoPanel(
             modifier = Modifier
                 .fillMaxWidth(0.82f)
                 .aspectRatio(1f),
-            cornerRadius = 20.dp,
+            cornerRadius = FollowRadius.largeIncreased,
         )
 
         Spacer(Modifier.height(20.dp))
@@ -338,28 +359,32 @@ private fun InfoLine(label: String, value: String) {
     }
 }
 
+/**
+ * 底部控制区。
+ *
+ * 层级按 M3E：主播放键最大、前后曲次之、随机与循环退到最弱；
+ * 进度条与两端时间合并成一行，避免出现两行零散的小字。
+ */
 @Composable
 private fun Controls(
     track: Track?,
     isPlaying: Boolean,
     isBuffering: Boolean,
     durationMs: Long,
-    positionMs: Long,
     shuffle: Boolean,
     repeatMode: RepeatMode,
     scrubbing: Boolean,
+    scrubFraction: Float,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-        color = colorScheme.surfaceContainer.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.74f),
         tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
@@ -379,26 +404,27 @@ private fun Controls(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
 
-            Slider(
-                value = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
-                onValueChange = onScrub,
-                onValueChangeFinished = onScrubFinished,
-                colors = androidx.compose.material3.SliderDefaults.colors(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PositionText(color = Color.White.copy(alpha = 0.7f))
+
+                PlaybackSlider(
+                    durationMs = durationMs,
+                    scrubbing = scrubbing,
+                    scrubFraction = scrubFraction,
+                    onScrub = onScrub,
+                    onScrubFinished = onScrubFinished,
+                    modifier = Modifier.weight(1f),
+                    activeColor = Color.White,
+                    inactiveColor = Color.White.copy(alpha = 0.28f),
                     thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-                ),
-            )
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = formatDuration(positionMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.7f),
                 )
-                Spacer(Modifier.weight(1f))
+
                 Text(
                     text = formatDuration(durationMs),
                     style = MaterialTheme.typography.labelSmall,
@@ -406,28 +432,40 @@ private fun Controls(
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = { Playback.controller.setShuffle(!shuffle) }) {
+                IconButton(
+                    onClick = { Playback.controller.setShuffle(!shuffle) },
+                    modifier = Modifier.size(44.dp),
+                ) {
                     Icon(
                         Icons.Rounded.Shuffle,
                         contentDescription = "随机",
-                        tint = if (shuffle) colorScheme.primary else Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp),
+                        tint = if (shuffle) Color.White else Color.White.copy(alpha = 0.55f),
                     )
                 }
 
-                IconButton(onClick = { Playback.controller.previous() }) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White)
+                IconButton(
+                    onClick = { Playback.controller.previous() },
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一首",
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White,
+                    )
                 }
 
                 FilledIconButton(
                     onClick = { Playback.controller.togglePlayPause() },
-                    modifier = Modifier.size(62.dp),
+                    modifier = Modifier.size(72.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black,
@@ -435,7 +473,7 @@ private fun Controls(
                 ) {
                     if (isBuffering) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(26.dp),
                             strokeWidth = 2.dp,
                             color = Color.Black,
                         )
@@ -443,35 +481,38 @@ private fun Controls(
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "暂停" else "播放",
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(36.dp),
                         )
                     }
                 }
 
-                IconButton(onClick = { Playback.controller.next() }) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White)
+                IconButton(
+                    onClick = { Playback.controller.next() },
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "下一首",
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White,
+                    )
                 }
 
-                IconButton(onClick = { Playback.controller.cycleRepeatMode() }) {
+                IconButton(
+                    onClick = { Playback.controller.cycleRepeatMode() },
+                    modifier = Modifier.size(44.dp),
+                ) {
                     Icon(
                         imageVector = if (repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = "循环",
+                        modifier = Modifier.size(20.dp),
                         tint = if (repeatMode == RepeatMode.Off) {
-                            Color.White.copy(alpha = 0.7f)
+                            Color.White.copy(alpha = 0.55f)
                         } else {
-                            colorScheme.primary
+                            Color.White
                         },
                     )
                 }
-            }
-
-            if (scrubbing) {
-                Text(
-                    text = "松开跳到此处",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(top = 2.dp),
-                )
             }
         }
     }

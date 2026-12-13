@@ -1,16 +1,22 @@
 package dev.follow.music.ui.library
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,9 +28,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,12 +44,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.input.ImeAction
@@ -54,6 +62,7 @@ import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
+import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
@@ -62,6 +71,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
  *
  * 版面按 M3 的「大标题 + 内容卡片」组织，标题用 emphasized 档的大标题字重，
  * 正文与说明文字退回基线档，保证层级清晰又不喧宾夺主。
+ *
+ * 行组件只接收曲目与一组稳定的回调，任意一首曲目变化时其余行都能跳过重组。
  */
 @Composable
 fun LibraryScreen(
@@ -73,26 +84,29 @@ fun LibraryScreen(
     val clipboard = LocalClipboardManager.current
     val importState = state.importState
 
-    Column(modifier = modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 16.dp, top = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Follow",
-                    style = FollowTypeEmphasized.headlineLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "把正在听什么摆到屏幕上",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    val actions = remember(state) {
+        LibraryActions(
+            play = { track -> state.play(track) },
+            edit = { track -> state.openEditTrack(track) },
+            match = { track -> state.openMatch(track) },
+            addToPlaylist = { track -> state.openPlaylistPicker(track) },
+            move = { track, delta -> state.moveTrack(track, delta) },
+            remove = { track -> state.removeTrack(track) },
+        )
+    }
 
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.padding(start = 24.dp, end = 20.dp, top = 20.dp)) {
+            Text(
+                text = "Follow",
+                style = FollowTypeEmphasized.headlineLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "把正在听什么摆到屏幕上",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         ImportCard(
@@ -108,23 +122,23 @@ fun LibraryScreen(
                 text = importState.message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
 
             is ImportState.Success -> Text(
                 text = "已加入：${importState.title}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
 
-            else -> Spacer(Modifier.height(6.dp))
+            else -> Spacer(Modifier.height(4.dp))
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 28.dp, end = 28.dp, top = 10.dp, bottom = 6.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -147,12 +161,7 @@ fun LibraryScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 4.dp,
-                bottom = 32.dp,
-            ),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(state.library.tracks, key = { it.id }) { track ->
@@ -160,18 +169,24 @@ fun LibraryScreen(
                     track = track,
                     active = track.id == playingTrackId,
                     isPlaying = isPlaying,
-                    onClick = { state.play(track) },
-                    onEdit = { state.openEditTrack(track) },
-                    onMatch = { state.openMatch(track) },
-                    onAddToPlaylist = { state.openPlaylistPicker(track) },
-                    onMoveUp = { state.moveTrack(track, -1) },
-                    onMoveDown = { state.moveTrack(track, 1) },
-                    onRemove = { state.removeTrack(track) },
+                    actions = actions,
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
     }
 }
+
+/** 曲库行的回调集合。用 @Stable 包住，行组件才能稳定跳过重组。 */
+@Stable
+private class LibraryActions(
+    val play: (Track) -> Unit,
+    val edit: (Track) -> Unit,
+    val match: (Track) -> Unit,
+    val addToPlaylist: (Track) -> Unit,
+    val move: (Track, Int) -> Unit,
+    val remove: (Track) -> Unit,
+)
 
 @Composable
 private fun ImportCard(
@@ -184,8 +199,8 @@ private fun ImportCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        shape = RoundedCornerShape(FollowRadius.large),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -203,12 +218,12 @@ private fun ImportCard(
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-                shape = RoundedCornerShape(FollowRadius.medium),
+                shape = RoundedCornerShape(FollowRadius.large),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge,
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -256,34 +271,29 @@ private fun TrackRow(
     track: Track,
     active: Boolean,
     isPlaying: Boolean,
-    onClick: () -> Unit,
-    onEdit: () -> Unit,
-    onMatch: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onRemove: () -> Unit,
+    actions: LibraryActions,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(FollowRadius.large),
+        onClick = { actions.play(track) },
+        shape = RoundedCornerShape(FollowRadius.largeIncreased),
         color = if (active) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(
                 url = track.coverUrl,
-                modifier = Modifier.size(58.dp),
-                cornerRadius = 12.dp,
+                modifier = Modifier.size(54.dp),
+                cornerRadius = FollowRadius.medium,
             )
 
             Spacer(Modifier.width(12.dp))
@@ -311,10 +321,9 @@ private fun TrackRow(
             }
 
             if (active && isPlaying) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = "正在播放",
-                    tint = MaterialTheme.colorScheme.primary,
+                PlayingBars(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp),
                 )
             } else {
                 Text(
@@ -336,30 +345,65 @@ private fun TrackRow(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("编辑歌曲信息") },
-                        onClick = { menuOpen = false; onEdit() },
+                        onClick = { menuOpen = false; actions.edit(track) },
                     )
                     DropdownMenuItem(
                         text = { Text("匹配元数据") },
-                        onClick = { menuOpen = false; onMatch() },
+                        onClick = { menuOpen = false; actions.match(track) },
                     )
                     DropdownMenuItem(
                         text = { Text("加入歌单") },
-                        onClick = { menuOpen = false; onAddToPlaylist() },
+                        onClick = { menuOpen = false; actions.addToPlaylist(track) },
                     )
                     DropdownMenuItem(
                         text = { Text("上移一位") },
-                        onClick = { menuOpen = false; onMoveUp() },
+                        onClick = { menuOpen = false; actions.move(track, -1) },
                     )
                     DropdownMenuItem(
                         text = { Text("下移一位") },
-                        onClick = { menuOpen = false; onMoveDown() },
+                        onClick = { menuOpen = false; actions.move(track, 1) },
                     )
                     DropdownMenuItem(
                         text = { Text("移出曲库") },
-                        onClick = { menuOpen = false; onRemove() },
+                        onClick = { menuOpen = false; actions.remove(track) },
                     )
                 }
             }
+        }
+    }
+}
+
+/** 正在播放的跳动条，用无限过渡的三根高低柱表示播放状态。 */
+@Composable
+private fun PlayingBars(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "playing-bars")
+    val phases = listOf(0, 160, 320)
+
+    Row(
+        modifier = modifier.height(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        phases.forEach { delayMs ->
+            val scale by transition.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 520, easing = LinearEasing, delayMillis = delayMs),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "bar-$delayMs",
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight(scale)
+                    .clip(CapsuleShape)
+                    .background(color),
+            )
         }
     }
 }

@@ -34,7 +34,7 @@ shared/src/commonMain/kotlin/dev/follow/music/
   ui/home                       导入与曲库
   ui/player                     播放页与歌词搜索面板
   ui/lyrics                     逐字歌词排版与绘制
-  ui/wall                       歌曲墙
+  ui/stats                      统计组件墙
   ui/state                      FollowAppState：界面状态中枢
 shared/src/androidMain/kotlin/dev/follow/music/
   net/Http.android.kt           OkHttp 引擎
@@ -115,7 +115,7 @@ shared/src/androidMain/kotlin/dev/follow/music/
 
 ### 导航与播放行为
 
-- 底部导航四项：曲库、歌单、歌曲墙、设置，上方常驻迷你播放条。
+- 底部导航四项：曲库、歌单、统计、设置，上方常驻迷你播放条。
 - 播放页为全屏页，内部有「歌词 / 信息」两个视图。
 - 点击正在播放的曲目只切到播放页，不重新开始；换曲时从上次位置续播（3 秒至结尾前 5 秒之间有效）。
 
@@ -124,3 +124,38 @@ shared/src/androidMain/kotlin/dev/follow/music/
 - `StorageAdmin` 负责统计与清理：歌词缓存、封面缓存、日志、曲库文件，并给出绝对路径。
 - `AppLog` 记录导入、解析、取词、播放的关键节点与失败，超过 256KB 自动截断。
 - 设置页可查看日志、清空日志、清空续播位置、清空曲库与歌单。
+
+## 附录：2026-12 增补（通知、统计与渲染开销）
+
+在原结构上再补三块，仍未新增模块。
+
+### 通知栏与实时活动
+
+- 媒体通知由 media3 的 `DefaultMediaNotificationProvider` 生成，本应用只改渠道与图标：
+  渠道在服务里预建为中文名与低重要性，小图标取 `androidApp` 里的 `ic_notification`。
+- Android 16 起额外发一条进度通知（`Notification.ProgressStyle`），
+  带 `setRequestPromotedOngoing(true)` 与短文案「剩余 N 分钟」，由系统提升成状态栏胶囊。
+- 这条通知与媒体通知**并存**：媒体通知用 `MediaStyle` 才能进锁屏媒体控件与车机，
+  进度通知用 `ProgressStyle` 才能被提升；两种样式互斥，合并会丢掉前者。
+- 是否可用先问 `canPostPromotedNotifications()`，整个发布流程包在 `runCatching` 里；
+  旧系统、无权限或时长未知时一律不发布。
+- 点通知或胶囊带一次性标记回 `MainActivity`，直接落到播放页。
+
+### 收听统计
+
+- `Track` 增加 `playCount` 与 `listenedMs`；`LibraryState.history` 保存最近 300 条播放记录。
+- 播放次数在换曲时累加，收听时长只在进度连续前进时才累加：
+  拖动与缓冲回跳的差值是几百毫秒以上，因此差值超过 2 秒直接丢弃。
+- 聚合在 `listeningStats()` 里一次算完：今日、近七日、常听艺人、常听曲目、最近播放与连续天数，
+  按本地时区切日；界面用 `remember(曲库, 记录)` 缓存，不每帧重算。
+- 统计墙是双列瀑布流卡片，替代了原来的封面墙：卡片只描述数据，不承担浏览曲库的职责。
+
+### 渲染开销
+
+- `PlaybackState` 不再携带进度。进度走独立的 `PlayerController.progress`，
+  界面按需在叶子节点订阅：迷你播放条的进度线、播放页的进度条与位置文本各自读取。
+- 顶层 `App` 只订阅播放事件（换曲、暂停、缓冲、模式），因此不再每 120 毫秒整树重组。
+- 歌词页改为接收 `position: () -> Long`，逐帧外推循环自己去取位置，
+  外层的播放页不会因为位置刷新而重组合。
+- 迷你播放条播放键与曲库行共用同一份稳定回调（`@Stable` 持有），列表行为可跳过重组；
+  歌单页的曲目映射与预览文案提前算好，不在列表项里线性查找。

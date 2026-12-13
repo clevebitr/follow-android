@@ -24,6 +24,10 @@ data class Track(
     /** 上次播到的位置，用于续播；小于 3 秒或接近结尾时忽略。 */
     val resumePositionMs: Long = 0L,
     val lastPlayedAtMs: Long = 0L,
+    /** 累计播放次数。进入播放即计一次，与收听时长分开累加。 */
+    val playCount: Int = 0,
+    /** 累计实际收听时长；拖动跳过的片段不计入。 */
+    val listenedMs: Long = 0L,
     /** 元数据来自哪家接口，仅用于界面显示来源。 */
     val metadataSource: String? = null,
 ) {
@@ -72,6 +76,14 @@ data class LyricDocument(
         val Empty = LyricDocument(emptyList(), "")
     }
 }
+
+/** 一条播放记录。只保留曲目 id 与时间，供统计页做趋势聚合。 */
+@Serializable
+data class PlayRecord(
+    val trackId: String,
+    val startedAtMs: Long,
+    val listenedMs: Long = 0L,
+)
 
 /** 用户自建歌单。只保存曲目 id，曲目本体留在曲库里。 */
 @Serializable

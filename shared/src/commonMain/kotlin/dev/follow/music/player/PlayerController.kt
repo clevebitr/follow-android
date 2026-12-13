@@ -1,15 +1,28 @@
 package dev.follow.music.player
 
 import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.Track
 import kotlinx.coroutines.flow.StateFlow
 
 /** 循环模式，对应 M3 里常见的三态循环按钮。 */
 enum class RepeatMode { Off, All, One }
 
 /**
+ * 播放进度快照。
+ *
+ * 与 [PlaybackState] 分开发布：进度每秒变多次，状态只在事件发生时变，
+ * 否则界面会为了一个进度数字整棵树重组。
+ */
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val bufferedMs: Long = 0L,
+)
+
+/**
  * 播放状态快照。
  *
  * 界面只读这份快照，不直接接触播放器实例；后台服务重启后状态仍然连续。
+ * 不包含实时进度，进度走 [PlayerController.progress]。
  */
 data class PlaybackState(
     val trackId: String? = null,
@@ -18,7 +31,6 @@ data class PlaybackState(
     val coverUrl: String? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val queueIds: List<String> = emptyList(),
     val index: Int = 0,
@@ -27,9 +39,6 @@ data class PlaybackState(
     val error: String? = null,
 ) {
     val hasTrack: Boolean get() = trackId != null
-
-    val progress: Float
-        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 }
 
 /**
@@ -41,10 +50,16 @@ data class PlaybackState(
 interface PlayerController {
     val state: StateFlow<PlaybackState>
 
+    /** 实时进度，独立于状态流发布，由界面按需深读。 */
+    val progress: StateFlow<PlaybackProgress>
+
     fun playQueue(tracks: List<PlayableTrack>, startIndex: Int, startPositionMs: Long = 0L)
 
     /** 在队尾追加，用于后台补解析下一首。 */
     fun appendQueue(tracks: List<PlayableTrack>)
+
+    /** 把曲目元数据推回播放器，通知栏与锁屏才会跟着刷新。 */
+    fun updateMetadata(track: Track)
 
     fun togglePlayPause()
 

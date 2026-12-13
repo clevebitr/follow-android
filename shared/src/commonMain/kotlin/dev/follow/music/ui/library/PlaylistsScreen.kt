@@ -58,6 +58,15 @@ fun PlaylistsScreen(
     modifier: Modifier = Modifier,
 ) {
     val playlists = state.playlists()
+    val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
+    // 预览行提前算好，避免在列表项里反复线性查找曲目。
+    val previews = remember(playlists, tracksById) {
+        playlists.associate { playlist ->
+            playlist.id to playlist.trackIds.take(3)
+                .mapNotNull { id -> tracksById[id]?.title }
+                .joinToString(" · ")
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -105,10 +114,11 @@ fun PlaylistsScreen(
                 PlaylistRow(
                     name = playlist.name,
                     count = playlist.trackIds.size,
-                    preview = state.playlistTracks(playlist).take(3).joinToString(" · ") { it.title },
+                    preview = previews[playlist.id].orEmpty(),
                     onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
                     onRename = { state.openPlaylistEditor(playlist) },
                     onDelete = { state.deletePlaylist(playlist) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -123,14 +133,15 @@ private fun PlaylistRow(
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(FollowRadius.large),
+        shape = RoundedCornerShape(FollowRadius.largeIncreased),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -235,7 +246,10 @@ fun PlaylistDetailScreen(
         return
     }
 
-    val tracks = state.playlistTracks(playlist)
+    val tracks = remember(playlist, state.library.tracks) {
+        val byId = state.library.tracks.associateBy { it.id }
+        playlist.trackIds.mapNotNull { byId[it] }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -299,54 +313,69 @@ fun PlaylistDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(tracks, key = { it.id }) { track ->
-                Surface(
-                    onClick = { state.play(track) },
-                    shape = RoundedCornerShape(FollowRadius.large),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CoverArt(
-                            url = track.coverUrl,
-                            modifier = Modifier.size(52.dp),
-                            cornerRadius = 12.dp,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(onClick = { state.removeTrackFromPlaylist(playlist.id, track.id) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = "移出歌单",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                PlaylistTrackRow(
+                    track = track,
+                    onPlay = { state.play(track) },
+                    onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
+                    modifier = Modifier.animateItem(),
+                )
             }
         }
     }
 }
 
-/** 新建 / 重命名歌单对话框。 */
+/** 歌单详情里的一行，与曲库行同形但不带菜单。 */
 @Composable
+private fun PlaylistTrackRow(
+    track: dev.follow.music.core.Track,
+    onPlay: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onPlay,
+        shape = RoundedCornerShape(FollowRadius.largeIncreased),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(
+                url = track.coverUrl,
+                modifier = Modifier.size(52.dp),
+                cornerRadius = FollowRadius.medium,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist.ifBlank { "未知来源" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onRemove) {
+                Icon(
+                    imageVector = Icons.Rounded.RemoveCircleOutline,
+                    contentDescription = "移出歌单",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 新建 / 重命名歌单对话框。 */@Composable
 fun PlaylistNameDialog(
     dialog: PlaylistDialogState,
     onNameChange: (String) -> Unit,

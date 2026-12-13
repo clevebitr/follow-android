@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -16,29 +17,30 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.ui.theme.FollowRadius
 
-/** 封面图。缺图时退成主题色的斜向渐变，不出现灰块。 */
+/**
+ * 封面图。缺图时退成主题色的斜向渐变，不出现灰块。
+ *
+ * 形状与渐变都记住，列表滚动时同一张封面的重组不产生新的绘制对象。
+ */
 @Composable
 fun CoverArt(
     url: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = FollowRadius.medium,
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    val placeholder = Brush.linearGradient(
-        listOf(
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.surfaceContainer,
-        ),
-    )
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val high = MaterialTheme.colorScheme.surfaceContainerHigh
+    val low = MaterialTheme.colorScheme.surfaceContainer
+    val placeholder = remember(high, low) { Brush.linearGradient(listOf(high, low)) }
+    val missing = url.isNullOrBlank()
+    val background = if (missing) {
+        modifier.clip(shape).background(placeholder)
+    } else {
+        modifier.clip(shape)
+    }
 
-    Box(modifier = modifier.clip(shape)) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(if (url.isNullOrBlank()) placeholder else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))),
-        )
-
-        if (!url.isNullOrBlank()) {
+    Box(modifier = background) {
+        if (!missing) {
             AsyncImage(
                 model = url,
                 contentDescription = null,

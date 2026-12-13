@@ -5,16 +5,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.BilibiliLinks
+import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
+import dev.follow.music.core.listeningStats
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.player.Playback
+import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.platform.StorageUsage
@@ -27,7 +31,7 @@ sealed interface Screen {
     data object Library : Screen
     data object Playlists : Screen
     data class PlaylistDetail(val playlistId: String) : Screen
-    data object Wall : Screen
+    data object Stats : Screen
     data object Settings : Screen
     data object Player : Screen
 }
@@ -119,7 +123,11 @@ class FollowAppState(private val scope: CoroutineScope) {
 
     private var lastProgressFlushMs = 0L
     private var trackedTrackId: String? = null
-    private var trackedPositionMs = 0L
+    private var lastPositionMs = 0L
+    /** 尚未落盘的收听时长，落盘时累加进曲目与播放记录。 */
+    private var listenAccumMs = 0L
+    /** 当前播放记录的起始时间，用于把收听时长记到对应记录上。 */
+    private var activeRecordAtMs: Long? = null
 
     var library by mutableStateOf(LibraryStore.load())
         private set
@@ -128,6 +136,9 @@ class FollowAppState(private val scope: CoroutineScope) {
         private set
 
     private var lastTab: Screen = Screen.Library
+
+    /** 最近停留的分区。播放页是全屏页，退出时回到这里。 */
+    val lastTabScreen: Screen get() = lastTab
 
     var input by mutableStateOf("")
 
@@ -159,7 +170,11 @@ class FollowAppState(private val scope: CoroutineScope) {
 
     init {
         scope.launch {
-            playback.collect { snapshot -> onPlaybackTick(snapshot) }
+            playback.collect { snapshot -> onPlaybackEvent(snapshot) }
+        }
+        // 进度单独订阅：只用来累计收听时长与写续播位置，不参与界面重组。
+        scope.launch {
+            Playback.controller.progress.collect { progress -> onProgressTick(progress) }
         }
     }
 
@@ -169,6 +184,13 @@ class FollowAppState(private val scope: CoroutineScope) {
         library.tracks.firstOrNull { it.id == state.trackId }
 
     fun trackById(id: String?): Track? = library.tracks.firstOrNull { it.id == id }
+
+    /** 统计墙的数据快照。调用方用 remember 缓存，不要每帧重算。 */
+    fun stats(): ListeningStats = listeningStats(
+        tracks = library.tracks,
+        history = library.history,
+        nowMs = nowMs(),
+    )
 
     fun submitInput(raw: String) {
         val text = raw.trim()
@@ -648,28 +670,24 @@ class FollowAppState(private val scope: CoroutineScope) {
 
     // ---------------------------------------------------------------- 内部
 
-    private fun onPlaybackTick(snapshot: PlaybackState) {
+    // 播放事件只在换曲、暂停、缓冲、模式变化时到来，进度走 onProgressTick
+    // agents see: .agents/memories/codes/state-FollowAppState.md#统计与进度分离
+    private fun onPlaybackEvent(snapshot: PlaybackState) {
         val id = snapshot.trackId
 
-        if (id == null) {
-            flushProgress(trackedTrackId, trackedPositionMs, force = true)
-            trackedTrackId = null
-            trackedPositionMs = 0L
-            return
-        }
-
-        if (trackedTrackId != id) {
-            flushProgress(trackedTrackId, trackedPositionMs, force = true)
+        if (id != trackedTrackId) {
+            flushProgress(force = true)
             trackedTrackId = id
-            trackedPositionMs = 0L
+            lastPositionMs = 0L
+            if (id != null) beginListening(id)
         }
 
-        trackedPositionMs = snapshot.positionMs
+        if (id == null) return
 
         if (!snapshot.isPlaying) {
-            flushProgress(id, snapshot.positionMs, force = true)
+            flushProgress(force = true)
         } else if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
-            flushProgress(id, snapshot.positionMs, force = false)
+            flushProgress(force = false)
         }
 
         snapshot.error?.let { message ->
@@ -679,20 +697,102 @@ class FollowAppState(private val scope: CoroutineScope) {
         if (snapshot.queueIds.lastOrNull() == id) prepareNext(id)
     }
 
-    /** 记录续播位置；播放中写入磁盘有节流，暂停与换曲时强制落盘。 */
-    private fun flushProgress(trackId: String?, positionMs: Long, force: Boolean) {
-        if (trackId == null) return
-
+    /** 换曲即记一次播放，并开一条收听记录。 */
+    private fun beginListening(trackId: String) {
         val track = trackById(trackId) ?: return
-        if (positionMs <= 0L && track.resumePositionMs <= 0L) return
+        val now = nowMs()
+        val record = PlayRecord(trackId = trackId, startedAtMs = now)
 
-        replaceTrack(
-            track.copy(
-                resumePositionMs = positionMs.coerceAtLeast(0L),
-                lastPlayedAtMs = nowMs(),
-            ),
-            persist = false,
+        library = library.copy(
+            tracks = library.tracks.map {
+                if (it.id == trackId) {
+                    it.copy(playCount = it.playCount + 1, lastPlayedAtMs = now)
+                } else {
+                    it
+                }
+            },
+            history = (library.history + record).takeLast(HISTORY_LIMIT),
         )
+
+        activeRecordAtMs = now
+        listenAccumMs = 0L
+        lastProgressFlushMs = now
+        // 用更新后的曲目回写解析缓存，重播时不会把播放次数覆盖回旧值。
+        val updated = library.tracks.firstOrNull { it.id == trackId } ?: track
+        resolved[trackId]?.let { resolved[trackId] = it.copy(track = updated) }
+        persistLibrary()
+    }
+
+    /**
+     * 累计真实收听时长。
+     *
+     * 只有连续前进的差值才计入，拖动与缓冲回跳都会把差值拉到阈值以上而直接丢弃。
+     */
+    private fun onProgressTick(progress: PlaybackProgress) {
+        if (trackedTrackId == null) return
+
+        val position = progress.positionMs
+        val delta = position - lastPositionMs
+        lastPositionMs = position
+
+        if (delta in 1..MAX_LISTEN_STEP_MS) {
+            listenAccumMs += delta
+        }
+
+        if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
+            flushProgress(force = false)
+        }
+    }
+
+    /** 把续播位置与累计收听时长落盘；播放中有节流，暂停与换曲时强制写。 */
+    private fun flushProgress(force: Boolean) {
+        val trackId = trackedTrackId
+        if (trackId == null) {
+            listenAccumMs = 0L
+            activeRecordAtMs = null
+            return
+        }
+
+        val track = trackById(trackId)
+        if (track == null) {
+            listenAccumMs = 0L
+            return
+        }
+
+        val position = lastPositionMs.coerceAtLeast(0L)
+        val listened = listenAccumMs
+        val recordAt = activeRecordAtMs
+        if (position <= 0L && listened <= 0L && track.resumePositionMs <= 0L) return
+
+        library = library.copy(
+            tracks = library.tracks.map {
+                if (it.id != trackId) {
+                    it
+                } else {
+                    it.copy(
+                        resumePositionMs = position,
+                        listenedMs = it.listenedMs + listened,
+                    )
+                }
+            },
+            history = if (recordAt == null) {
+                library.history
+            } else {
+                library.history.map {
+                    if (it.trackId == trackId && it.startedAtMs == recordAt) {
+                        it.copy(listenedMs = it.listenedMs + listened)
+                    } else {
+                        it
+                    }
+                }
+            },
+        )
+
+        listenAccumMs = 0L
+        resolved[trackId]?.let { cached ->
+            val updated = library.tracks.firstOrNull { it.id == trackId }
+            if (updated != null) resolved[trackId] = cached.copy(track = updated)
+        }
 
         if (force || nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
             lastProgressFlushMs = nowMs()
@@ -757,10 +857,24 @@ class FollowAppState(private val scope: CoroutineScope) {
     )
 
     private fun replaceTrack(track: Track, persist: Boolean = true) {
+        val previous = library.tracks.firstOrNull { it.id == track.id }
+
         library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
         resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
+
+        // 元数据变了才回写播放器：只改进度时不应扰动媒体项。
+        if (previous != null && previous.metadataChanged(track) && playback.value.trackId == track.id) {
+            Playback.controller.updateMetadata(track)
+        }
+
         if (persist) persistLibrary()
     }
+
+    private fun Track.metadataChanged(other: Track): Boolean =
+        title != other.title ||
+            artist != other.artist ||
+            album != other.album ||
+            coverUrl != other.coverUrl
 
     private fun persistLibrary() {
         LibraryStore.save(
@@ -768,12 +882,13 @@ class FollowAppState(private val scope: CoroutineScope) {
                 tracks = library.tracks,
                 playlists = library.playlists,
                 currentTrackId = playback.value.trackId,
+                history = library.history,
             ),
         )
     }
 
     private fun Screen.isTab(): Boolean = when (this) {
-        is Screen.Library, is Screen.Playlists, is Screen.Wall, is Screen.Settings -> true
+        is Screen.Library, is Screen.Playlists, is Screen.Stats, is Screen.Settings -> true
         else -> false
     }
 
@@ -789,5 +904,9 @@ class FollowAppState(private val scope: CoroutineScope) {
         const val PROGRESS_FLUSH_MS = 10_000L
         const val RESUME_MIN_MS = 3_000L
         const val RESUME_TAIL_MS = 5_000L
+        /** 单次进度差值上限：超过它视为拖动或跳转，不计入收听时长。 */
+        const val MAX_LISTEN_STEP_MS = 2_000L
+        /** 播放记录只留最近若干条，统计页只需要近期数据。 */
+        const val HISTORY_LIMIT = 300
     }
 }
