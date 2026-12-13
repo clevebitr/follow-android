@@ -1,0 +1,793 @@
+package dev.follow.music.ui.state
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.follow.music.core.AppLog
+import dev.follow.music.core.BilibiliLinks
+import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.Playlist
+import dev.follow.music.core.Track
+import dev.follow.music.data.LibraryState
+import dev.follow.music.data.LibraryStore
+import dev.follow.music.lyrics.LyricCandidate
+import dev.follow.music.lyrics.LyricsRepository
+import dev.follow.music.net.BilibiliApi
+import dev.follow.music.player.Playback
+import dev.follow.music.player.PlaybackState
+import dev.follow.music.platform.StorageAdmin
+import dev.follow.music.platform.StorageUsage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
+sealed interface Screen {
+    data object Library : Screen
+    data object Playlists : Screen
+    data class PlaylistDetail(val playlistId: String) : Screen
+    data object Wall : Screen
+    data object Settings : Screen
+    data object Player : Screen
+}
+
+/** 链接导入的进度状态。 */
+sealed interface ImportState {
+    data object Idle : ImportState
+    data object Loading : ImportState
+    data class Failure(val message: String) : ImportState
+    data class Success(val title: String) : ImportState
+}
+
+/** 歌词加载状态。 */
+sealed interface LyricLoadState {
+    data object Idle : LyricLoadState
+    data object Loading : LyricLoadState
+    data class Failure(val message: String) : LyricLoadState
+    data class Ready(val source: String) : LyricLoadState
+}
+
+/** 歌词搜索面板状态。 */
+data class LyricSearchState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val loading: Boolean = false,
+    val results: List<LyricCandidate> = emptyList(),
+    val message: String? = null,
+)
+
+/** 歌曲信息编辑表单。 */
+data class TrackEditState(
+    val track: Track? = null,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+) {
+    val visible: Boolean get() = track != null
+}
+
+/** 元数据匹配面板：按标题与作者搜索，选中后回填曲目信息。 */
+data class MatchState(
+    val visible: Boolean = false,
+    val trackId: String? = null,
+    val query: String = "",
+    val loading: Boolean = false,
+    val results: List<LyricCandidate> = emptyList(),
+    val message: String? = null,
+)
+
+/** 歌单新建/重命名/加入选择。 */
+data class PlaylistDialogState(
+    val visible: Boolean = false,
+    /** 非空表示重命名既有歌单。 */
+    val playlistId: String? = null,
+    val name: String = "",
+    /** 非空表示正在为某首曲目挑选歌单。 */
+    val pickerTrackId: String? = null,
+    /** 从选择面板新建歌单时带上的曲目，创建完成后自动加入。 */
+    val pendingTrackId: String? = null,
+    val message: String? = null,
+)
+
+/** 设置页的缓存统计。 */
+data class StorageState(
+    val usages: List<StorageUsage> = emptyList(),
+    val rootPath: String = "",
+    val logPath: String = "",
+    val message: String? = null,
+)
+
+// 续播位置须在暂停与换曲时强制落盘，播放上下文不可被曲库顺序覆盖
+// agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
+/**
+ * 界面状态中枢。
+ *
+ * 负责链接导入、播放编排、歌词取用、曲目信息维护、歌单与缓存运维。
+ * 音频直链只在内存里保留一份，重启后按需重新解析；磁盘上只有元数据、歌词与进度。
+ */
+class FollowAppState(private val scope: CoroutineScope) {
+
+    private val lyricsRepository = LyricsRepository()
+
+    private val resolved = mutableMapOf<String, PlayableTrack>()
+    private val subtitleUrls = mutableMapOf<String, String?>()
+    private val prepared = mutableSetOf<String>()
+
+    /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
+    private var playContext: List<String> = emptyList()
+
+    private var lastProgressFlushMs = 0L
+    private var trackedTrackId: String? = null
+    private var trackedPositionMs = 0L
+
+    var library by mutableStateOf(LibraryStore.load())
+        private set
+
+    var screen by mutableStateOf<Screen>(Screen.Library)
+        private set
+
+    private var lastTab: Screen = Screen.Library
+
+    var input by mutableStateOf("")
+
+    var importState by mutableStateOf<ImportState>(ImportState.Idle)
+        private set
+
+    var lyrics by mutableStateOf<LyricDocument?>(null)
+        private set
+
+    var lyricState by mutableStateOf<LyricLoadState>(LyricLoadState.Idle)
+        private set
+
+    var search by mutableStateOf(LyricSearchState())
+        private set
+
+    var edit by mutableStateOf(TrackEditState())
+        private set
+
+    var match by mutableStateOf(MatchState())
+        private set
+
+    var playlistDialog by mutableStateOf(PlaylistDialogState())
+        private set
+
+    var storage by mutableStateOf(StorageState())
+        private set
+
+    val playback: StateFlow<PlaybackState> = Playback.controller.state
+
+    init {
+        scope.launch {
+            playback.collect { snapshot -> onPlaybackTick(snapshot) }
+        }
+    }
+
+    // ---------------------------------------------------------------- 曲目与播放
+
+    fun currentTrack(state: PlaybackState): Track? =
+        library.tracks.firstOrNull { it.id == state.trackId }
+
+    fun trackById(id: String?): Track? = library.tracks.firstOrNull { it.id == id }
+
+    fun submitInput(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
+        if (importState is ImportState.Loading) return
+
+        importState = ImportState.Loading
+        AppLog.info("import", "导入链接：$text")
+
+        scope.launch {
+            runCatching { BilibiliApi.resolve(text) }
+                .onSuccess { result ->
+                    val playable = result.playable
+                    subtitleUrls[playable.track.id] = result.subtitleUrl
+                    resolved[playable.track.id] = playable
+
+                    val existing = library.tracks.firstOrNull { it.id == playable.track.id }
+                    if (existing == null) {
+                        library = library.copy(tracks = library.tracks + playable.track.copy(addedAtMs = nowMs()))
+                        persistLibrary()
+                    }
+                    AppLog.info("import", "解析成功：${playable.track.title}")
+
+                    importState = ImportState.Success(existing?.title ?: playable.track.title)
+                    input = ""
+
+                    val track = existing ?: playable.track
+                    playContext = library.tracks.map { it.id }
+                    Playback.controller.playQueue(listOf(playable), 0, 0L)
+                    navigateTo(Screen.Player)
+                    loadLyrics(track, result.subtitleUrl)
+                    prepareNext(playable.track.id)
+                }
+                .onFailure { error ->
+                    AppLog.error("import", "解析失败", error)
+                    importState = ImportState.Failure(
+                        error.message?.takeIf { it.isNotBlank() } ?: "解析失败，请检查链接",
+                    )
+                }
+        }
+    }
+
+    fun importFromClipboard(clipText: String?) {
+        val text = clipText?.takeIf { BilibiliLinks.looksPlayable(it) }
+        if (text == null) {
+            importState = ImportState.Failure("剪贴板里没有可解析的哔哩哔哩链接")
+            return
+        }
+        input = text
+        submitInput(text)
+    }
+
+    fun clearError() {
+        if (importState is ImportState.Failure) importState = ImportState.Idle
+    }
+
+    /**
+     * 播放一首曲目。
+     *
+     * 如果它正是当前曲目，只切到播放页，不重新开始——这与 Apple Music 的行为一致；
+     * 换曲时优先从上次位置续播。
+     */
+    fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
+        val currentId = playback.value.trackId
+        if (!restart && currentId == track.id) {
+            navigateTo(Screen.Player)
+            return
+        }
+
+        navigateTo(Screen.Player)
+        playContext = context ?: library.tracks.map { it.id }
+
+        val cached = resolved[track.id]
+        if (cached != null) {
+            Playback.controller.playQueue(listOf(cached), 0, resumePositionOf(track))
+            loadLyrics(track, subtitleUrls[track.id])
+            prepareNext(track.id)
+            return
+        }
+
+        importState = ImportState.Loading
+        scope.launch {
+            runCatching { BilibiliApi.resolve(track.pageUrl) }
+                .onSuccess { result ->
+                    importState = ImportState.Idle
+                    val playable = result.playable.copy(
+                        track = mergeMetadata(result.playable.track, track),
+                    )
+                    resolved[track.id] = playable
+                    subtitleUrls[track.id] = result.subtitleUrl
+
+                    Playback.controller.playQueue(listOf(playable), 0, resumePositionOf(track))
+                    loadLyrics(track, result.subtitleUrl)
+                    prepareNext(track.id)
+                }
+                .onFailure { error ->
+                    AppLog.error("play", "音轨解析失败：${track.title}", error)
+                    importState = ImportState.Failure(error.message ?: "音轨解析失败")
+                }
+        }
+    }
+
+    fun playPlaylist(playlist: Playlist) {
+        val tracks = playlist.trackIds.mapNotNull { id -> trackById(id) }
+        val first = tracks.firstOrNull() ?: return
+        val order = tracks.map { it.id }
+        play(first, context = order)
+    }
+
+    /** 调整曲库内顺序，歌单顺序不受影响。 */
+    fun moveTrack(track: Track, delta: Int) {
+        val tracks = library.tracks.toMutableList()
+        val index = tracks.indexOfFirst { it.id == track.id }
+        val target = index + delta
+        if (index < 0 || target !in tracks.indices) return
+
+        val moved = tracks.removeAt(index)
+        tracks.add(target, moved)
+        library = library.copy(tracks = tracks)
+        persistLibrary()
+    }
+
+    fun removeTrack(track: Track) {
+        library = library.copy(
+            tracks = library.tracks.filterNot { it.id == track.id },
+            playlists = library.playlists.map { playlist ->
+                playlist.copy(trackIds = playlist.trackIds.filterNot { it == track.id })
+            },
+        )
+        resolved.remove(track.id)
+        subtitleUrls.remove(track.id)
+        prepared.remove(track.id)
+        lyricsRepository.invalidate(track)
+        persistLibrary()
+    }
+
+    fun navigateTo(target: Screen) {
+        if (target.isTab()) lastTab = target
+        screen = target
+    }
+
+    /** 返回上一级；返回 false 表示交给系统处理。 */
+    fun back(): Boolean = when (screen) {
+        is Screen.Player -> {
+            screen = lastTab
+            true
+        }
+
+        is Screen.PlaylistDetail -> {
+            screen = Screen.Playlists
+            true
+        }
+
+        else -> false
+    }
+
+    // ---------------------------------------------------------------- 曲目信息维护
+
+    fun openEditTrack(track: Track) {
+        edit = TrackEditState(
+            track = track,
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+        )
+    }
+
+    fun updateEditTitle(value: String) {
+        edit = edit.copy(title = value)
+    }
+
+    fun updateEditArtist(value: String) {
+        edit = edit.copy(artist = value)
+    }
+
+    fun updateEditAlbum(value: String) {
+        edit = edit.copy(album = value)
+    }
+
+    fun closeEditTrack() {
+        edit = TrackEditState()
+    }
+
+    fun saveEditTrack() {
+        val track = edit.track ?: return
+        val title = edit.title.trim()
+        if (title.isEmpty()) {
+            edit = edit.copy(track = track)
+            return
+        }
+
+        val updated = track.copy(
+            title = title,
+            artist = edit.artist.trim(),
+            album = edit.album.trim(),
+        )
+        replaceTrack(updated)
+        edit = TrackEditState()
+        AppLog.info("metadata", "手动修改曲目信息：$title")
+    }
+
+    fun openMatch(track: Track) {
+        val query = "${track.artist} ${track.title}".trim()
+        match = MatchState(visible = true, trackId = track.id, query = query)
+        if (query.isNotBlank()) runMatch(query)
+    }
+
+    fun closeMatch() {
+        match = match.copy(visible = false)
+    }
+
+    fun updateMatchQuery(value: String) {
+        match = match.copy(query = value)
+    }
+
+    fun runMatch(term: String) {
+        if (term.isBlank()) return
+        match = match.copy(loading = true, message = null)
+
+        scope.launch {
+            val results = runCatching { lyricsRepository.search(term) }
+                .onFailure { AppLog.error("metadata", "元数据搜索失败", it) }
+                .getOrDefault(emptyList())
+
+            match = match.copy(
+                loading = false,
+                results = results,
+                message = if (results.isEmpty()) "没有搜到结果，换一组关键词试试" else null,
+            )
+        }
+    }
+
+    fun applyMatch(candidate: LyricCandidate) {
+        val trackId = match.trackId ?: return
+        val track = trackById(trackId) ?: return
+
+        match = match.copy(loading = true, message = null)
+        scope.launch {
+            val cover = runCatching { lyricsRepository.coverFor(candidate) }.getOrNull()
+
+            replaceTrack(
+                track.copy(
+                    title = candidate.title.ifBlank { track.title },
+                    artist = candidate.artist.ifBlank { track.artist },
+                    album = candidate.album.ifBlank { track.album },
+                    coverUrl = cover ?: track.coverUrl,
+                    metadataSource = candidate.provider,
+                ),
+            )
+            match = MatchState()
+            AppLog.info("metadata", "匹配元数据：${candidate.title} / ${candidate.artist}")
+        }
+    }
+
+    // ---------------------------------------------------------------- 歌单
+
+    fun playlists(): List<Playlist> = library.playlists
+
+    fun playlistById(id: String?): Playlist? = library.playlists.firstOrNull { it.id == id }
+
+    fun playlistTracks(playlist: Playlist): List<Track> =
+        playlist.trackIds.mapNotNull { id -> trackById(id) }
+
+    fun openPlaylistEditor(playlist: Playlist? = null) {
+        playlistDialog = PlaylistDialogState(
+            visible = true,
+            playlistId = playlist?.id,
+            name = playlist?.name.orEmpty(),
+        )
+    }
+
+    /** 从「加入歌单」面板新建歌单，创建后把曲目一并放进去。 */
+    fun openPlaylistEditorFromPicker(trackId: String) {
+        playlistDialog = PlaylistDialogState(
+            visible = true,
+            pendingTrackId = trackId,
+            name = "",
+        )
+    }
+
+    fun openPlaylistPicker(track: Track) {
+        playlistDialog = PlaylistDialogState(visible = true, pickerTrackId = track.id)
+    }
+
+    fun updatePlaylistName(value: String) {
+        playlistDialog = playlistDialog.copy(name = value)
+    }
+
+    fun closePlaylistDialog() {
+        playlistDialog = PlaylistDialogState()
+    }
+
+    fun savePlaylistName() {
+        val name = playlistDialog.name.trim()
+        if (name.isEmpty()) {
+            playlistDialog = playlistDialog.copy(message = "歌单名不能为空")
+            return
+        }
+
+        val editingId = playlistDialog.playlistId
+        if (editingId == null) {
+            val pending = playlistDialog.pendingTrackId
+            val playlist = Playlist(
+                id = "pl-${nowMs()}",
+                name = name,
+                trackIds = listOfNotNull(pending),
+                createdAtMs = nowMs(),
+            )
+            library = library.copy(playlists = library.playlists + playlist)
+        } else {
+            library = library.copy(
+                playlists = library.playlists.map { if (it.id == editingId) it.copy(name = name) else it },
+            )
+        }
+
+        persistLibrary()
+        playlistDialog = PlaylistDialogState()
+    }
+
+    fun deletePlaylist(playlist: Playlist) {
+        library = library.copy(playlists = library.playlists.filterNot { it.id == playlist.id })
+        persistLibrary()
+        if (screen == Screen.PlaylistDetail(playlist.id)) screen = Screen.Playlists
+    }
+
+    fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        library = library.copy(
+            playlists = library.playlists.map { playlist ->
+                if (playlist.id != playlistId || playlist.contains(trackId)) {
+                    playlist
+                } else {
+                    playlist.copy(trackIds = playlist.trackIds + trackId)
+                }
+            },
+        )
+        persistLibrary()
+        playlistDialog = PlaylistDialogState()
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        library = library.copy(
+            playlists = library.playlists.map { playlist ->
+                if (playlist.id != playlistId) playlist
+                else playlist.copy(trackIds = playlist.trackIds.filterNot { it == trackId })
+            },
+        )
+        persistLibrary()
+    }
+
+    // ---------------------------------------------------------------- 歌词
+
+    fun loadLyrics(track: Track, subtitleUrl: String? = null) {
+        lyrics = null
+        lyricState = LyricLoadState.Loading
+
+        scope.launch {
+            lyricsRepository.autoMatch(track, subtitleUrl ?: subtitleUrls[track.id])
+                .onSuccess { document ->
+                    lyrics = document
+                    lyricState = LyricLoadState.Ready(document.sourceLabel.ifBlank { "本地歌词" })
+                }
+                .onFailure { error ->
+                    AppLog.warn("lyrics", "取词失败：${track.title} / ${error.message}")
+                    lyricState = LyricLoadState.Failure(
+                        error.message?.takeIf { it.isNotBlank() } ?: "没有取到歌词",
+                    )
+                }
+        }
+    }
+
+    fun adjustLyricOffset(trackId: String, deltaMs: Long) {
+        val track = trackById(trackId) ?: return
+        replaceTrack(track.copy(lyricOffsetMs = track.lyricOffsetMs + deltaMs))
+    }
+
+    fun resetLyricOffset(trackId: String) {
+        val track = trackById(trackId) ?: return
+        replaceTrack(track.copy(lyricOffsetMs = 0L))
+    }
+
+    fun openLyricSearch() {
+        val track = currentTrack(playback.value) ?: return
+        search = LyricSearchState(visible = true, query = "${track.artist} ${track.title}".trim())
+        if (search.query.isNotBlank()) runSearch(search.query)
+    }
+
+    fun closeLyricSearch() {
+        search = search.copy(visible = false)
+    }
+
+    fun updateSearchQuery(text: String) {
+        search = search.copy(query = text)
+    }
+
+    fun runSearch(term: String) {
+        if (term.isBlank()) return
+        search = search.copy(loading = true, message = null)
+
+        scope.launch {
+            val results = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
+            search = search.copy(
+                loading = false,
+                results = results,
+                message = if (results.isEmpty()) "没有搜到结果，换一组关键词试试" else null,
+            )
+        }
+    }
+
+    fun applyCandidate(candidate: LyricCandidate) {
+        val track = currentTrack(playback.value) ?: return
+        search = search.copy(loading = true, message = null)
+
+        scope.launch {
+            lyricsRepository.load(candidate, track)
+                .onSuccess { document ->
+                    lyrics = document
+                    lyricState = LyricLoadState.Ready(document.sourceLabel)
+                    search = search.copy(visible = false, loading = false)
+                    replaceTrack(track.copy(lyricSource = candidate.provider), persist = false)
+                }
+                .onFailure { error ->
+                    search = search.copy(loading = false, message = error.message ?: "取歌词失败")
+                }
+        }
+    }
+
+    // ---------------------------------------------------------------- 设置
+
+    fun refreshStorage() {
+        storage = storage.copy(
+            usages = StorageAdmin.usage(),
+            rootPath = StorageAdmin.rootPath(),
+            logPath = StorageAdmin.logPath(),
+        )
+    }
+
+    fun clearMediaCaches() {
+        val freed = StorageAdmin.clearMediaCaches()
+        refreshStorage()
+        storage = storage.copy(message = "已清理歌词与封面缓存，释放 ${formatBytes(freed)}")
+        AppLog.info("storage", "清理媒体缓存，释放 $freed 字节")
+    }
+
+    fun clearImageCache() {
+        val freed = StorageAdmin.clearImageCache()
+        refreshStorage()
+        storage = storage.copy(message = "已清理封面缓存，释放 ${formatBytes(freed)}")
+    }
+
+    fun clearLogs() {
+        StorageAdmin.clearLogs()
+        refreshStorage()
+        storage = storage.copy(message = "日志已清空")
+    }
+
+    fun readLog(): String = AppLog.read()
+
+    fun clearPlaybackProgress() {
+        library = library.copy(
+            tracks = library.tracks.map { it.copy(resumePositionMs = 0L) },
+        )
+        persistLibrary()
+        storage = storage.copy(message = "已清空所有续播位置")
+    }
+
+    fun clearLibrary() {
+        library = LibraryState()
+        resolved.clear()
+        subtitleUrls.clear()
+        prepared.clear()
+        lyrics = null
+        lyricState = LyricLoadState.Idle
+        Playback.controller.stop()
+        persistLibrary()
+        storage = storage.copy(message = "曲库与歌单已清空")
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private fun onPlaybackTick(snapshot: PlaybackState) {
+        val id = snapshot.trackId
+
+        if (id == null) {
+            flushProgress(trackedTrackId, trackedPositionMs, force = true)
+            trackedTrackId = null
+            trackedPositionMs = 0L
+            return
+        }
+
+        if (trackedTrackId != id) {
+            flushProgress(trackedTrackId, trackedPositionMs, force = true)
+            trackedTrackId = id
+            trackedPositionMs = 0L
+        }
+
+        trackedPositionMs = snapshot.positionMs
+
+        if (!snapshot.isPlaying) {
+            flushProgress(id, snapshot.positionMs, force = true)
+        } else if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
+            flushProgress(id, snapshot.positionMs, force = false)
+        }
+
+        snapshot.error?.let { message ->
+            AppLog.error("player", message)
+        }
+
+        if (snapshot.queueIds.lastOrNull() == id) prepareNext(id)
+    }
+
+    /** 记录续播位置；播放中写入磁盘有节流，暂停与换曲时强制落盘。 */
+    private fun flushProgress(trackId: String?, positionMs: Long, force: Boolean) {
+        if (trackId == null) return
+
+        val track = trackById(trackId) ?: return
+        if (positionMs <= 0L && track.resumePositionMs <= 0L) return
+
+        replaceTrack(
+            track.copy(
+                resumePositionMs = positionMs.coerceAtLeast(0L),
+                lastPlayedAtMs = nowMs(),
+            ),
+            persist = false,
+        )
+
+        if (force || nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
+            lastProgressFlushMs = nowMs()
+            persistLibrary()
+        }
+    }
+
+    private fun resumePositionOf(track: Track): Long {
+        val position = track.resumePositionMs
+        val duration = track.durationMs
+        if (position < RESUME_MIN_MS) return 0L
+        if (duration > 0 && position > duration - RESUME_TAIL_MS) return 0L
+        return position
+    }
+
+    /**
+     * 补解析播放上下文里的下一首并追加到队列。
+     * 哔哩哔哩直链有有效期，只提前解析一首，不预取整张歌单。
+     */
+    private fun prepareNext(currentId: String) {
+        val order = playContext.ifEmpty { library.tracks.map { it.id } }
+        val index = order.indexOf(currentId)
+        if (index < 0) return
+
+        val nextId = order.getOrNull(index + 1) ?: return
+        if (!prepared.add(nextId)) return
+
+        val next = trackById(nextId) ?: return
+        val cached = resolved[nextId]
+        if (cached != null) {
+            Playback.controller.appendQueue(listOf(cached))
+            return
+        }
+
+        scope.launch {
+            runCatching { BilibiliApi.resolve(next.pageUrl) }.onSuccess { result ->
+                val playable = result.playable.copy(track = mergeMetadata(result.playable.track, next))
+                resolved[nextId] = playable
+                subtitleUrls[nextId] = result.subtitleUrl
+                Playback.controller.appendQueue(listOf(playable))
+            }.onFailure { error ->
+                AppLog.warn("queue", "预解析下一首失败：${next.title} / ${error.message}")
+                prepared.remove(nextId)
+            }
+        }
+    }
+
+    /** 用曲库里用户确认过的信息覆盖接口返回值，避免编辑被覆盖。 */
+    private fun mergeMetadata(fresh: Track, stored: Track): Track = fresh.copy(
+        id = stored.id,
+        title = stored.title,
+        artist = stored.artist,
+        album = stored.album,
+        coverUrl = stored.coverUrl ?: fresh.coverUrl,
+        durationMs = stored.durationMs.takeIf { it > 0 } ?: fresh.durationMs,
+        addedAtMs = stored.addedAtMs,
+        lyricSource = stored.lyricSource,
+        lyricOffsetMs = stored.lyricOffsetMs,
+        resumePositionMs = stored.resumePositionMs,
+        lastPlayedAtMs = stored.lastPlayedAtMs,
+        metadataSource = stored.metadataSource,
+    )
+
+    private fun replaceTrack(track: Track, persist: Boolean = true) {
+        library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
+        resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
+        if (persist) persistLibrary()
+    }
+
+    private fun persistLibrary() {
+        LibraryStore.save(
+            LibraryState(
+                tracks = library.tracks,
+                playlists = library.playlists,
+                currentTrackId = playback.value.trackId,
+            ),
+        )
+    }
+
+    private fun Screen.isTab(): Boolean = when (this) {
+        is Screen.Library, is Screen.Playlists, is Screen.Wall, is Screen.Settings -> true
+        else -> false
+    }
+
+    private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
+        bytes >= 1024 -> "${bytes / 1024} KB"
+        else -> "$bytes B"
+    }
+
+    private companion object {
+        const val PROGRESS_FLUSH_MS = 10_000L
+        const val RESUME_MIN_MS = 3_000L
+        const val RESUME_TAIL_MS = 5_000L
+    }
+}

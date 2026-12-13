@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# 本机配置
+local.properties
+*.iml
+.idea/
+
+# 构建产物
+*.apk
+*.aab
+*.hprof
+captures/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 工具缓存
+.kotlin/

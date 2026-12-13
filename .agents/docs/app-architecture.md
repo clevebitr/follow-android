@@ -1,0 +1,126 @@
+# Follow Android 架构
+
+## 综述
+
+把 Follow 桌面版「填一条哔哩哔哩链接就能放歌、并且把歌词摆到屏幕上」的用法搬到 Android。
+技术栈为 Kotlin Multiplatform + Compose Multiplatform，界面遵循 Material 3 Expressive，
+歌词页以 Apple Music 的逐字效果为验收标准。
+
+当前只启用 Android 目标，但业务代码全部位于 `commonMain`，平台能力通过 expect/actual 隔离，
+后续增加 iOS 或桌面端不需要重写业务层。
+
+分层与依赖方向（自外向内）：
+
+```
+androidApp（Activity/服务声明/资源）
+        ↓
+shared/commonMain  界面 → 状态中枢 → 领域与数据（歌词、曲库、播放接口）
+        ↓
+shared/androidMain 平台实现（Media3 播放、文件、取色、HTTP 引擎）
+```
+
+## 目录
+
+```
+androidApp/                     应用壳：MainActivity、清单、图标与主题
+shared/src/commonMain/kotlin/dev/follow/music/
+  core/                         曲目、歌词、链接识别的纯数据与纯函数
+  net/                          Ktor 客户端、哔哩哔哩解析
+  lyrics/                       LRC/yrc 解析、歌词源、匹配与缓存
+  data/                         曲库持久化、平台文件读写接口
+  player/                       播放状态模型与控制器接口
+  ui/theme                      M3E 令牌：类型、圆角、弹簧、动态配色
+  ui/components                 封面、时长格式化等通用件
+  ui/home                       导入与曲库
+  ui/player                     播放页与歌词搜索面板
+  ui/lyrics                     逐字歌词排版与绘制
+  ui/wall                       歌曲墙
+  ui/state                      FollowAppState：界面状态中枢
+shared/src/androidMain/kotlin/dev/follow/music/
+  net/Http.android.kt           OkHttp 引擎
+  data/LocalFiles.android.kt    私有目录读写
+  player/AndroidPlayerController.kt  MediaController 封装
+  playback/FollowPlaybackService.kt  MediaSessionService + ExoPlayer
+  ui/theme/ArtworkSeed.android.kt   封面取色
+```
+
+## 细节
+
+### 链接到发声
+
+1. 入口有三条：输入框、剪贴板、系统分享（`ACTION_SEND`）与 `ACTION_VIEW`。
+2. `BilibiliLinks` 从任意文本里取出 BV/av 号；短链先跟随跳转还原页面链接。
+3. `BilibiliApi` 依次调用 `x/web-interface/view`（取 cid、标题、UP 主、封面、时长）与
+   `x/player/playurl?fnval=16`（取 `dash.audio` 中码率最大的一条）。
+4. 音轨地址带时效且绑定来源页，只在内存中保留；播放由后台服务完成，
+   数据源统一注入 `Referer`，界面侧只持有 `MediaController`。
+
+### 歌词
+
+1. 自动匹配：按曲目标题推导若干检索词，先网易云后 QQ 音乐，按标题相似度与时长接近程度打分。
+2. 网易云优先取 `yrc` 逐字时间轴，退化到整行 `lrc`，并把翻译合并到对应行。
+3. 都取不到时使用哔哩哔哩站内字幕（`x/player/v2`）。
+4. 校验：行数过少或末行时间与音轨时长相差两成的歌词直接丢弃。
+5. 缓存与偏移：解析结果按曲目 id 落到 `filesDir/follow/lyrics`，
+   每首曲目单独保存歌词偏移，手动换源会覆盖缓存。
+
+### 歌词页
+
+排版与绘制分离：
+
+- `LyricLayout` 一次性测量全部行，得到每行高度与累计位置；
+- 绘制阶段只做三件事：按弹簧滚动、按距离调透明度与模糊、按字符时间表裁剪擦色；
+- 逐字进度用屏幕刷新率外推，播放器位置只作为锚点，因此高亮是连续的而不是一格格跳。
+
+视觉规则见 `ui/lyrics/LyricStyle.kt`：当前行不透明、非当前行按距离衰减到 0.44/0.24 并轻微模糊、
+非当前行缩小到 0.965、换行时整体弹簧上移，当前行稳定停在视口上部约三分之一处。
+
+### 设计系统
+
+- 类型：M3 的 15 个基线角色与 15 个 emphasized 角色，emphasized 只改字重与字距。
+- 圆角：十档标度，嵌套容器的内圆角等于外圆角减内边距。
+- 动效：expressive 弹簧令牌（spatial 允许回弹，effects 阻尼恒为 1）。
+- 配色：封面取色作为种子，经 Material Color Utilities 的 TonalSpot 生成整套深色板。
+
+### 关键约定
+
+- 磁盘上只有元数据、歌词与偏移，不出现任何播放地址。
+- 网络请求失败一律转成面向用户的中文提示，不向上抛原始异常。
+- 共享层不引用 Android 类；需要平台能力时用 expect/actual。
+
+### 已知未完成
+
+- 播放队列只预取一首，跨曲库的完整队列与「上一首」仍受解析时机限制。
+- iOS/桌面端未启用，仅保留了代码结构。
+- 逐字效果的模糊依赖 `Modifier.blur`，在 Android 12 以下自动退化为只降透明度。
+- 歌词测量在主线程完成，长歌词首次进入时有一次可感知的停顿。
+
+## 附录：2026-12 增补
+
+在原结构上补了四块能力，均落在既有分层内，没有新增模块：
+
+### 曲目信息维护
+
+- 曲目元数据存进 `Track`（标题、艺人、专辑、封面、来源）。
+- 两处入口：曲库行菜单与播放页信息视图。
+- 「编辑」直接改字段；「匹配」按 `艺人 + 标题` 搜网易云与 QQ 音乐，
+  选中候选后回填标题、艺人、专辑，封面按需再查一次详情接口。
+- 重新解析音轨时用 `mergeMetadata` 以曲库存量为准，避免用户编辑被接口覆盖。
+
+### 歌单
+
+- `Playlist` 只保存曲目 id，曲目本体与播放进度仍由曲库统一维护。
+- 曲库行菜单可加入歌单；歌单页支持新建、重命名、删除；详情页支持播放与单曲移出。
+- 播放上下文（曲库顺序 / 歌单顺序）显式传入 `play()`，保证「下一首」不越界。
+
+### 导航与播放行为
+
+- 底部导航四项：曲库、歌单、歌曲墙、设置，上方常驻迷你播放条。
+- 播放页为全屏页，内部有「歌词 / 信息」两个视图。
+- 点击正在播放的曲目只切到播放页，不重新开始；换曲时从上次位置续播（3 秒至结尾前 5 秒之间有效）。
+
+### 缓存与日志
+
+- `StorageAdmin` 负责统计与清理：歌词缓存、封面缓存、日志、曲库文件，并给出绝对路径。
+- `AppLog` 记录导入、解析、取词、播放的关键节点与失败，超过 256KB 自动截断。
+- 设置页可查看日志、清空日志、清空续播位置、清空曲库与歌单。

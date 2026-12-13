@@ -1,0 +1,69 @@
+package dev.follow.music.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.follow.music.ui.theme.FollowRadius
+
+/** 封面图。缺图时退成主题色的斜向渐变，不出现灰块。 */
+@Composable
+fun CoverArt(
+    url: String?,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = FollowRadius.medium,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val placeholder = Brush.linearGradient(
+        listOf(
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    )
+
+    Box(modifier = modifier.clip(shape)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (url.isNullOrBlank()) placeholder else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))),
+        )
+
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/** 毫秒转 `m:ss`，用于进度与时长。 */
+fun formatDuration(millis: Long): String {
+    if (millis <= 0L) return "--:--"
+    val totalSeconds = millis / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+/** 纵向遮罩，压住封面模糊层，保证文字对比度达到 M3 标准档。 */
+fun scrimBrush(base: Color): Brush = Brush.verticalGradient(
+    0f to base.copy(alpha = 0.30f),
+    0.42f to base.copy(alpha = 0.66f),
+    1f to base.copy(alpha = 0.94f),
+)
+
+/** 嵌套容器的内圆角等于外圆角减内边距，避免转角视觉失衡。 */
+fun innerRadius(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(0.dp)

@@ -1,0 +1,141 @@
+package dev.follow.music.lyrics
+
+import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.Track
+import dev.follow.music.data.LocalFiles
+import dev.follow.music.net.FollowJson
+import kotlinx.serialization.Serializable
+
+/** 歌词缓存条目：记住用了哪个候选，便于界面显示来源并支持换源。 */
+@Serializable
+data class CachedLyric(
+    val candidate: LyricCandidate? = null,
+    val document: LyricDocument,
+)
+
+/**
+ * 歌词取用流程。
+ *
+ * 顺序固定：本地缓存 → 按曲目推导的检索词逐家搜索 → 站内字幕兜底。
+ * 每份歌词都会校验时长是否与音轨相差过大，差太多宁可不用，避免整段错位。
+ */
+class LyricsRepository(
+    private val providers: List<LyricProvider> = AllLyricProviders,
+) {
+
+    suspend fun autoMatch(track: Track, subtitleUrl: String?): Result<LyricDocument> {
+        cached(track)?.let { return Result.success(it.document) }
+
+        val errors = mutableListOf<String>()
+
+        for (term in LyricQueryBuilder.terms(track)) {
+            for (provider in providers) {
+                val candidates = runCatching { provider.search(term) }
+                    .onFailure { errors += "${provider.displayName} 搜索失败：${it.message}" }
+                    .getOrDefault(emptyList())
+
+                val best = pickBest(candidates, track) ?: continue
+                val document = runCatching { provider.fetch(best) }
+                    .onFailure { errors += "${provider.displayName} 取词失败：${it.message}" }
+                    .getOrNull() ?: continue
+
+                if (isUsable(document, track)) {
+                    save(track, CachedLyric(best, document))
+                    return Result.success(document)
+                }
+            }
+        }
+
+        val subtitle = runCatching { BilibiliSubtitleParser.fetch(subtitleUrl.orEmpty()) }.getOrNull()
+        if (subtitle != null && isUsable(subtitle, track)) {
+            save(track, CachedLyric(null, subtitle))
+            return Result.success(subtitle)
+        }
+
+        val reason = errors.firstOrNull() ?: "没有找到时间轴匹配的歌词"
+        return Result.failure(IllegalStateException(reason))
+    }
+
+    fun cached(track: Track): CachedLyric? {
+        val text = LocalFiles.read(cacheName(track.id)) ?: return null
+        return runCatching { FollowJson.decodeFromString<CachedLyric>(text) }.getOrNull()
+    }
+
+    suspend fun search(term: String): List<LyricCandidate> {
+        if (term.isBlank()) return emptyList()
+
+        val merged = mutableListOf<LyricCandidate>()
+        for (provider in providers) {
+            merged += runCatching { provider.search(term, limit = 6) }.getOrDefault(emptyList())
+        }
+        return merged
+    }
+
+    /** 取候选的封面：QQ 在搜索结果里就有，网易云要再查一次详情。 */
+    suspend fun coverFor(candidate: LyricCandidate): String? = when (candidate.provider) {
+        NeteaseProvider.id -> candidate.coverUrl.ifBlank { NeteaseProvider.coverFor(candidate.id) }
+        else -> candidate.coverUrl.ifBlank { null }
+    }
+
+    suspend fun load(candidate: LyricCandidate, track: Track): Result<LyricDocument> {
+        val provider = lyricProvider(candidate.provider)
+            ?: return Result.failure(IllegalStateException("未知歌词源 ${candidate.provider}"))
+
+        val document = runCatching { provider.fetch(candidate) }
+            .getOrElse { return Result.failure(it) }
+            ?: return Result.failure(IllegalStateException("该条目没有可用歌词"))
+
+        save(track, CachedLyric(candidate, document))
+        return Result.success(document)
+    }
+
+    /** 换源时清掉旧缓存，避免下次启动又读到旧歌词。 */
+    fun invalidate(track: Track) {
+        LocalFiles.remove(cacheName(track.id))
+    }
+
+    private fun save(track: Track, cached: CachedLyric) {
+        LocalFiles.write(cacheName(track.id), FollowJson.encodeToString(CachedLyric.serializer(), cached))
+    }
+
+    private fun cacheName(trackId: String): String = "lyrics/$trackId.json"
+
+    private fun pickBest(candidates: List<LyricCandidate>, track: Track): LyricCandidate? {
+        if (candidates.isEmpty()) return null
+
+        return candidates.maxByOrNull { score(it, track) }
+    }
+
+    private fun score(candidate: LyricCandidate, track: Track): Double {
+        val titleScore = similarity(candidate.title, track.title)
+        val durationScore = when {
+            candidate.durationMs <= 0L || track.durationMs <= 0L -> 0.0
+            else -> {
+                val diff = kotlin.math.abs(candidate.durationMs - track.durationMs)
+                (1.0 - diff / 30_000.0).coerceIn(-1.0, 1.0)
+            }
+        }
+        return titleScore * 2.0 + durationScore
+    }
+
+    private fun similarity(left: String, right: String): Double {
+        val a = normalize(left)
+        val b = normalize(right)
+        if (a.isBlank() || b.isBlank()) return 0.0
+        if (a == b) return 1.0
+        if (a.contains(b) || b.contains(a)) return 0.75
+        return 0.0
+    }
+
+    private fun normalize(text: String): String =
+        text.lowercase().replace(Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’()（）\[\]【】]"""), "")
+
+    /** 结束时间与音轨时长相差超过两成时，视为词曲不匹配。 */
+    private fun isUsable(document: LyricDocument, track: Track): Boolean {
+        if (document.lines.size < 4) return false
+        if (track.durationMs <= 0L) return true
+
+        val diff = kotlin.math.abs(document.lastEndMs - track.durationMs)
+        return diff <= maxOf(20_000L, (track.durationMs * 0.2).toLong())
+    }
+}

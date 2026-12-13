@@ -1,0 +1,223 @@
+package dev.follow.music.player
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import dev.follow.music.core.PlayableTrack
+import dev.follow.music.platform.AppContextHolder
+import dev.follow.music.playback.FollowPlaybackService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Android 播放实现：界面侧只持有 MediaController，真正的 ExoPlayer 在后台服务里。
+ *
+ * 这样做的好处是播放不依赖界面存活，通知栏、锁屏与耳机按键共用同一个媒体会话。
+ */
+actual fun createPlayerController(): PlayerController =
+    AndroidPlayerController(AppContextHolder.context)
+
+private class AndroidPlayerController(
+    private val context: Context,
+) : PlayerController {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val mutableState = MutableStateFlow(PlaybackState())
+    override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
+
+    private var controller: MediaController? = null
+    private var ticker: Job? = null
+    private var pendingQueue: List<PlayableTrack>? = null
+    private var pendingIndex: Int = 0
+    private var pendingPositionMs: Long = 0L
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish()
+            if (player.isPlaying) startTicker() else stopTicker()
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            mutableState.value = mutableState.value.copy(error = error.message ?: "播放失败")
+        }
+    }
+
+    init {
+        connect()
+    }
+
+    private fun connect() {
+        val token = SessionToken(context, ComponentName(context, FollowPlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+
+        future.addListener(
+            {
+                val mediaController = runCatching { future.get() }.getOrNull() ?: return@addListener
+                controller = mediaController
+                mediaController.addListener(listener)
+
+                pendingQueue?.let { queue ->
+                    applyQueue(mediaController, queue, pendingIndex, pendingPositionMs)
+                    pendingQueue = null
+                    pendingPositionMs = 0L
+                }
+                publish()
+            },
+            MoreExecutors.directExecutor(),
+        )
+    }
+
+    private fun applyQueue(
+        mediaController: MediaController,
+        tracks: List<PlayableTrack>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ) {
+        val items = tracks.map { playable -> playable.toMediaItem() }
+        val index = startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        if (items.isEmpty()) return
+
+        mediaController.setMediaItems(items, index, startPositionMs.coerceAtLeast(0L))
+        mediaController.prepare()
+        mediaController.play()
+    }
+
+    private fun PlayableTrack.toMediaItem(): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .apply { track.coverUrl?.let { setArtworkUri(android.net.Uri.parse(it)) } }
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(audioUrl)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    override fun playQueue(tracks: List<PlayableTrack>, startIndex: Int, startPositionMs: Long) {
+        val mediaController = controller
+        if (mediaController == null) {
+            pendingQueue = tracks
+            pendingIndex = startIndex
+            pendingPositionMs = startPositionMs
+            return
+        }
+        applyQueue(mediaController, tracks, startIndex, startPositionMs)
+        publish()
+    }
+
+    override fun appendQueue(tracks: List<PlayableTrack>) {
+        val mediaController = controller ?: return
+        if (tracks.isEmpty()) return
+        mediaController.addMediaItems(tracks.map { it.toMediaItem() })
+        publish()
+    }
+
+    override fun togglePlayPause() {
+        val mediaController = controller ?: return
+        if (mediaController.isPlaying) mediaController.pause() else mediaController.play()
+    }
+
+    override fun next() {
+        controller?.seekToNextMediaItem()
+    }
+
+    override fun previous() {
+        controller?.seekToPreviousMediaItem()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        controller?.seekTo(positionMs)
+        publish()
+    }
+
+    override fun setShuffle(enabled: Boolean) {
+        controller?.shuffleModeEnabled = enabled
+        publish()
+    }
+
+    override fun cycleRepeatMode() {
+        val mediaController = controller ?: return
+        mediaController.repeatMode = when (mediaController.repeatMode) {
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
+            else -> Player.REPEAT_MODE_ALL
+        }
+        publish()
+    }
+
+    override fun stop() {
+        controller?.stop()
+        publish()
+    }
+
+    override fun release() {
+        stopTicker()
+        controller?.removeListener(listener)
+        controller?.release()
+        controller = null
+    }
+
+    private fun startTicker() {
+        if (ticker != null) return
+        ticker = scope.launch {
+            while (true) {
+                publish()
+                delay(POSITION_POLL_MS)
+            }
+        }
+    }
+
+    private fun stopTicker() {
+        ticker?.cancel()
+        ticker = null
+    }
+
+    private fun publish() {
+        val mediaController = controller ?: return
+
+        val metadata = mediaController.currentMediaItem?.mediaMetadata
+        val repeatMode = when (mediaController.repeatMode) {
+            Player.REPEAT_MODE_OFF -> RepeatMode.Off
+            Player.REPEAT_MODE_ONE -> RepeatMode.One
+            else -> RepeatMode.All
+        }
+
+        mutableState.value = PlaybackState(
+            trackId = mediaController.currentMediaItem?.mediaId,
+            title = metadata?.title?.toString().orEmpty(),
+            artist = metadata?.artist?.toString().orEmpty(),
+            coverUrl = metadata?.artworkUri?.toString(),
+            isPlaying = mediaController.isPlaying,
+            isBuffering = mediaController.playbackState == Player.STATE_BUFFERING,
+            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
+            durationMs = mediaController.duration.coerceAtLeast(0L),
+            queueIds = List(mediaController.mediaItemCount) { index ->
+                mediaController.getMediaItemAt(index).mediaId
+            },
+            index = mediaController.currentMediaItemIndex.coerceAtLeast(0),
+            shuffle = mediaController.shuffleModeEnabled,
+            repeatMode = repeatMode,
+            error = mutableState.value.error,
+        )
+    }
+
+    private companion object {
+        const val POSITION_POLL_MS = 120L
+    }
+}

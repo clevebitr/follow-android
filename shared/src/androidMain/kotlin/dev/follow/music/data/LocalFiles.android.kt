@@ -1,0 +1,47 @@
+package dev.follow.music.data
+
+import dev.follow.music.platform.AppContextHolder
+import java.io.File
+
+/**
+ * Android 侧实现：文件统一放在 `filesDir/follow` 下，
+ * 名字里带 `/` 的路径（例如 `lyrics/xxx.json`）会自动建子目录。
+ */
+actual object LocalFiles {
+
+    private val root: File
+        get() = File(AppContextHolder.context.filesDir, "follow").apply { mkdirs() }
+
+    actual fun read(name: String): String? {
+        val file = resolve(name)
+        if (!file.isFile) return null
+        return runCatching { file.readText() }.getOrNull()
+    }
+
+    actual fun write(name: String, text: String) {
+        val file = resolve(name)
+        file.parentFile?.mkdirs()
+        runCatching { file.writeText(text) }
+    }
+
+    actual fun append(name: String, text: String) {
+        val file = resolve(name)
+        file.parentFile?.mkdirs()
+        runCatching { file.appendText(text) }
+    }
+
+    actual fun remove(name: String) {
+        runCatching { resolve(name).delete() }
+    }
+
+    actual fun list(prefix: String): List<String> {
+        val parent = File(root, prefix.substringBeforeLast('/', ""))
+        val namePrefix = prefix.substringAfterLast('/')
+        return parent.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(namePrefix) }
+            ?.map { it.name }
+            ?: emptyList()
+    }
+
+    private fun resolve(name: String): File = File(root, name)
+}
