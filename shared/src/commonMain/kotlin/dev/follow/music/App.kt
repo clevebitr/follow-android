@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Insights
@@ -254,7 +255,7 @@ private fun MainShell(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         bottomBar = {
-            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+            Column {
                 AnimatedVisibility(
                     // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
                     visible = playback.hasTrack && hasNowPlaying,
@@ -304,6 +305,13 @@ private fun MainShell(
 
 // 迷你播放条只承担「正在播放的是什么」与一个播放键
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
+/**
+ * 迷你播放条。
+ *
+ * 一个贴合内容的悬浮胶囊：宽度由封面、标题与播放键决定，右侧留白，
+ * 与铺满整行的导航栏形成层级差。进度仍是胶囊自身的背景填充，
+ * 因此胶囊不需要额外的进度线，也不会把整行染上颜色。
+ */
 @Composable
 private fun MiniPlayer(
     playback: PlaybackState,
@@ -313,20 +321,20 @@ private fun MiniPlayer(
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(FollowRadius.extraLargeIncreased)
+    val shape = RoundedCornerShape(FollowRadius.extraLarge)
 
     Surface(
         onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = shape,
         tonalElevation = 1.dp,
-        shadowElevation = 3.dp,
+        shadowElevation = 4.dp,
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)
+            .widthIn(max = 320.dp),
     ) {
         Box {
-            // 进度做成整块背景，压暗到 0.22 透明度，封面与按钮继续压在它上面。
+            // 进度做成胶囊自己的背景，压暗到 0.22 透明度，封面与按钮继续压在它上面。
             CapsuleProgressBackground(
                 durationMs = playback.durationMs,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
@@ -336,21 +344,19 @@ private fun MiniPlayer(
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverArt(
                     url = coverUrl,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(40.dp),
                     cornerRadius = FollowRadius.medium,
                 )
 
+                Spacer(Modifier.width(10.dp))
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.widthIn(min = 88.dp, max = 164.dp),
                 ) {
                     Text(
                         text = title.ifBlank { "未在播放" },
@@ -368,8 +374,11 @@ private fun MiniPlayer(
                     )
                 }
 
+                Spacer(Modifier.width(8.dp))
+
                 FilledIconButton(
                     onClick = onToggle,
+                    modifier = Modifier.size(40.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -378,6 +387,7 @@ private fun MiniPlayer(
                     Icon(
                         imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
