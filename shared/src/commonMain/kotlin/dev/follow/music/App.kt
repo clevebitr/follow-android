@@ -47,7 +47,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,6 +70,7 @@ import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.PlayerScreen
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
+import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
@@ -96,8 +96,8 @@ fun App(
     openPlayerRequest: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
-    val scope = rememberCoroutineScope()
-    val state = remember { FollowAppState(scope) }
+    // 状态挂在进程上：分享进入与桌面进入共用同一份曲库，不会各存一套。
+    val state = remember { AppState.get() }
     val playback by state.playback.collectAsState()
 
     // 曲库里的记录是元数据准绳，播放快照只是兜底：

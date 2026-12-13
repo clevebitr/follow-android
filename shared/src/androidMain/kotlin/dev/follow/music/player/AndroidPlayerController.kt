@@ -71,8 +71,15 @@ private class AndroidPlayerController(
 
         future.addListener(
             {
-                val mediaController = runCatching { future.get() }.getOrNull() ?: return@addListener
+                val mediaController = runCatching { future.get() }.getOrElse { error ->
+                    // 连不上后台服务时界面不会自己好起来，必须把原因写进状态里。
+                    mutableState.value = mutableState.value.copy(
+                        error = "无法连接后台播放服务：${error.message ?: error::class.simpleName}",
+                    )
+                    return@addListener
+                }
                 controller = mediaController
+                mutableState.value = mutableState.value.copy(error = null)
                 mediaController.addListener(listener)
 
                 pendingQueue?.let { queue ->
@@ -223,6 +230,8 @@ private class AndroidPlayerController(
             else -> RepeatMode.All
         }
 
+        val playerError = mediaController.playerError
+
         mutableState.value = PlaybackState(
             trackId = mediaController.currentMediaItem?.mediaId,
             title = metadata?.title?.toString().orEmpty(),
@@ -237,7 +246,13 @@ private class AndroidPlayerController(
             index = mediaController.currentMediaItemIndex.coerceAtLeast(0),
             shuffle = mediaController.shuffleModeEnabled,
             repeatMode = repeatMode,
-            error = mutableState.value.error,
+            // 进入就绪或再次缓冲说明上一次错误已经过去，错误提示随之清掉。
+            error = when {
+                playerError != null -> playerError.message ?: "播放失败"
+                mediaController.playbackState == Player.STATE_READY -> null
+                mediaController.playbackState == Player.STATE_BUFFERING -> null
+                else -> mutableState.value.error
+            },
         )
     }
 

@@ -23,6 +23,8 @@ import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -108,6 +110,20 @@ data class StorageState(
     val message: String? = null,
 )
 
+/**
+ * 进程级界面状态。
+ *
+ * 分享进入、通知点入与桌面启动可能各起一个 Activity 实例；
+ * 状态若跟着 Activity 走，就会出现「这个实例里加了歌、那个实例里看不到」，
+ * 而且后结束的实例会把磁盘上的曲库按自己的旧数据覆盖回去。
+ * 因此状态挂在进程上，与 Activity 生命周期解耦。
+ */
+object AppState {
+    private var instance: FollowAppState? = null
+
+    fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
+}
+
 // 续播位置须在暂停与换曲时强制落盘，播放上下文不可被曲库顺序覆盖
 // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
 /**
@@ -116,7 +132,9 @@ data class StorageState(
  * 负责链接导入、播放编排、歌词取用、曲目信息维护、歌单与缓存运维。
  * 音频直链只在内存里保留一份，重启后按需重新解析；磁盘上只有元数据、歌词与进度。
  */
-class FollowAppState(private val scope: CoroutineScope) {
+class FollowAppState(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) {
 
     private val lyricsRepository = LyricsRepository()
 
@@ -601,7 +619,15 @@ class FollowAppState(private val scope: CoroutineScope) {
 
     fun adjustLyricOffset(trackId: String, deltaMs: Long) {
         val track = trackById(trackId) ?: return
-        replaceTrack(track.copy(lyricOffsetMs = track.lyricOffsetMs + deltaMs))
+        setLyricOffset(trackId, track.lyricOffsetMs + deltaMs)
+    }
+
+    /** 直接把偏移设成某个值，供面板手填使用；超出上下限时夹紧。 */
+    fun setLyricOffset(trackId: String, offsetMs: Long) {
+        val track = trackById(trackId) ?: return
+        val clamped = offsetMs.coerceIn(-MAX_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS)
+        if (clamped == track.lyricOffsetMs) return
+        replaceTrack(track.copy(lyricOffsetMs = clamped))
     }
 
     fun resetLyricOffset(trackId: String) {
@@ -953,5 +979,7 @@ class FollowAppState(private val scope: CoroutineScope) {
         const val MAX_LISTEN_STEP_MS = 2_000L
         /** 播放记录只留最近若干条，统计页只需要近期数据。 */
         const val HISTORY_LIMIT = 300
+        /** 歌词偏移的上下限：超过一分钟的手动偏移基本都是误操作。 */
+        const val MAX_LYRIC_OFFSET_MS = 60_000L
     }
 }

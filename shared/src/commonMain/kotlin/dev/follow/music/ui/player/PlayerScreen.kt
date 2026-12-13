@@ -24,6 +24,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Edit
@@ -124,116 +127,166 @@ fun PlayerScreen(
     val scrubState = rememberUpdatedState(scrubbing)
     val scrubFractionState = rememberUpdatedState(scrubFraction)
 
-    Box(modifier = modifier.fillMaxSize().background(background)) {
-        val cover = track?.coverUrl ?: playback.coverUrl
+    // 播放页没有外层 Surface 提供内容色，图标要显式给白
+    // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Box(modifier = modifier.fillMaxSize().background(background)) {
+            val cover = track?.coverUrl ?: playback.coverUrl
 
-        if (!cover.isNullOrBlank()) {
-            AsyncImage(
-                model = cover,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(56.dp),
-            )
-        }
-
-        Box(modifier = Modifier.fillMaxSize().background(scrimBrush(background)))
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 6.dp, end = 6.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { state.back() }) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                TabSwitcher(
-                    current = currentTab,
-                    onSelect = { target -> scope.launch { pagerState.animateScrollToPage(target.ordinal) } },
+            if (!cover.isNullOrBlank()) {
+                AsyncImage(
+                    model = cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(56.dp),
                 )
+            }
 
-                Spacer(Modifier.weight(1f))
+            Box(modifier = Modifier.fillMaxSize().background(scrimBrush(background)))
 
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 6.dp, end = 6.dp, top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { state.back() }) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
                     }
 
-                    PlayerMenu(
-                        expanded = menuOpen,
-                        onDismiss = { menuOpen = false },
-                        state = state,
-                        track = track,
+                    Spacer(Modifier.weight(1f))
+
+                    TabSwitcher(
+                        current = currentTab,
+                        onSelect = { target -> scope.launch { pagerState.animateScrollToPage(target.ordinal) } },
+                    )
+
+                    Spacer(Modifier.weight(1f))
+
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
+                        }
+
+                        PlayerMenu(
+                            expanded = menuOpen,
+                            onDismiss = { menuOpen = false },
+                            state = state,
+                            track = track,
+                        )
+                    }
+                }
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalAlignment = Alignment.Top,
+                ) { page ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                    ) {
+                        when (PlayerTab.entries[page]) {
+                            PlayerTab.Lyrics -> AppleMusicLyrics(
+                                lines = lyrics?.lines.orEmpty(),
+                                position = {
+                                    if (scrubState.value) {
+                                        (durationMs * scrubFractionState.value).toLong() - lyricOffset
+                                    } else {
+                                        Playback.controller.progress.value.positionMs - lyricOffset
+                                    }
+                                },
+                                isPlaying = playback.isPlaying && !scrubbing,
+                                onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
+                                style = LyricStyle.Default,
+                                litColor = Color.White,
+                                baseColor = Color.White,
+                                emptyContent = {
+                                    LyricPlaceholder(
+                                        loadState = state.lyricState,
+                                        onSearch = { state.openLyricSearch() },
+                                        onReload = { track?.let { state.loadLyrics(it) } },
+                                    )
+                                },
+                            )
+
+                            PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
+                        }
+                    }
+                }
+
+                playback.error?.let { message ->
+                    PlaybackErrorBanner(
+                        message = message,
+                        onRetry = track?.let { current -> { state.play(current, restart = true) } },
+                    )
+                }
+
+                Controls(
+                    track = track,
+                    isPlaying = playback.isPlaying,
+                    isBuffering = playback.isBuffering,
+                    durationMs = durationMs,
+                    shuffle = playback.shuffle,
+                    repeatMode = playback.repeatMode,
+                    scrubbing = scrubbing,
+                    scrubFraction = scrubFraction,
+                    onScrub = { fraction ->
+                        scrubbing = true
+                        scrubFraction = fraction
+                    },
+                    onScrubFinished = {
+                        scrubbing = false
+                        Playback.controller.seekTo((durationMs * scrubFraction).toLong())
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 播放失败的提示条：把错误原文放到界面上，而不是只写进日志。 */
+@Composable
+private fun PlaybackErrorBanner(
+    message: String,
+    onRetry: (() -> Unit)?,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(FollowRadius.large),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = onRetry) {
+                    Text(
+                        text = "重试",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
             }
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalAlignment = Alignment.Top,
-            ) { page ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                ) {
-                    when (PlayerTab.entries[page]) {
-                        PlayerTab.Lyrics -> AppleMusicLyrics(
-                            lines = lyrics?.lines.orEmpty(),
-                            position = {
-                                if (scrubState.value) {
-                                    (durationMs * scrubFractionState.value).toLong() - lyricOffset
-                                } else {
-                                    Playback.controller.progress.value.positionMs - lyricOffset
-                                }
-                            },
-                            isPlaying = playback.isPlaying && !scrubbing,
-                            onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
-                            style = LyricStyle.Default,
-                            litColor = Color.White,
-                            baseColor = Color.White,
-                            emptyContent = {
-                                LyricPlaceholder(
-                                    loadState = state.lyricState,
-                                    onSearch = { state.openLyricSearch() },
-                                    onReload = { track?.let { state.loadLyrics(it) } },
-                                )
-                            },
-                        )
-
-                        PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
-                    }
-                }
-            }
-
-            Controls(
-                track = track,
-                isPlaying = playback.isPlaying,
-                isBuffering = playback.isBuffering,
-                durationMs = durationMs,
-                shuffle = playback.shuffle,
-                repeatMode = playback.repeatMode,
-                scrubbing = scrubbing,
-                scrubFraction = scrubFraction,
-                onScrub = { fraction ->
-                    scrubbing = true
-                    scrubFraction = fraction
-                },
-                onScrubFinished = {
-                    scrubbing = false
-                    Playback.controller.seekTo((durationMs * scrubFraction).toLong())
-                },
-            )
         }
     }
 }

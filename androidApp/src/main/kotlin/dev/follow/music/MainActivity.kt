@@ -34,8 +34,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        sharedText = extractIncomingText(intent)
-        openPlayerRequested = FollowPlaybackService.readsOpenPlayer(intent)
+        // 只在新创建时消费意图：重建（进程恢复、主题切换）时重复解析同一条分享会很糟。
+        if (savedInstanceState == null) {
+            sharedText = extractIncomingText(intent)
+            openPlayerRequested = FollowPlaybackService.readsOpenPlayer(intent)
+        }
         requestNotificationPermissionIfNeeded()
 
         setContent {
