@@ -3,6 +3,31 @@
 一款把哔哩哔哩音轨当作音乐库来听、并把歌词铺满一屏的 Android 播放器。
 粘贴一条分享链接即可开始播放，界面遵循 Material 3 Expressive，歌词页以 Apple Music 的逐字效果为验收标准。
 
+## 界面
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/screenshots/lyrics.jpg" alt="歌词页" /></td>
+    <td width="33%" align="center"><img src="docs/screenshots/info.jpg" alt="歌曲信息" /></td>
+    <td width="33%" align="center"><img src="docs/screenshots/library.jpg" alt="曲库" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>逐字歌词 · 翻译 · 播放控制</sub></td>
+    <td align="center"><sub>歌曲信息 · 歌词来源与偏移</sub></td>
+    <td align="center"><sub>曲库 · 导入面板与悬浮胶囊</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/screenshots/trends.jpg" alt="趋势榜单" /></td>
+    <td width="33%" align="center"><img src="docs/screenshots/stats.jpg" alt="统计" /></td>
+    <td width="33%" align="center"><img src="docs/screenshots/settings.jpg" alt="设置" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>趋势 · 只读榜单</sub></td>
+    <td align="center"><sub>统计 · 今日收听与趋势</sub></td>
+    <td align="center"><sub>设置 · 缓存与同步</sub></td>
+  </tr>
+</table>
+
 ## 能力
 
 **取歌**：粘贴分享链接、BV/av 号或 `b23.tv` 短链，解析出最高码率的纯音轨；
