@@ -148,6 +148,9 @@ data class ArtistProfileState(
     val failure: String? = null,
 )
 
+/** 播放队列面板的三种状态：收起、从胶囊上弹、整屏标签页。 */
+enum class QueuePanel { Hidden, Mini, Sheet }
+
 /** 批量任务类型。 */
 enum class BatchKind(val label: String) {
     Resolve("重新解析音轨"),
@@ -219,6 +222,13 @@ class FollowAppState(
 
     /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
     private var playContext: List<String> = emptyList()
+
+    /** 本次播放里被用户屏蔽的曲目，只在当前会话有效，不动曲库。 */
+    var hiddenFromQueue by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    var queuePanel by mutableStateOf(QueuePanel.Hidden)
+        private set
 
     private var lastProgressFlushMs = 0L
     private var trackedTrackId: String? = null
@@ -401,7 +411,9 @@ class FollowAppState(
         }
 
         navigateTo(Screen.Player)
-        playContext = context ?: library.tracks.map { it.id }
+        // 没有显式上下文（用户只是点了某一首）时，按曲库随机铺一条队列，
+        // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
+        playContext = context ?: shuffledQueueAround(track.id)
 
         val cached = resolved[track.id]
         if (cached != null) {
@@ -431,6 +443,97 @@ class FollowAppState(
                     importState = ImportState.Failure(error.message ?: "音轨解析失败")
                 }
         }
+    }
+
+    // ---------------------------------------------------------------- 播放队列
+
+    /** 队列里当前曲目之后的曲目，按播放顺序，已去掉屏蔽项。 */
+    fun upcomingQueue(): List<Track> {
+        val currentId = playback.value.trackId
+        val order = playContext.ifEmpty { library.tracks.map { it.id } }
+        val start = order.indexOf(currentId).let { if (it < 0) -1 else it }
+        return order.drop(start + 1)
+            .filterNot { it in hiddenFromQueue }
+            .mapNotNull { trackById(it) }
+    }
+
+    /**
+     * 把队列里的一首往上或往下挪一格；跨过屏蔽项时找最近的可交换项。
+     *
+     * [commit] 为 false 时只改内存顺序：拖动过程中每越过一行都会调用一次，
+     * 每次都清队重排会触发预解析与网络请求，手势立刻拖不动。
+     */
+    fun moveQueueItem(track: Track, delta: Int, commit: Boolean = true) {
+        val order = playContext.toMutableList()
+        val index = order.indexOf(track.id)
+        if (index < 0) return
+
+        var target = index + delta
+        while (target in order.indices && order[target] in hiddenFromQueue) {
+            target += delta
+        }
+        if (target !in order.indices) return
+
+        order.removeAt(index)
+        order.add(target, track.id)
+        playContext = order
+        if (commit) refreshUpcomingQueue()
+    }
+
+    /** 供拖动结束后统一生效，把手势期间的多次挪动一次性落到播放器。 */
+    fun commitQueueOrder() {
+        refreshUpcomingQueue()
+    }
+
+    /** 从本次播放队列里屏蔽一首；曲库里的条目不动，下次播放照常出现。 */
+    fun hideFromQueue(track: Track) {
+        hiddenFromQueue = hiddenFromQueue + track.id
+        refreshUpcomingQueue()
+        notify("已从队列移除《${track.title}》")
+    }
+
+    /** 撤销全部屏蔽。 */
+    fun restoreQueue() {
+        if (hiddenFromQueue.isEmpty()) return
+        hiddenFromQueue = emptySet()
+        refreshUpcomingQueue()
+    }
+
+    /** 重新随机铺一条队列，把当前曲目放在最前面。 */
+    fun regenerateQueue() {
+        val currentId = playback.value.trackId ?: return
+        playContext = shuffledQueueAround(currentId)
+        hiddenFromQueue = emptySet()
+        refreshUpcomingQueue()
+        notify("已按曲库重新生成队列")
+    }
+
+    /** 当前曲目打头，其余曲目随机排列。 */
+    private fun shuffledQueueAround(trackId: String): List<String> {
+        val others = library.tracks.map { it.id }
+            .filter { it != trackId }
+            .shuffled()
+        return listOf(trackId) + others
+    }
+
+    fun openQueuePanel(mode: QueuePanel) {
+        queuePanel = mode
+    }
+
+    fun closeQueuePanel() {
+        queuePanel = QueuePanel.Hidden
+    }
+
+    /**
+     * 队列被编辑后重排播放器里的待播项。
+     *
+     * 播放器只持有当前曲目与预排的一首，因此清空待播再补一次即可，
+     * 正在播放的曲目不受影响。
+     */
+    private fun refreshUpcomingQueue() {
+        Playback.controller.clearUpcoming()
+        prepared.clear()
+        playback.value.trackId?.let { prepareNext(it) }
     }
 
     /** 从曲库第一首开始，按曲库顺序播放。 */
@@ -1226,7 +1329,11 @@ class FollowAppState(
             flushProgress(rememberPosition = if (paused) null else false, force = true)
             trackedTrackId = id
             lastPositionMs = 0L
-            if (id != null) beginListening(id)
+            if (id != null) {
+                beginListening(id)
+                // 自动切歌不经过 play()，歌词必须在这里跟上，否则会一直显示上一首的词。
+                trackById(id)?.let { track -> loadLyrics(track, subtitleUrls[id]) }
+            }
         }
 
         paused = !snapshot.playWhenReady
@@ -1388,7 +1495,8 @@ class FollowAppState(
         val index = order.indexOf(currentId)
         if (index < 0) return
 
-        val nextId = order.getOrNull(index + 1) ?: return
+        // 跳过本次会话里被屏蔽的曲目。
+        val nextId = order.drop(index + 1).firstOrNull { it !in hiddenFromQueue } ?: return
         if (!prepared.add(nextId)) return
 
         val next = trackById(nextId) ?: return

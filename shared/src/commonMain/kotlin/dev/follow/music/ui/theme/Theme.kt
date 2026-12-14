@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
@@ -42,7 +43,13 @@ fun FollowTheme(
         style = PaletteStyle.TonalSpot,
     )
 
-    val systemScheme = if (appearance.colorSource == ColorSource.System) systemColorScheme() else null
+    // 系统配色一次构造即可：它只随壁纸变化，不必跟着每次组合重建四十来个颜色。
+    val systemScheme = if (appearance.colorSource == ColorSource.System) {
+        val provided = systemColorScheme()
+        remember(provided) { provided }
+    } else {
+        null
+    }
     val seed = when (appearance.colorSource) {
         ColorSource.Artwork -> artworkSeed
         ColorSource.Preset -> appearance.presetSeed

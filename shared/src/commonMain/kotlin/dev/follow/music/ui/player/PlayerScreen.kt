@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -67,7 +68,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -90,6 +96,7 @@ import dev.follow.music.ui.components.PlaybackSlider
 import dev.follow.music.ui.components.PositionText
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.ArtistProfileState
+import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricStyle
@@ -195,30 +202,52 @@ fun PlayerScreen(
                             .padding(horizontal = 24.dp),
                     ) {
                         when (PlayerTab.entries[page]) {
-                            PlayerTab.Lyrics -> AppleMusicLyrics(
-                                lines = lyrics?.lines.orEmpty(),
-                                position = {
-                                    if (scrubState.value) {
-                                        (durationMs * scrubFractionState.value).toLong() - lyricOffset
-                                    } else {
-                                        Playback.controller.progress.value.positionMs - lyricOffset
-                                    }
-                                },
-                                isPlaying = playback.isPlaying && !scrubbing,
-                                onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
-                                style = LyricStyle.Default,
-                                litColor = Color.White,
-                                baseColor = Color.White,
-                                // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
-                                positionKey = track?.id to lyricOffset,
-                                emptyContent = {
-                                    LyricPlaceholder(
-                                        loadState = state.lyricState,
-                                        onSearch = { state.openLyricSearch() },
-                                        onReload = { track?.let { state.loadLyrics(it) } },
-                                    )
-                                },
-                            )
+                            PlayerTab.Lyrics -> Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    // 上下边缘做 alpha 渐隐：用离屏合成把内容擦到透明，
+                                    // 而不是盖一层背景色——盖色在亮色封面上会变成一道深色方框。
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithContent {
+                                        drawContent()
+                                        val fadeTop = 72.dp.toPx()
+                                        val fadeBottom = 108.dp.toPx()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0f to Color.Transparent,
+                                                (fadeTop / size.height).coerceIn(0f, 0.45f) to Color.Black,
+                                                (1f - fadeBottom / size.height).coerceIn(0.55f, 1f) to Color.Black,
+                                                1f to Color.Transparent,
+                                            ),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    },
+                            ) {
+                                AppleMusicLyrics(
+                                    lines = lyrics?.lines.orEmpty(),
+                                    position = {
+                                        if (scrubState.value) {
+                                            (durationMs * scrubFractionState.value).toLong() - lyricOffset
+                                        } else {
+                                            Playback.controller.progress.value.positionMs - lyricOffset
+                                        }
+                                    },
+                                    isPlaying = playback.isPlaying && !scrubbing,
+                                    onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
+                                    style = LyricStyle.Default,
+                                    litColor = Color.White,
+                                    baseColor = Color.White,
+                                    // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
+                                    positionKey = track?.id to lyricOffset,
+                                    emptyContent = {
+                                        LyricPlaceholder(
+                                            loadState = state.lyricState,
+                                            onSearch = { state.openLyricSearch() },
+                                            onReload = { track?.let { state.loadLyrics(it) } },
+                                        )
+                                    },
+                                )
+                            }
 
                             PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
                         }
@@ -249,6 +278,7 @@ fun PlayerScreen(
                         scrubbing = false
                         Playback.controller.seekTo((durationMs * scrubFraction).toLong())
                     },
+                    onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
                 )
             }
         }
@@ -644,6 +674,7 @@ private fun Controls(
     scrubFraction: Float,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
+    onOpenQueue: () -> Unit,
 ) {
     Surface(
         modifier = Modifier
@@ -655,21 +686,35 @@ private fun Controls(
         tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(
-                text = track?.title ?: "未在播放",
-                style = FollowTypeEmphasized.titleLarge,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = track?.artist.orEmpty().ifBlank { "从链接导入开始" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.66f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track?.title ?: "未在播放",
+                        style = FollowTypeEmphasized.titleLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = track?.artist.orEmpty().ifBlank { "从链接导入开始" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.66f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // 队列入口：与胶囊上的按钮打开同一个面板，只是这里用整屏面板。
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = "播放队列",
+                        modifier = Modifier.size(22.dp),
+                        tint = Color.White.copy(alpha = 0.8f),
+                    )
+                }
+            }
 
             Spacer(Modifier.height(4.dp))
 
