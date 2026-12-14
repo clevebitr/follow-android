@@ -102,15 +102,27 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           TAG: ${{ github.ref_name }}
         run: |
+          # 版本说明写在 docs/releases/<tag>.md，存在就用它，否则退回默认文案。
+          NOTES_FILE="docs/releases/$TAG.md"
+          if [ -f "$NOTES_FILE" ]; then
+            BODY_FILE="$NOTES_FILE"
+          else
+            BODY_FILE=$(mktemp)
+            cat > "$BODY_FILE" <<TXT
+          由提交 \`$SHORT\` 构建，版本号取自标签 \`$TAG\`。
+
+          - \`follow-$VERSION-$SHORT-r.apk\`：发布签名，可直接安装
+          - \`follow-$VERSION-$SHORT-d.apk\`：调试签名，与发布签名不通用，切换需先卸载
+          TXT
+          fi
+
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "Release $TAG 已存在，改为覆盖产物"
+            echo "Release $TAG 已存在，更新说明并覆盖产物"
+            gh release edit "$TAG" --title "Follow $VERSION" --notes-file "$BODY_FILE"
             gh release upload "$TAG" dist/*.apk --clobber
           else
             gh release create "$TAG" \
               --title "Follow $VERSION" \
-              --notes "由提交 \`$SHORT\` 构建，版本号取自标签 \`$TAG\`。
-
-          - \`follow-$VERSION-$SHORT-r.apk\`：发布签名，可直接安装
-          - \`follow-$VERSION-$SHORT-d.apk\`：调试签名，与发布签名不通用，切换需先卸载" \
+              --notes-file "$BODY_FILE" \
               dist/*.apk
           fi
