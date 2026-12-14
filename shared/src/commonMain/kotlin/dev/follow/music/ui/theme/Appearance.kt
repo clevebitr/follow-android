@@ -3,7 +3,7 @@ package dev.follow.music.ui.theme
 import kotlinx.serialization.Serializable
 
 // 系统取色在低版本没有，必须能回落到封面取色
-// agents see: .agents/memories/codes/ui-Theme.md#配色来源与背景预留
+// agents see: .agents/memories/codes/ui-Theme.md#配色来源与背景
 /**
  * 配色来源。
  *
@@ -44,8 +44,8 @@ enum class PresetPalette(val label: String, val seedArgb: Long) {
 /**
  * 背景样式。
  *
- * 目前只实现静态模糊（把封面压暗后铺满整页），流体动态版本留在这里：
- * 接入时在 [FollowBackdrop] 里按同一套参数出图即可，调用方不必改。
+ * 两档互斥：静态档把封面压暗后铺满整页；流体档不用封面图，
+ * 改画一层由封面色相驱动的流动色场，与配色的来源设置无关。
  */
 @Serializable
 enum class BackdropStyle(val label: String, val detail: String) {

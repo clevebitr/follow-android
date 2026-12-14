@@ -112,7 +112,10 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowShapes
 import dev.follow.music.ui.theme.FollowTheme
-import dev.follow.music.ui.theme.rememberArtworkSeedColor
+import dev.follow.music.ui.theme.LocalArtworkPalette
+import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.theme.rememberArtworkPalette
+import dev.follow.music.ui.theme.windowSizeOf
 import kotlinx.coroutines.delay
 
 /**
@@ -151,7 +154,13 @@ fun App(
     // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
     val track = remember(playback.trackId, state.library.tracks) { state.currentTrack(playback) }
 
-    val seed = rememberArtworkSeedColor(track?.coverUrl ?: playback.coverUrl, DefaultSeedColor)
+    // 取色只跑一次：种子色交给主题，色相通过 CompositionLocal 交给流体背景。
+    val palette = rememberArtworkPalette(track?.coverUrl ?: playback.coverUrl)
+
+    // 断点在根处读一次窗口信息：各页面读 CompositionLocal，不必逐页套 BoxWithConstraints，
+    // 也不靠本层测量后回填，因此首帧就是正确档位，不会先按手机宽度排一次再重排。
+    val container = LocalWindowInfo.current.containerDpSize
+    val window = remember(container) { windowSizeOf(container) }
 
     LaunchedEffect(sharedText) {
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -191,11 +200,10 @@ fun App(
         }
     }
 
-    FollowTheme(appearance = state.appearance, artworkSeed = seed) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+    FollowTheme(appearance = state.appearance, artworkSeed = palette.seed) {
+        CompositionLocalProvider(
+            LocalArtworkPalette provides palette,
+            LocalWindowSize provides window,
         ) {
             // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
             // 动画不会被重新组合的整屏内容吃掉。

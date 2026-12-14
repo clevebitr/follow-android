@@ -118,7 +118,8 @@ private enum class PlayerTab(val label: String) {
  * 播放页：歌词为主体，控制条压在底部，右侧可切到歌曲信息。
  *
  * 两个视图放在横向分页里，左右滑动与点标题都能切换；
- * 背景用封面自身放大模糊再加主题色遮罩，歌词因此始终有稳定对比度。
+ * 背景分两档：静态档用封面自身放大模糊再加主题色遮罩；
+ * 流体档改用封面色相驱动的色场。两者都保证歌词有稳定对比度。
  *
  * 这里的组合只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
  */
@@ -148,7 +149,7 @@ fun PlayerScreen(
     // 播放页没有外层 Surface 提供内容色，图标要显式给白
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-        // 背景走统一入口：静态模糊现在实现，流体版本以后在这里接。
+        // 背景走统一入口：色相由 App 取色后下发，这里只负责出图。
         FollowBackdrop(
             style = state.appearance.backdrop,
             coverUrl = track?.coverUrl ?: playback.coverUrl,
