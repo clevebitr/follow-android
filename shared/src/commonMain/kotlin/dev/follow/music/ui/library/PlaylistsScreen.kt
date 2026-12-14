@@ -35,16 +35,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
-import dev.follow.music.ui.components.FollowTopBar
+import androidx.compose.foundation.layout.PaddingValues
 import dev.follow.music.ui.components.LocalBottomBarsInset
-import dev.follow.music.ui.components.FollowSectionCaption
-import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
@@ -52,13 +49,14 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 歌单页：自建歌单列表与新建入口。
+ * 歌单页：自建歌单列表。
  *
- * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护，
- * 因此改名或编辑歌曲不会让歌单内容失效。
+ * 它是曲库分区里的一页，与曲目页通过顶部分类徽章和左右滑动切换，
+ * 因此不再自带顶栏；新建入口由曲库页的顶栏给出。
+ * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护。
  */
 @Composable
-fun PlaylistsScreen(
+fun PlaylistsPage(
     state: FollowAppState,
     modifier: Modifier = Modifier,
 ) {
@@ -73,56 +71,33 @@ fun PlaylistsScreen(
         }
     }
 
-    val topBar = rememberFollowTopBarState()
-
-    Column(modifier = modifier.fillMaxSize()) {
-        FollowTopBar(
-            title = "歌单",
-            state = topBar,
-            navigationIcon = {
-                IconButton(onClick = { state.navigateTo(Screen.Library) }) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回曲库")
-                }
-            },
-            actions = {
-                IconButton(onClick = { state.openPlaylistEditor() }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
-                }
-            },
-        )
-
-        if (playlists.isEmpty()) {
-            FollowSectionCaption(
-                text = "0 个自建列表",
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-            )
+    if (playlists.isEmpty()) {
+        Column(modifier = modifier.fillMaxSize()) {
             EmptyPlaylists()
-            return@Column
         }
+        return
+    }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 16.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(playlists, key = { it.id }) { playlist ->
-                PlaylistRow(
-                    name = playlist.name,
-                    count = playlist.trackIds.size,
-                    preview = previews[playlist.id].orEmpty(),
-                    onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
-                    onRename = { state.openPlaylistEditor(playlist) },
-                    onDelete = { state.deletePlaylist(playlist) },
-                    modifier = Modifier.animateItem(),
-                )
-            }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 4.dp,
+            bottom = LocalBottomBarsInset.current + 24.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(playlists, key = { it.id }) { playlist ->
+            PlaylistRow(
+                name = playlist.name,
+                count = playlist.trackIds.size,
+                preview = previews[playlist.id].orEmpty(),
+                onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
+                onRename = { state.openPlaylistEditor(playlist) },
+                onDelete = { state.deletePlaylist(playlist) },
+                modifier = Modifier.animateItem(),
+            )
         }
     }
 }
@@ -260,7 +235,7 @@ fun PlaylistDetailScreen(
                 .padding(start = 8.dp, end = 20.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { state.navigateTo(Screen.Playlists) }) {
+            IconButton(onClick = { state.back() }) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowBack,
                     contentDescription = "返回",

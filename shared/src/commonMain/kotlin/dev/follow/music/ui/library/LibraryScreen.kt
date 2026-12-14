@@ -32,7 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -62,6 +63,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.core.Track
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.FollowTopBarState
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.FollowSectionCaption
@@ -98,20 +102,20 @@ import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
+import dev.follow.music.ui.state.LibraryPage
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 曲库页：导入面板 + 曲目列表。
+ * 曲库分区：曲目与歌单两页。
  *
- * 支持列表与网格两种视图，长按进入多选后可批量重新解析音轨或匹配元数据；
- * 批量任务串行执行，进度与当前曲目固定在列表上方的横条里，不随滚动消失。
+ * 顶部分类徽章与左右滑动都能换页，页内各自滚动；多选与批量任务的横条固定在曲目页顶部。
+ * 歌单不再是独立分区，也不再有自己的顶栏，避免出现「分区里套分区」的导航层级。
  *
  * 行组件只接收曲目与一组稳定的回调，任意一首曲目变化时其余行都能跳过重组。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     state: FollowAppState,
@@ -119,13 +123,101 @@ fun LibraryScreen(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val page = state.libraryPage
+    val pagerState = rememberPagerState(initialPage = page.ordinal, pageCount = { LibraryPage.entries.size })
+    val topBar = rememberFollowTopBarState()
+    var gridMode by rememberSaveable { mutableStateOf(false) }
+
+    // 外部状态（返回自歌单详情、点徽章）与滑动互相同步，避免两边各记一份页码。
+    LaunchedEffect(page) {
+        if (pagerState.currentPage != page.ordinal) pagerState.animateScrollToPage(page.ordinal)
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        val target = LibraryPage.entries[pagerState.currentPage]
+        if (state.libraryPage != target) state.selectLibraryPage(target)
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        FollowTopBar(
+            title = "Follow",
+            state = topBar,
+            actions = {
+                when (page) {
+                    LibraryPage.Tracks -> LibraryViewToggle(
+                        grid = gridMode,
+                        onToggle = { gridMode = !gridMode },
+                    )
+
+                    LibraryPage.Playlists -> IconButton(onClick = { state.openPlaylistEditor() }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                    }
+                }
+            },
+        )
+
+        LibraryPageChips(
+            current = page,
+            onSelect = { target -> state.selectLibraryPage(target) },
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) { index ->
+            when (LibraryPage.entries[index]) {
+                LibraryPage.Tracks -> TracksPage(
+                    state = state,
+                    playingTrackId = playingTrackId,
+                    isPlaying = isPlaying,
+                    topBar = topBar,
+                    gridMode = gridMode,
+                )
+
+                LibraryPage.Playlists -> PlaylistsPage(state = state)
+            }
+        }
+    }
+}
+
+/** 曲库分区的分类徽章：曲名与歌单两枚，带条目数量。 */
+@Composable
+private fun LibraryPageChips(
+    current: LibraryPage,
+    onSelect: (LibraryPage) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LibraryPage.entries.forEach { entry ->
+            FilterChip(
+                selected = entry == current,
+                onClick = { onSelect(entry) },
+                label = { Text(entry.label) },
+            )
+        }
+    }
+}
+
+/** 曲目页：导入面板、曲目列表或网格，以及多选批量横条。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TracksPage(
+    state: FollowAppState,
+    playingTrackId: String?,
+    isPlaying: Boolean,
+    topBar: FollowTopBarState,
+    gridMode: Boolean,
+) {
     val clipboard = LocalClipboardManager.current
     val importState = state.importState
     val tracks = state.library.tracks
     val batch = state.batch
-    val topBar = rememberFollowTopBarState()
 
-    var gridMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedIds.isNotEmpty()
 
@@ -144,21 +236,7 @@ fun LibraryScreen(
         selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        FollowTopBar(
-            title = "Follow",
-            state = topBar,
-            actions = {
-                IconButton(onClick = { gridMode = !gridMode }) {
-                    Icon(
-                        imageVector = if (gridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-                        contentDescription = if (gridMode) "切换为列表视图" else "切换为网格视图",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-        )
-
+    Column(modifier = Modifier.fillMaxSize()) {
         if (selectionMode || batch.running || batch.message != null) {
             BatchBar(
                 state = state,
@@ -167,7 +245,7 @@ fun LibraryScreen(
                 totalCount = tracks.size,
                 onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
                 onClearSelection = { selectedIds = emptySet() },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
 
@@ -178,8 +256,8 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .nestedScroll(topBar.nestedScrollConnection),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = 20.dp,
+                    end = 20.dp,
                     top = 4.dp,
                     bottom = LocalBottomBarsInset.current + 24.dp,
                 ),
@@ -218,8 +296,8 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .nestedScroll(topBar.nestedScrollConnection),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = 20.dp,
+                    end = 20.dp,
                     top = 4.dp,
                     bottom = LocalBottomBarsInset.current + 24.dp,
                 ),
@@ -252,6 +330,18 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+/** 顶栏里的列表 / 网格切换按钮。 */
+@Composable
+private fun LibraryViewToggle(grid: Boolean, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            imageVector = if (grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+            contentDescription = if (grid) "切换为列表视图" else "切换为网格视图",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -288,118 +378,6 @@ private fun LibraryHeaderBlock(
             count = tracks.size,
             onPlayAll = { state.playAll() },
         )
-
-        PlaylistShelf(state = state)
-    }
-}
-
-/**
- * 曲库内的歌单入口。
- *
- * 歌单不再是独立分区：这里横向列出全部歌单，点卡片进详情，
- * 右侧给「全部」与「新建」，曲目多的时候不必先滚到底部再找歌单。
- */
-@Composable
-private fun PlaylistShelf(state: FollowAppState) {
-    val playlists = state.library.playlists
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "歌单",
-                style = FollowTypeEmphasized.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${playlists.size} 个",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            if (playlists.isNotEmpty()) {
-                TextButton(onClick = { state.navigateTo(Screen.Playlists) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text("全部")
-                }
-            }
-            TextButton(onClick = { state.openPlaylistEditor() }) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("新建")
-            }
-        }
-
-        if (playlists.isEmpty()) {
-            Text(
-                text = "还没有歌单，新建一个把喜欢的曲目收在一起",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp),
-            )
-            return@Column
-        }
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-        ) {
-            items(playlists, key = { it.id }) { playlist ->
-                PlaylistCard(
-                    name = playlist.name,
-                    count = playlist.trackIds.size,
-                    onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
-                )
-            }
-        }
-    }
-}
-
-/** 歌单卡片：名称与曲目数，作为曲库页的横向入口，详情页另有一整行列表。 */
-@Composable
-private fun PlaylistCard(
-    name: String,
-    count: Int,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(FollowRadius.large),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.width(132.dp),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.QueueMusic,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "$count 首",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
     }
 }
 

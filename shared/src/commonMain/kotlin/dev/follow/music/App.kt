@@ -70,7 +70,6 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
-import dev.follow.music.ui.library.PlaylistsScreen
 import dev.follow.music.ui.platform.PlatformBackHandler
 import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
@@ -239,7 +238,7 @@ private fun snackbarBottomInset(screen: Screen): Dp {
 /** 底部导航可切换的四个分区。 */
 private fun tabIndexOf(screen: Screen): Int = when (screen) {
     // 歌单是曲库的下级页面，导航高亮跟着曲库走。
-    is Screen.Library, is Screen.Playlists, is Screen.PlaylistDetail -> 0
+    is Screen.Library, is Screen.PlaylistDetail -> 0
     is Screen.Trends -> 1
     is Screen.Stats -> 2
     is Screen.Settings -> 3
@@ -260,8 +259,6 @@ private fun TabContent(
         )
 
         Screen.Trends -> TrendsScreen(state = state)
-
-        Screen.Playlists -> PlaylistsScreen(state = state)
 
         is Screen.PlaylistDetail -> PlaylistDetailScreen(state = state, playlistId = screen.playlistId)
 

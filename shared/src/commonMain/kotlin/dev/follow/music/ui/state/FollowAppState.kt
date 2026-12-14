@@ -51,11 +51,16 @@ import kotlinx.coroutines.launch
 sealed interface Screen {
     data object Library : Screen
     data object Trends : Screen
-    data object Playlists : Screen
     data class PlaylistDetail(val playlistId: String) : Screen
     data object Stats : Screen
     data object Settings : Screen
     data object Player : Screen
+}
+
+/** 曲库分区内的两个页面：曲目与歌单，用顶部分类徽章与左右滑动切换。 */
+enum class LibraryPage(val label: String) {
+    Tracks("曲库"),
+    Playlists("歌单"),
 }
 
 /** 链接导入的进度状态。导入成功后不再驻留页面文字，改用一次性提示告知结果。 */
@@ -230,6 +235,9 @@ class FollowAppState(
         private set
 
     private var lastTab: Screen = Screen.Library
+
+    var libraryPage by mutableStateOf(LibraryPage.Tracks)
+        private set
 
     /** 最近停留的分区。播放页是全屏页，退出时回到这里。 */
     val lastTabScreen: Screen get() = lastTab
@@ -469,6 +477,11 @@ class FollowAppState(
         screen = target
     }
 
+    /** 切换曲库分区内的页面；由芯片点击与左右滑动共同驱动。 */
+    fun selectLibraryPage(page: LibraryPage) {
+        libraryPage = page
+    }
+
     /** 返回上一级；返回 false 表示交给系统处理。 */
     fun back(): Boolean = when (screen) {
         is Screen.Player -> {
@@ -476,14 +489,10 @@ class FollowAppState(
             true
         }
 
-        // 歌单已并入曲库，两个页面都是曲库的下级。
+        // 歌单详情是曲库的下级页面，返回时回到曲库并停在歌单页。
         is Screen.PlaylistDetail -> {
-            screen = Screen.Playlists
-            true
-        }
-
-        is Screen.Playlists -> {
             screen = Screen.Library
+            libraryPage = LibraryPage.Playlists
             true
         }
 
@@ -873,7 +882,10 @@ class FollowAppState(
     fun deletePlaylist(playlist: Playlist) {
         library = library.copy(playlists = library.playlists.filterNot { it.id == playlist.id })
         persistLibrary()
-        if (screen == Screen.PlaylistDetail(playlist.id)) screen = Screen.Playlists
+        if (screen == Screen.PlaylistDetail(playlist.id)) {
+            screen = Screen.Library
+            libraryPage = LibraryPage.Playlists
+        }
     }
 
     fun addTrackToPlaylist(playlistId: String, trackId: String) {
