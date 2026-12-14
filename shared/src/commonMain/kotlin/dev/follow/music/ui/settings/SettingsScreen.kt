@@ -1,8 +1,13 @@
 package dev.follow.music.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,12 +16,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -40,6 +51,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -62,6 +76,10 @@ import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.StorageState
+import dev.follow.music.ui.theme.AppearanceSettings
+import dev.follow.music.ui.theme.BackdropStyle
+import dev.follow.music.ui.theme.ColorSource
+import dev.follow.music.ui.theme.PresetPalette
 import dev.follow.music.ui.state.SyncState
 
 /**
@@ -173,6 +191,15 @@ fun SettingsScreen(
                         onClick = { confirmClearLibrary = true },
                     )
                 }
+            }
+
+            item {
+                AppearanceGroup(
+                    appearance = state.appearance,
+                    onSelectSource = { state.selectColorSource(it) },
+                    onSelectPreset = { state.selectPreset(it) },
+                    onSelectBackdrop = { state.selectBackdrop(it) },
+                )
             }
 
             item {
@@ -358,6 +385,117 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
     bytes >= 1024 -> "${bytes / 1024} KB"
     else -> "$bytes B"
+}
+
+/**
+ * 外观分组。
+ *
+ * 配色来源三选一，预制方案只在选了「预制」时才需要点；
+ * 背景样式留了动态流体的口子，现在两档都用同一套静态模糊。
+ */
+@Composable
+private fun AppearanceGroup(
+    appearance: AppearanceSettings,
+    onSelectSource: (ColorSource) -> Unit,
+    onSelectPreset: (PresetPalette) -> Unit,
+    onSelectBackdrop: (BackdropStyle) -> Unit,
+) {
+    ListSection("外观") {
+        ColorSource.entries.forEachIndexed { index, source ->
+            ListSectionItem(
+                title = source.label,
+                detail = source.detail,
+                icon = when (source) {
+                    ColorSource.Artwork -> Icons.Rounded.Palette
+                    ColorSource.System -> Icons.Rounded.ColorLens
+                    ColorSource.Preset -> Icons.Rounded.Style
+                },
+                trailing = { SelectedMark(selected = appearance.colorSource == source) },
+                onClick = { onSelectSource(source) },
+            )
+            if (index < ColorSource.entries.lastIndex) {
+                ListSectionDivider()
+            }
+        }
+
+        ListSectionDivider()
+
+        ListSectionContent {
+            Text(
+                text = "预制调色板",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PresetPalette.entries.forEach { preset ->
+                    PaletteSwatch(
+                        preset = preset,
+                        selected = appearance.colorSource == ColorSource.Preset && appearance.preset == preset,
+                        onClick = { onSelectPreset(preset) },
+                    )
+                }
+            }
+        }
+
+        ListSectionDivider()
+
+        BackdropStyle.entries.forEachIndexed { index, style ->
+            ListSectionItem(
+                title = style.label,
+                detail = style.detail,
+                icon = Icons.Rounded.BlurOn,
+                trailing = { SelectedMark(selected = appearance.backdrop == style) },
+                onClick = { onSelectBackdrop(style) },
+            )
+            if (index < BackdropStyle.entries.lastIndex) {
+                ListSectionDivider()
+            }
+        }
+    }
+}
+
+/** 选中标记：单选组里统一的勾。 */
+@Composable
+private fun SelectedMark(selected: Boolean) {
+    Icon(
+        imageVector = Icons.Rounded.Check,
+        contentDescription = null,
+        tint = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            Color.Transparent
+        },
+        modifier = Modifier.size(18.dp),
+    )
+}
+
+/** 一套预制方案的色点，选中时外面加一圈描边。 */
+@Composable
+private fun PaletteSwatch(preset: PresetPalette, selected: Boolean, onClick: () -> Unit) {
+    val color = Color(preset.seedArgb)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(color)
+                .then(
+                    if (selected) {
+                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+    }
 }
 
 /** WebDAV 配置里可以就地编辑的字段。 */

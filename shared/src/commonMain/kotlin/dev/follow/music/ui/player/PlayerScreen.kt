@@ -89,8 +89,8 @@ import dev.follow.music.ui.components.MetricRow
 import dev.follow.music.ui.components.PlaybackSlider
 import dev.follow.music.ui.components.PositionText
 import dev.follow.music.ui.components.formatDuration
-import dev.follow.music.ui.components.scrimBrush
 import dev.follow.music.ui.state.ArtistProfileState
+import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.state.FollowAppState
@@ -141,22 +141,12 @@ fun PlayerScreen(
     // 播放页没有外层 Surface 提供内容色，图标要显式给白
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-        Box(modifier = modifier.fillMaxSize().background(background)) {
-            val cover = track?.coverUrl ?: playback.coverUrl
-
-            if (!cover.isNullOrBlank()) {
-                AsyncImage(
-                    model = cover,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(56.dp),
-                )
-            }
-
-            Box(modifier = Modifier.fillMaxSize().background(scrimBrush(background)))
-
+        // 背景走统一入口：静态模糊现在实现，流体版本以后在这里接。
+        FollowBackdrop(
+            style = state.appearance.backdrop,
+            coverUrl = track?.coverUrl ?: playback.coverUrl,
+            modifier = modifier,
+        ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier

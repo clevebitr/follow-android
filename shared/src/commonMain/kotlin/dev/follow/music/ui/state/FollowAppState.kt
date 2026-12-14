@@ -19,6 +19,7 @@ import dev.follow.music.core.listeningStats
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.mergeSyncPayload
 import dev.follow.music.core.syncPayloadOf
+import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.data.WebDavConfig
@@ -34,6 +35,10 @@ import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.StorageAdmin
+import dev.follow.music.ui.theme.AppearanceSettings
+import dev.follow.music.ui.theme.BackdropStyle
+import dev.follow.music.ui.theme.ColorSource
+import dev.follow.music.ui.theme.PresetPalette
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -278,6 +283,9 @@ class FollowAppState(
     var chart by mutableStateOf(ChartState())
         private set
 
+    var appearance by mutableStateOf(AppearanceStore.load())
+        private set
+
     var batch by mutableStateOf(BatchState())
         private set
 
@@ -514,6 +522,28 @@ class FollowAppState(
         }
 
         else -> false
+    }
+
+    // ---------------------------------------------------------------- 外观
+
+    fun selectColorSource(source: ColorSource) {
+        if (appearance.colorSource == source) return
+        updateAppearance(appearance.copy(colorSource = source))
+    }
+
+    fun selectPreset(preset: PresetPalette) {
+        if (appearance.preset == preset && appearance.colorSource == ColorSource.Preset) return
+        updateAppearance(appearance.copy(preset = preset, colorSource = ColorSource.Preset))
+    }
+
+    fun selectBackdrop(style: BackdropStyle) {
+        if (appearance.backdrop == style) return
+        updateAppearance(appearance.copy(backdrop = style))
+    }
+
+    private fun updateAppearance(settings: AppearanceSettings) {
+        appearance = settings
+        AppearanceStore.save(settings)
     }
 
     // ---------------------------------------------------------------- 歌手资料

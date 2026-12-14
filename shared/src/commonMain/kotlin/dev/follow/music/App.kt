@@ -175,7 +175,7 @@ fun App(
         }
     }
 
-    FollowTheme(seedColor = seed) {
+    FollowTheme(appearance = state.appearance, artworkSeed = seed) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
