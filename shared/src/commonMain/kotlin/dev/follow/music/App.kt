@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -33,23 +36,33 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -67,10 +81,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
-import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.CapsuleProgressBackground
+import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.MiniQueueMaxRows
 import dev.follow.music.ui.components.NoticeBar
+import dev.follow.music.ui.components.QueueList
+import dev.follow.music.ui.components.SheetQueueMaxRows
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
@@ -84,12 +101,14 @@ import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
 import dev.follow.music.ui.trends.TrendsScreen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.DefaultSeedColor
 import dev.follow.music.ui.theme.FollowMotion
+import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowShapes
 import dev.follow.music.ui.theme.FollowTheme
@@ -146,10 +165,10 @@ fun App(
         onOpenPlayerConsumed()
     }
 
-    // 从后台恢复时把歌词补上，避免只有播放进度没有词。
+    // 歌词归属与当前曲目不一致时补取：从后台恢复、自动切歌都走这条兜底。
     LaunchedEffect(playback.trackId) {
         val current = track ?: return@LaunchedEffect
-        if (state.lyrics == null) state.loadLyrics(current)
+        if (state.lyricsTrackId != current.id) state.loadLyrics(current)
     }
 
     LaunchedEffect(state.screen) {
@@ -172,49 +191,44 @@ fun App(
         }
     }
 
-    FollowTheme(seedColor = seed) {
+    FollowTheme(appearance = state.appearance, artworkSeed = seed) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            // 播放页从底部长出，收起时缩回底部，与「点迷你播放条展开」的手势对应。
-            AnimatedContent(
-                targetState = state.screen is Screen.Player,
-                transitionSpec = {
-                    if (targetState) {
-                        (slideInVertically(
-                            animationSpec = spring(
-                                dampingRatio = FollowMotion.SLOW_SPATIAL_DAMPING,
-                                stiffness = FollowMotion.SLOW_SPATIAL_STIFFNESS,
-                            ),
-                        ) { it / 6 } + fadeIn(tween(durationMillis = 160))) togetherWith fadeOut(tween(durationMillis = 100))
-                    } else {
-                        fadeIn(tween(durationMillis = 160)) togetherWith
-                            (slideOutVertically(
-                                animationSpec = spring(
-                                    dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
-                                    stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
-                                ),
-                            ) { it / 6 } + fadeOut(tween(durationMillis = 120)))
-                    }
-                },
+            // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
+            // 动画不会被重新组合的整屏内容吃掉。
+            MainShell(
+                state = state,
+                playback = playback,
+                hasNowPlaying = track != null,
+                onBarsHeightChanged = { height -> bottomBarsHeight = height },
+                title = track?.title ?: playback.title,
+                artist = track?.artist ?: playback.artist,
+                coverUrl = track?.coverUrl ?: playback.coverUrl,
+            ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
+
+            // 播放页从底部长出、整屏缩回底部：位移给满高度，收起动作才看得出来。
+            AnimatedVisibility(
+                visible = state.screen is Screen.Player,
+                enter = slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f),
+                    initialOffsetY = { fullHeight -> fullHeight },
+                ) + fadeIn(tween(durationMillis = 180)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = 420f,
+                    ),
+                    targetOffsetY = { fullHeight -> fullHeight },
+                ) + fadeOut(tween(durationMillis = 200)),
                 label = "player",
-            ) { isPlayer ->
-                if (isPlayer) {
-                    PlayerScreen(state = state)
-                } else {
-                    MainShell(
-                        state = state,
-                        playback = playback,
-                        hasNowPlaying = track != null,
-                        onBarsHeightChanged = { height -> bottomBarsHeight = height },
-                        title = track?.title ?: playback.title,
-                        artist = track?.artist ?: playback.artist,
-                        coverUrl = track?.coverUrl ?: playback.coverUrl,
-                    ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
-                }
+            ) {
+                PlayerScreen(state = state)
             }
+
+            QueueSheet(state = state, playback = playback)
 
             LyricSearchSheet(state = state)
             MetadataMatchSheet(match = state.match, state = state)
@@ -236,6 +250,64 @@ fun App(
                     .padding(horizontal = 24.dp)
                     .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
             )
+        }
+    }
+}
+
+/**
+ * 播放队列面板。
+ *
+ * 与胶囊上方的迷你面板编辑同一份队列，只是这里铺满高度、可以滚。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
+    if (state.queuePanel != QueuePanel.Sheet) return
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val current = state.trackById(playback.trackId)
+
+    ModalBottomSheet(
+        onDismissRequest = { state.closeQueuePanel() },
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "播放队列",
+                    style = FollowTypeEmphasized.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { state.closeQueuePanel() }) { Text("完成") }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                QueueList(
+                    currentTrack = current,
+                    upcoming = state.upcomingQueue(),
+                    hiddenCount = state.hiddenFromQueue.size,
+                    onPlay = { track -> state.play(track) },
+                    onMove = { track, delta -> state.moveQueueItem(track, delta, commit = false) },
+                    onMoveCommitted = { state.commitQueueOrder() },
+                    onHide = { track -> state.hideFromQueue(track) },
+                    onRestoreHidden = { state.restoreQueue() },
+                    onRegenerate = { state.regenerateQueue() },
+                    maxRows = SheetQueueMaxRows,
+                )
+            }
         }
     }
 }
@@ -335,9 +407,14 @@ private fun MainShell(
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
 
-                // 直接落位：分页里已经有内容，滑动动画只是额外重绘几帧整屏。
+                // 页面已经在组合里，滑动的成本只是平移与缩放，不会重新组合整屏。
                 LaunchedEffect(targetIndex) {
-                    if (tabPager.currentPage != targetIndex) tabPager.scrollToPage(targetIndex)
+                    if (tabPager.currentPage != targetIndex) {
+                        tabPager.animateScrollToPage(
+                            page = targetIndex,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        )
+                    }
                 }
 
                 HorizontalPager(
@@ -347,6 +424,8 @@ private fun MainShell(
                     modifier = Modifier.fillMaxSize(),
                     key = { index -> tabScreenKey(tabs[index]) },
                 ) { index ->
+                    // 只让分页做平移：整屏的 alpha 与缩放都会强制离屏合成，
+                    // 每帧多一次 1440×3216 的纹理拷贝，动画反而掉帧。
                     content(tabs[index])
                 }
 
@@ -373,8 +452,30 @@ private fun MainShell(
                         title = title,
                         artist = artist,
                         coverUrl = coverUrl,
+                        queueOpen = state.queuePanel == QueuePanel.Mini,
                         onOpen = { state.navigateTo(Screen.Player) },
                         onToggle = { Playback.controller.togglePlayPause() },
+                        onToggleQueue = {
+                            state.openQueuePanel(
+                                if (state.queuePanel == QueuePanel.Mini) QueuePanel.Hidden else QueuePanel.Mini,
+                            )
+                        },
+                        queueContent = {
+                            QueueList(
+                                currentTrack = state.trackById(playback.trackId),
+                                upcoming = state.upcomingQueue(),
+                                hiddenCount = state.hiddenFromQueue.size,
+                                onPlay = { track -> state.play(track) },
+                                onMove = { track, delta -> state.moveQueueItem(track, delta, commit = false) },
+                                onMoveCommitted = { state.commitQueueOrder() },
+                                onHide = { track -> state.hideFromQueue(track) },
+                                onRestoreHidden = { state.restoreQueue() },
+                                onRegenerate = { state.regenerateQueue() },
+                                rowColor = Color.Transparent,
+                                maxRows = MiniQueueMaxRows,
+                            )
+                        },
+                        onOpenFullQueue = { state.openQueuePanel(QueuePanel.Sheet) },
                     )
                 }
 
@@ -411,22 +512,33 @@ private fun MiniPlayer(
     title: String,
     artist: String,
     coverUrl: String?,
+    queueOpen: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onOpenFullQueue: () -> Unit,
+    queueContent: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(FollowRadius.extraLarge)
+    // 折叠时是一条胶囊，展开时同一块矩形长高：圆角不变，形状自然从胶囊变成圆角面板。
+    val height by animateDpAsState(
+        targetValue = if (queueOpen) MiniPlayerExpandedHeight else MiniPlayerCollapsedHeight,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+        label = "mini-height",
+    )
+    val shape = RoundedCornerShape(MiniPlayerCorner)
 
     Surface(
         onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = shape,
-        shadowElevation = 2.dp,
+        shadowElevation = if (queueOpen) 6.dp else 2.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .height(height)
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
     ) {
         Box {
-            // 进度只填已播放的部分，形状跟着胶囊走，内容压在它上面。
+            // 强调色进度铺满整块：折叠时是胶囊的底色，展开后只有露出的边角能看到。
             CapsuleProgressBackground(
                 durationMs = playback.durationMs,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
@@ -435,55 +547,127 @@ private fun MiniPlayer(
                     .clip(shape),
             )
 
-            Row(
-                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CoverArt(
-                    url = coverUrl,
-                    modifier = Modifier.size(40.dp),
-                    cornerRadius = FollowRadius.medium,
-                )
-
-                Spacer(Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title.ifBlank { "未在播放" },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            Column {
+                // 折叠行：高度固定，展开时上半部分保持原样。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(MiniPlayerCollapsedHeight)
+                        .padding(start = 10.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverArt(
+                        url = coverUrl,
+                        modifier = Modifier.size(46.dp),
+                        cornerRadius = FollowRadius.medium,
                     )
-                    Text(
-                        text = artist.ifBlank { " " },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title.ifBlank { "未在播放" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = artist.ifBlank { " " },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(Modifier.width(4.dp))
+
+                    // 队列入口：点一下把胶囊长开，再点收回。
+                    IconButton(onClick = onToggleQueue, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = if (queueOpen) "收起播放队列" else "播放队列",
+                            modifier = Modifier.size(22.dp),
+                            tint = if (queueOpen) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+
+                    FilledIconButton(
+                        onClick = onToggle,
+                        modifier = Modifier.size(40.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
-                Spacer(Modifier.width(8.dp))
-
-                FilledIconButton(
-                    onClick = onToggle,
-                    modifier = Modifier.size(40.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                // 展开区：队列在里面滚动，右下角给出「全部」入口。
+                AnimatedVisibility(
+                    visible = queueOpen,
+                    enter = fadeIn(tween(140, delayMillis = 60)),
+                    exit = fadeOut(tween(90)),
                 ) {
-                    Icon(
-                        imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playback.isPlaying) "暂停" else "播放",
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "播放队列",
+                                style = FollowTypeEmphasized.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = onOpenFullQueue) { Text("全部") }
+                        }
+
+                        // 展开区单独给一层实底：胶囊的进度底色会透上来，列表浮在上面会显得脏。
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(FollowRadius.large),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp, horizontal = 6.dp),
+                            ) {
+                                queueContent()
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+/** 迷你播放条的折叠高度：与导航栏高度对齐，别再显得比它矮一截。 */
+private val MiniPlayerCollapsedHeight: Dp = 68.dp
+
+/** 展开后队列区的高度：露出三首多一点，再多就去「全部」里看。 */
+private val MiniPlayerExpandedHeight: Dp = 320.dp
+
+/** 胶囊圆角：折叠时自动夹成半圆，展开后就是普通圆角面板。 */
+private val MiniPlayerCorner: Dp = 32.dp
 
 /**
  * 悬浮胶囊导航。
@@ -562,6 +746,11 @@ private fun NavItem(
         animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
         label = "nav-content",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.1f else 1f,
+        animationSpec = spring(dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING, stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS),
+        label = "nav-icon",
+    )
 
     Column(
         modifier = modifier
@@ -577,7 +766,12 @@ private fun NavItem(
             imageVector = entry.icon,
             contentDescription = entry.label,
             tint = content,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
         )
         Spacer(Modifier.height(3.dp))
         Text(

@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
@@ -22,15 +23,17 @@ val DefaultSeedColor = Color(0xFF9C8CD8)
 /**
  * 深色优先的主题外壳。
  *
- * 配色由封面主色经 HCT 生成（Material Color Utilities 的 TonalSpot 调色板），
+ * 三套配色来源（见 [ColorSource]）：封面取色、系统取色引擎、预制调色板。
  * 动效统一使用 M3 Expressive 的弹簧方案（见 [FollowMotion]），不叠加缓动曲线。
  *
  * 调色板生成放到后台线程：一次换曲就要重算四十来个颜色，
  * 在主线程算会让播放页的入场动画掉帧，而配色差半帧到达没人看得出来。
+ * 系统取色与预制方案都只有四十来个颜色的常量替换，不需要额外线程。
  */
 @Composable
 fun FollowTheme(
-    seedColor: Color = DefaultSeedColor,
+    appearance: AppearanceSettings = AppearanceSettings(),
+    artworkSeed: Color = DefaultSeedColor,
     content: @Composable () -> Unit,
 ) {
     val fallback = rememberDynamicColorScheme(
@@ -40,13 +43,30 @@ fun FollowTheme(
         style = PaletteStyle.TonalSpot,
     )
 
-    val colorScheme by produceState(initialValue = fallback, key1 = seedColor) {
-        value = if (seedColor == DefaultSeedColor) {
-            fallback
-        } else {
-            withContext(Dispatchers.Default) {
+    // 系统配色一次构造即可：它只随壁纸变化，不必跟着每次组合重建四十来个颜色。
+    val systemScheme = if (appearance.colorSource == ColorSource.System) {
+        val provided = systemColorScheme()
+        remember(provided) { provided }
+    } else {
+        null
+    }
+    val seed = when (appearance.colorSource) {
+        ColorSource.Artwork -> artworkSeed
+        ColorSource.Preset -> appearance.presetSeed
+        ColorSource.System -> artworkSeed
+    }
+
+    val colorScheme by produceState(
+        initialValue = systemScheme ?: fallback,
+        key1 = appearance.colorSource,
+        key2 = seed,
+    ) {
+        value = when {
+            appearance.colorSource == ColorSource.System && systemScheme != null -> systemScheme
+            seed == DefaultSeedColor -> fallback
+            else -> withContext(Dispatchers.Default) {
                 dynamicColorScheme(
-                    seedColor = seedColor,
+                    seedColor = seed,
                     isDark = true,
                     isAmoled = false,
                     style = PaletteStyle.TonalSpot,

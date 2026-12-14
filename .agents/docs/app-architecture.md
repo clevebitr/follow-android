@@ -115,6 +115,18 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 批量结果只写曲库，不打断正在播放的曲目：音轨解析结果进入会话缓存，下次播放直接命中。
 - 元数据匹配按标题相似度取候选，标题对不上就跳过，宁可少改也不乱改。
 
+### 播放队列
+
+- 队列是「曲库顺序 + 本次播放的调整」：`playContext` 保存 id 顺序，
+  `hiddenFromQueue` 保存本次会话里被移除的曲目，两者都不动曲库本身。
+- 单曲点播（没有显式上下文）时按曲库随机铺一条队列，队列不会只有一首；
+  面板里可以「按曲库重新生成」，也可以长按拖动排序、逐首移除、一键恢复。
+- 播放器只持有当前曲目与预排的一首，因此队列编辑后清空待播再补一次即可，
+  正在播放的曲目不受影响（`PlayerController.clearUpcoming`）。
+- 拖动过程中只改内存顺序，松手才重排播放器：每越过一行就清队重排会触发预解析与网络请求，
+  手势会立刻拖不动。
+- 行是绝对定位 + 槽位弹簧动画：拖动时被拖的那行跟手，其余行平滑让位。
+
 ### 性能
 
 - 四个分区放在禁用滑动的 `HorizontalPager` 里，访问过的页面保留在组合中，
@@ -143,7 +155,11 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 类型：M3 的 15 个基线角色与 15 个 emphasized 角色，emphasized 只改字重与字距。
 - 圆角：十档标度，嵌套容器的内圆角等于外圆角减内边距。
 - 动效：expressive 弹簧令牌（spatial 允许回弹，effects 阻尼恒为 1）。
-- 配色：封面取色作为种子，经 Material Color Utilities 的 TonalSpot 生成整套深色板。
+- 配色：三套来源可选——封面取色（Material Color Utilities 的 TonalSpot 现算）、
+  系统取色（Android 12 起的 `dynamicDarkColorScheme`）、五组预制调色板；
+  低版本没有系统取色时自动回落到封面取色，设置存 `appearance.json`。
+- 背景：`FollowBackdrop` 统一出图，静态模糊已实现，`BackdropStyle.Fluid`
+  是给封面取色的流动模糊留的位置；取样压到 480px、模糊走 GPU 的 RenderEffect。
 
 ### 关键约定
 
@@ -194,6 +210,14 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - `StorageAdmin` 负责统计与清理：歌词缓存、封面缓存、日志、曲库文件，并给出绝对路径。
 - `AppLog` 记录导入、解析、取词、播放的关键节点与失败，超过 256KB 自动截断。
 - 设置页可查看日志、清空日志、清空续播位置、清空曲库与歌单。
+
+### 构建与发布
+
+- CI 在推 `v*` 标签时用标签里的版本号构建：`-PfollowVersionName` / `-PfollowVersionCode`
+  覆盖 Gradle 默认值，versionCode 按 `major*10000 + minor*100 + patch` 换算。
+- 推到 main 只跑测试与 debug 打包，不打标签；发布只走标签，历史里不会堆满自动标签。
+- 发布签名从仓库 Secrets 还原（`FOLLOW_KEYSTORE_BASE64` / `FOLLOW_KEYSTORE_PASSWORD`），
+  缺任一项时产物退化为未签名并在日志里给出告警。
 
 ## 附录：2026-12 增补（通知、统计与渲染开销）
 

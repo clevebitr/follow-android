@@ -15,8 +15,10 @@ android {
         applicationId = "dev.follow.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.0.0"
+        // 版本号默认值可在构建时用 -PfollowVersionName / -PfollowVersionCode 覆盖，
+        // CI 按推送的标签（v1.2.3）注入对应版本。
+        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 4
+        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.1.0"
     }
 
     buildFeatures {

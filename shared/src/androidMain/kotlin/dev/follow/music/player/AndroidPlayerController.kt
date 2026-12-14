@@ -128,6 +128,16 @@ private class AndroidPlayerController(
         publish()
     }
 
+    override fun clearUpcoming() {
+        val mediaController = controller ?: return
+        val from = mediaController.currentMediaItemIndex + 1
+        val count = mediaController.mediaItemCount - from
+        if (count > 0) {
+            mediaController.removeMediaItems(from, from + count)
+        }
+        publish()
+    }
+
     // 元数据是媒体项的一部分，改完标题后必须替换媒体项，通知栏才会跟着变。
     // agents see: .agents/memories/codes/player-AndroidPlayerController.md#元数据回写
     override fun updateMetadata(track: Track) {

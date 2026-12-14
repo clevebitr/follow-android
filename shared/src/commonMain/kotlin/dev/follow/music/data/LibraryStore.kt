@@ -19,6 +19,8 @@ data class LibraryState(
     val currentTrackId: String? = null,
     /** 近期播放记录，按时间升序，仅保留有限条数供统计页使用。 */
     val history: List<PlayRecord> = emptyList(),
+    /** 曲库页用网格还是列表；随曲库一起落盘，进播放页或重启都保持。 */
+    val libraryGrid: Boolean = false,
 )
 
 private const val LIBRARY_FILE = "library.json"

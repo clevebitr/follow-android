@@ -126,7 +126,6 @@ fun LibraryScreen(
     val page = state.libraryPage
     val pagerState = rememberPagerState(initialPage = page.ordinal, pageCount = { LibraryPage.entries.size })
     val topBar = rememberFollowTopBarState()
-    var gridMode by rememberSaveable { mutableStateOf(false) }
 
     // 外部状态（返回自歌单详情、点徽章）与滑动互相同步，避免两边各记一份页码。
     LaunchedEffect(page) {
@@ -144,8 +143,8 @@ fun LibraryScreen(
             actions = {
                 when (page) {
                     LibraryPage.Tracks -> LibraryViewToggle(
-                        grid = gridMode,
-                        onToggle = { gridMode = !gridMode },
+                        grid = state.libraryGrid,
+                        onToggle = { state.toggleLibraryGrid() },
                     )
 
                     LibraryPage.Playlists -> IconButton(onClick = { state.openPlaylistEditor() }) {
@@ -173,7 +172,7 @@ fun LibraryScreen(
                     playingTrackId = playingTrackId,
                     isPlaying = isPlaying,
                     topBar = topBar,
-                    gridMode = gridMode,
+                    gridMode = state.libraryGrid,
                 )
 
                 LibraryPage.Playlists -> PlaylistsPage(state = state)
