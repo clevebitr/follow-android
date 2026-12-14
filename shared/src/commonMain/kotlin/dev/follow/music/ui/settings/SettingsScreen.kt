@@ -445,6 +445,14 @@ private fun WebDavGroup(
             onClick = onTest,
         )
         ListSectionDivider()
+        ListSectionContent {
+            Text(
+                text = "密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        ListSectionDivider()
         ListSectionItem(
             title = "立即同步",
             detail = "歌单与收听统计双向合并，合并结果写回远端",
