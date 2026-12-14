@@ -10,43 +10,25 @@ enum class FloatingLyricsAlignment(val label: String) {
     End("靠右"),
 }
 
-/** 可调参数的取值范围与步长，编辑器与学生端都读这一份。 */
-object FloatingLyricsLimits {
-    const val TextSizeMinSp = 16f
-    const val TextSizeMaxSp = 40f
-
-    const val BackgroundAlphaMin = 0f
-    const val BackgroundAlphaMax = 1f
-
-    const val CornerRadiusMaxDp = 40f
-
-    const val PaddingMinDp = 4f
-    const val PaddingMaxDp = 32f
-
-    const val MaxWidthMinFraction = 0.4f
-    const val MaxWidthMaxFraction = 1f
-
-    /** 上下文行数：0 表示只显示当前行，2 表示上下各一行的三行版。 */
-    const val ContextLinesMax = 2
-
-    /** 可选字重，与 M3 的 title/label 角色保持同一档差异。 */
-    val FontWeights = listOf(400, 500, 600, 700)
-}
-
 /**
  * 悬浮歌词的样式。
  *
  * 只存数字与色值，不存 Compose 类型：编辑器、渲染器与持久化共用同一份模型，
  * 渲染时才换算成 sp/dp 与 Color。所有默认值都按「黑底下压得住、白字不刺眼」调过。
+ *
+ * 只有一种文字色：已唱部分不是另一个颜色，而是同一个颜色提到接近不透明（见
+ * `FloatingLyricsTone`），颜色统一才不会抢桌面与封面。
  */
 @Serializable
 data class FloatingLyricsStyle(
     val textSizeSp: Float = 26f,
-    val fontWeight: Int = 600,
-    /** 未唱部分的文字色。 */
+    /**
+     * 字重取系统字体真正带有的档位（400/500/700）。
+     * 写 600 在只带 Regular/Medium/Bold 的系统字体上会回落到 Medium，看起来偏瘦。
+     */
+    val fontWeight: Int = 700,
+    /** 文字色；已唱与未唱只差亮度。 */
     val textColorArgb: Long = 0xFFFFFFFF,
-    /** 已唱部分的高亮色。 */
-    val highlightColorArgb: Long = 0xFFD6C8FF,
     /** 底板不透明度，0 表示不要底板。 */
     val backgroundAlpha: Float = 0.32f,
     val backgroundArgb: Long = 0xFF141218,
@@ -55,8 +37,6 @@ data class FloatingLyricsStyle(
     val verticalPaddingDp: Float = 10f,
     /** 窗口最大宽度占可用宽度的比例。 */
     val maxWidthFraction: Float = 0.92f,
-    /** 当前行上下各显示几行，0..2。 */
-    val contextLines: Int = 1,
     val alignment: FloatingLyricsAlignment = FloatingLyricsAlignment.Center,
     /** 暂停时是否把浮层淡到半透明而不是直接隐藏。 */
     val fadeWhenPaused: Boolean = true,
@@ -74,10 +54,12 @@ data class FloatingLyricsPlacement(
     val yFraction: Float = 0.72f,
 )
 
-/** 悬浮歌词的整体设置：是否开启、样式与位置。 */
+/** 悬浮歌词的整体设置：是否开启、是否锁住位置、样式与位置。 */
 @Serializable
 data class FloatingLyricsSettings(
     val enabled: Boolean = false,
+    /** 位置锁定：锁定后浮层不接收触摸，只能从设置页或通知栏解锁。 */
+    val locked: Boolean = false,
     val style: FloatingLyricsStyle = FloatingLyricsStyle(),
     val placement: FloatingLyricsPlacement = FloatingLyricsPlacement(),
 )

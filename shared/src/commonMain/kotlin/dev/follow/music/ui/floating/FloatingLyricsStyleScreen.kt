@@ -41,8 +41,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.FloatingLyricsAlignment
-import dev.follow.music.core.FloatingLyricsLimits
 import dev.follow.music.core.FloatingLyricsStyle
+import dev.follow.music.core.FloatingLyricsStyleSection
+import dev.follow.music.core.FloatingLyricsStyleSpec
 import dev.follow.music.core.LyricLine
 import dev.follow.music.core.LyricWord
 import dev.follow.music.ui.components.FollowTopBar
@@ -56,7 +57,6 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
-import kotlin.math.roundToInt
 
 /** 样式页的帮助内容。 */
 private val FloatingLyricsHelp = HelpContent(
@@ -64,6 +64,7 @@ private val FloatingLyricsHelp = HelpContent(
     paragraphs = listOf(
         "浮层只跟随本应用的播放，不读取其他音乐应用。",
         "需要「显示在其他应用上层」权限，开启后可以拖到任意位置，双击临时隐藏。",
+        "点一下浮层会浮出小锁，锁住后位置不再被拖动；解锁在设置页或通知栏。",
         "暂停 3 秒后会淡到半透明，恢复播放立刻还原；锁屏时浮层自动隐藏。",
         "样式改动即时生效，位置与样式都存在本机。",
     ),
@@ -111,30 +112,37 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
             item { StylePreview(style = style) }
 
             item {
-                ListSection("文字") {
-                    ListSectionContent(divider = true) {
-                        StyleSlider(
-                            label = "字号",
-                            valueText = "${style.textSizeSp.roundToInt()} sp",
-                            value = style.textSizeSp,
-                            range = FloatingLyricsLimits.TextSizeMinSp..FloatingLyricsLimits.TextSizeMaxSp,
-                            steps = ((FloatingLyricsLimits.TextSizeMaxSp - FloatingLyricsLimits.TextSizeMinSp) / 2).toInt() - 1,
-                            onChange = { value -> state.previewFloatingLyricsStyle(style.copy(textSizeSp = value)) },
-                            onChangeDone = { state.commitFloatingLyricsStyle() },
+                ListSection("预设") {
+                    ListSectionContent {
+                        ChoiceRow(
+                            label = "整套切换",
+                            options = FloatingLyricsStyleSpec.presets.map { preset -> preset.label to preset.label },
+                            selected = FloatingLyricsStyleSpec.presets
+                                .firstOrNull { it.style == style }?.label.orEmpty(),
+                            onSelect = { label ->
+                                FloatingLyricsStyleSpec.presets
+                                    .firstOrNull { it.label == label }
+                                    ?.let { state.updateFloatingLyricsStyle(it.style) }
+                            },
                         )
-                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+
+            item {
+                ListSection(FloatingLyricsStyleSection.Text.title) {
+                    ListSectionContent(divider = true) {
+                        SliderRows(section = FloatingLyricsStyleSection.Text, style = style, state = state)
+                    }
+
+                    ListSectionContent(divider = true) {
                         ChoiceRow(
                             label = "字重",
-                            options = FloatingLyricsLimits.FontWeights.map { weight ->
-                                weight to when (weight) {
-                                    400 -> "常规"
-                                    500 -> "中黑"
-                                    600 -> "中粗"
-                                    else -> "粗体"
-                                }
-                            },
+                            options = FloatingLyricsStyleSpec.weights,
                             selected = style.fontWeight,
-                            onSelect = { weight -> state.updateFloatingLyricsStyle(style.copy(fontWeight = weight)) },
+                            onSelect = { weight ->
+                                state.updateFloatingLyricsStyle(style.copy(fontWeight = weight))
+                            },
                         )
                     }
 
@@ -144,12 +152,6 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
                             selected = style.textColorArgb,
                             onSelect = { argb -> state.updateFloatingLyricsStyle(style.copy(textColorArgb = argb)) },
                         )
-                        Spacer(Modifier.height(12.dp))
-                        ColorRow(
-                            label = "已唱高亮",
-                            selected = style.highlightColorArgb,
-                            onSelect = { argb -> state.updateFloatingLyricsStyle(style.copy(highlightColorArgb = argb)) },
-                        )
                     }
 
                     ListSectionContent {
@@ -157,69 +159,18 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
                             label = "对齐",
                             options = FloatingLyricsAlignment.entries.map { it to it.label },
                             selected = style.alignment,
-                            onSelect = { alignment -> state.updateFloatingLyricsStyle(style.copy(alignment = alignment)) },
+                            onSelect = { alignment ->
+                                state.updateFloatingLyricsStyle(style.copy(alignment = alignment))
+                            },
                         )
                     }
                 }
             }
 
             item {
-                ListSection("底板与尺寸") {
-                    ListSectionContent(divider = true) {
-                        StyleSlider(
-                            label = "底板不透明度",
-                            valueText = "${(style.backgroundAlpha * 100).roundToInt()}%",
-                            value = style.backgroundAlpha,
-                            range = FloatingLyricsLimits.BackgroundAlphaMin..FloatingLyricsLimits.BackgroundAlphaMax,
-                            steps = 19,
-                            onChange = { value -> state.previewFloatingLyricsStyle(style.copy(backgroundAlpha = value)) },
-                            onChangeDone = { state.commitFloatingLyricsStyle() },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        StyleSlider(
-                            label = "圆角",
-                            valueText = "${style.cornerRadiusDp.roundToInt()} dp",
-                            value = style.cornerRadiusDp,
-                            range = 0f..FloatingLyricsLimits.CornerRadiusMaxDp,
-                            steps = (FloatingLyricsLimits.CornerRadiusMaxDp / 2).toInt() - 1,
-                            onChange = { value -> state.previewFloatingLyricsStyle(style.copy(cornerRadiusDp = value)) },
-                            onChangeDone = { state.commitFloatingLyricsStyle() },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        StyleSlider(
-                            label = "内边距",
-                            valueText = "${style.horizontalPaddingDp.roundToInt()} dp",
-                            value = style.horizontalPaddingDp,
-                            range = FloatingLyricsLimits.PaddingMinDp..FloatingLyricsLimits.PaddingMaxDp,
-                            steps = ((FloatingLyricsLimits.PaddingMaxDp - FloatingLyricsLimits.PaddingMinDp) / 2).toInt() - 1,
-                            onChange = { value ->
-                                state.previewFloatingLyricsStyle(
-                                    style.copy(horizontalPaddingDp = value, verticalPaddingDp = value * 0.55f),
-                                )
-                            },
-                            onChangeDone = { state.commitFloatingLyricsStyle() },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        StyleSlider(
-                            label = "最大宽度",
-                            valueText = "${(style.maxWidthFraction * 100).roundToInt()}%",
-                            value = style.maxWidthFraction,
-                            range = FloatingLyricsLimits.MaxWidthMinFraction..FloatingLyricsLimits.MaxWidthMaxFraction,
-                            steps = 11,
-                            onChange = { value -> state.previewFloatingLyricsStyle(style.copy(maxWidthFraction = value)) },
-                            onChangeDone = { state.commitFloatingLyricsStyle() },
-                        )
-                    }
-
+                ListSection(FloatingLyricsStyleSection.Panel.title) {
                     ListSectionContent {
-                        ChoiceRow(
-                            label = "行数",
-                            options = (0..FloatingLyricsLimits.ContextLinesMax).map { context ->
-                                (context * 2 + 1) to "${context * 2 + 1} 行"
-                            },
-                            selected = style.contextLines,
-                            onSelect = { context -> state.updateFloatingLyricsStyle(style.copy(contextLines = context)) },
-                        )
+                        SliderRows(section = FloatingLyricsStyleSection.Panel, style = style, state = state)
                     }
                 }
             }
@@ -282,6 +233,8 @@ private fun StylePreview(style: FloatingLyricsStyle) {
                 style = style,
                 positionProvider = { demoPosition.longValue },
                 modifier = Modifier.padding(12.dp),
+                // 预览也画那圈进度描边：放一遍循环，正好把整圈走满。
+                progressProvider = { demoPosition.longValue.toFloat() / PreviewLoopMs.toFloat() },
             )
         }
     }
@@ -327,6 +280,34 @@ private fun words(text: String, startMs: Long, endMs: Long): List<LyricWord> {
     }
 }
 
+/**
+ * 一节里的全部滑杆，定义取自 [FloatingLyricsStyleSpec]。
+ *
+ * 范围、步长、单位、文案与读写都在 core 的参数表里：
+ * 这里只负责排版，加一个参数不必再改这个文件。
+ */
+@Composable
+private fun SliderRows(
+    section: FloatingLyricsStyleSection,
+    style: FloatingLyricsStyle,
+    state: FollowAppState,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FloatingLyricsStyleSpec.slidersIn(section).forEach { slider ->
+            val value = slider.read(style)
+            StyleSlider(
+                label = slider.label,
+                valueText = slider.display(value),
+                value = value,
+                range = slider.min..slider.max,
+                steps = slider.steps,
+                onChange = { next -> state.previewFloatingLyricsStyle(slider.write(style, next)) },
+                onChangeDone = { state.commitFloatingLyricsStyle() },
+            )
+        }
+    }
+}
+
 /** 一行滑杆：左边标签、右边当前值，下面一条滑杆。 */
 @Composable
 private fun StyleSlider(
@@ -362,7 +343,7 @@ private fun StyleSlider(
     }
 }
 
-/** 一行单选芯片：字重、对齐、行数共用。 */
+/** 一行单选芯片：字重与对齐共用。 */
 @Composable
 private fun <T> ChoiceRow(
     label: String,

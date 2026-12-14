@@ -685,6 +685,17 @@ class FollowAppState(
         updateFloatingLyrics(floatingLyrics.copy(enabled = enabled))
     }
 
+    /**
+     * 位置锁定。
+     *
+     * 锁定后浮层不接收触摸，解锁入口只剩这里与通知栏，
+     * 因此这个开关必须一直可点，不能随浮层是否运行一起禁用。
+     */
+    fun setFloatingLyricsLocked(locked: Boolean) {
+        if (floatingLyrics.locked == locked) return
+        updateFloatingLyrics(floatingLyrics.copy(locked = locked))
+    }
+
     /** 拖动滑杆时只改内存中的样式，避免每帧写一次文件。 */
     fun previewFloatingLyricsStyle(style: FloatingLyricsStyle) {
         floatingLyrics = floatingLyrics.copy(style = style)

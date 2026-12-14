@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.follow.music.core.AppLog
@@ -69,11 +70,27 @@ class FloatingLyricsService : Service() {
 
         settings = FloatingLyricsStore.load()
         host = FloatingLyricsWindowHost(this).apply {
-            clockPosition = { clock.positionAt(SystemClock.uptimeMillis()) }
+            // 与播放页同一口径：歌词时间轴 = 播放位置 − 曲目偏移，
+            // 否则在播放页调过偏移的歌，桌面上的词会差上那几百毫秒。
+            clockPosition = {
+                val playback = Playback.controller.state.value
+                val offset = AppState.get().currentTrack(playback)?.lyricOffsetMs ?: 0L
+                clock.positionAt(SystemClock.uptimeMillis()) - offset
+            }
+            // 胶囊边缘的进度描边取原始播放位置：它表示「这首放了多少」，与歌词偏移无关。
+            progressOf = {
+                val duration = Playback.controller.state.value.durationMs
+                if (duration > 0L) {
+                    clock.positionAt(SystemClock.uptimeMillis()).toFloat() / duration.toFloat()
+                } else {
+                    0f
+                }
+            }
             onDoubleTap = { setVisible(false) }
+            onLockRequest = { setLocked(true) }
             onPlacementChanged = { placement ->
                 settings = settings.copy(placement = placement)
-                FloatingLyricsStore.save(settings)
+                persistSettings()
             }
         }
 
@@ -117,9 +134,11 @@ class FloatingLyricsService : Service() {
 
             ACTION_REFRESH -> refreshFromStore()
             ACTION_TOGGLE -> setVisible(!visible)
+            ACTION_UNLOCK -> setLocked(false)
             ACTION_STOP -> {
                 // 从通知栏关闭等价于用户关掉开关，否则下次启动又会被自动拉起。
-                FloatingLyricsStore.save(FloatingLyricsStore.load().copy(enabled = false))
+                settings = FloatingLyricsStore.load().copy(enabled = false)
+                persistSettings()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -203,6 +222,37 @@ class FloatingLyricsService : Service() {
         notifyState()
     }
 
+    /**
+     * 位置锁定只能从浮层本身锁、从设置页或通知栏解。
+     *
+     * 锁定后窗口切到点击穿透，没有任何触摸能传进浮层，因此当场就要告诉用户去哪解锁，
+     * 否则只能靠翻设置页或猜。
+     */
+    private fun setLocked(locked: Boolean) {
+        if (settings.locked == locked) return
+        settings = settings.copy(locked = locked)
+        persistSettings()
+        host.update(settings)
+        notifyState()
+        if (locked) {
+            // 文字 toast 在后台也能弹；个别 ROM 关掉通知后可能不显示，因此只当辅助提醒。
+            runCatching {
+                Toast.makeText(this, "已锁定位置，可在通知栏里解锁", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * 落盘并把设置推回界面副本。
+     *
+     * 浮层与界面在同一个进程里各持一份设置：这里改完不推回去，
+     * 界面下一次写盘（比如拨一下锁定开关）就会用旧副本把浮层刚改的位置或锁定状态盖掉。
+     */
+    private fun persistSettings() {
+        FloatingLyricsStore.save(settings)
+        AppState.get().refreshFloatingLyrics()
+    }
+
     private fun setVisible(value: Boolean) {
         if (visible == value) {
             host.setVisible(value)
@@ -237,6 +287,7 @@ class FloatingLyricsService : Service() {
         val title = track?.displayName ?: "悬浮歌词"
         val detail = when {
             !visible -> "浮层已隐藏，点「显示」恢复"
+            settings.locked -> "位置已锁定，点「解锁」恢复拖动"
             track == null -> "没有正在播放的曲目"
             state.lyrics == null -> "正在取歌词…"
             else -> "点通知回到应用"
@@ -257,6 +308,9 @@ class FloatingLyricsService : Service() {
             if (visible) "隐藏" else "显示",
             servicePendingIntent(ACTION_TOGGLE, TOGGLE_REQUEST_CODE),
         )
+        if (settings.locked) {
+            builder.addAction(0, "解锁", servicePendingIntent(ACTION_UNLOCK, UNLOCK_REQUEST_CODE))
+        }
         builder.addAction(0, "关闭", servicePendingIntent(ACTION_STOP, STOP_REQUEST_CODE))
         return builder.build()
     }
@@ -320,12 +374,14 @@ class FloatingLyricsService : Service() {
         const val ACTION_STOP = "dev.follow.music.action.FLOATING_STOP"
         const val ACTION_REFRESH = "dev.follow.music.action.FLOATING_REFRESH"
         const val ACTION_TOGGLE = "dev.follow.music.action.FLOATING_TOGGLE"
+        const val ACTION_UNLOCK = "dev.follow.music.action.FLOATING_UNLOCK"
 
         private const val CHANNEL_ID = "follow_floating_lyrics"
         private const val NOTIFICATION_ID = 0x0F0200
         private const val OPEN_REQUEST_CODE = 11
         private const val TOGGLE_REQUEST_CODE = 12
         private const val STOP_REQUEST_CODE = 13
+        private const val UNLOCK_REQUEST_CODE = 14
 
         /** 暂停后多久开始淡出；太短会在换气口闪烁。 */
         private const val PauseFadeDelayMs = 3_000L

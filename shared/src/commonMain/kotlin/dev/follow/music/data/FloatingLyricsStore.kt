@@ -1,6 +1,7 @@
 package dev.follow.music.data
 
 import dev.follow.music.core.FloatingLyricsSettings
+import dev.follow.music.core.FloatingLyricsStyleSpec
 import dev.follow.music.net.FollowJson
 
 /**
@@ -14,8 +15,15 @@ object FloatingLyricsStore {
 
     fun load(): FloatingLyricsSettings {
         val text = LocalFiles.read(FLOATING_LYRICS_FILE) ?: return FloatingLyricsSettings()
-        return runCatching { FollowJson.decodeFromString<FloatingLyricsSettings>(text) }
+        val settings = runCatching { FollowJson.decodeFromString<FloatingLyricsSettings>(text) }
             .getOrDefault(FloatingLyricsSettings())
+        // 老版本写过系统字体没有的 600 档字重：读盘时收拢到真实存在的档位。
+        val weight = FloatingLyricsStyleSpec.normalizedWeight(settings.style.fontWeight)
+        return if (weight == settings.style.fontWeight) {
+            settings
+        } else {
+            settings.copy(style = settings.style.copy(fontWeight = weight))
+        }
     }
 
     fun save(settings: FloatingLyricsSettings) {

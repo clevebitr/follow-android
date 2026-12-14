@@ -78,6 +78,7 @@ import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.StorageState
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
@@ -367,8 +368,12 @@ fun SettingsScreen(
  */
 @Composable
 private fun FloatingLyricsGroup(state: FollowAppState) {
-    // 通知栏里关掉浮层后这里要跟着回到关闭，因此每次进入都重读一次。
-    LaunchedEffect(Unit) { state.refreshFloatingLyrics() }
+    // 浮层上点的小锁、通知栏里的开关与解锁都会改写磁盘上的设置，这里必须重读。
+    // 分区页面常驻组合，`LaunchedEffect(Unit)` 只会在首次进页时跑一次，
+    // 因此键要用当前屏幕：回到设置页才算「重新进入」。
+    LaunchedEffect(state.screen) {
+        if (state.screen is Screen.Settings) state.refreshFloatingLyrics()
+    }
 
     val enabled = state.floatingLyrics.enabled
     val granted = FloatingLyricsHost.overlayPermissionGranted()
@@ -422,8 +427,24 @@ private fun FloatingLyricsGroup(state: FollowAppState) {
             },
         )
         ListSectionItem(
+            title = "位置锁定",
+            detail = if (state.floatingLyrics.locked) {
+                "已锁定：浮层不接收触摸，可在通知栏或这里解锁"
+            } else {
+                "锁住后拖动不会挪动浮层，适合放开手看歌词"
+            },
+            icon = Icons.Rounded.Lock,
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = state.floatingLyrics.locked,
+                    onCheckedChange = { value -> state.setFloatingLyricsLocked(value) },
+                )
+            },
+        )
+        ListSectionItem(
             title = "样式与位置",
-            detail = "字号、颜色、底板、行数与对齐",
+            detail = "字号、颜色、底板与对齐",
             icon = Icons.Rounded.Style,
             trailing = { ListSectionValue("编辑") },
             onClick = { state.openFloatingLyricsStyle() },

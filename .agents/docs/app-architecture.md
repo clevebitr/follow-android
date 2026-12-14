@@ -36,7 +36,7 @@ shared/src/commonMain/kotlin/dev/follow/music/
   ui/lyrics                     逐字歌词排版与绘制
   ui/trends                     地区榜单（只读）
   ui/stats                      统计组件墙
-  ui/floating                   悬浮歌词画布与样式页
+  ui/floating                   悬浮歌词画布、锁徽标与样式页
   ui/state                      FollowAppState：界面状态中枢
 shared/src/androidMain/kotlin/dev/follow/music/
   net/Http.android.kt           OkHttp 引擎
@@ -44,7 +44,7 @@ shared/src/androidMain/kotlin/dev/follow/music/
   player/AndroidPlayerController.kt  MediaController 封装
   playback/FollowPlaybackService.kt  MediaSessionService + ExoPlayer
   ui/theme/ArtworkSeed.android.kt   封面取色
-  overlay/FloatingLyricsWindowHost.kt  悬浮窗宿主（窗口、手势、Compose 生命周期）
+  overlay/FloatingLyricsWindowHost.kt  悬浮窗宿主（窗口、手势、锁定穿透、Compose 生命周期）
   overlay/FloatingLyricsService.kt     悬浮歌词前台服务与通知
 androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   *Preview.kt                   @Preview 样本：歌词三种行型、通用组件、设计令牌
@@ -183,6 +183,7 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - iOS/桌面端未启用，仅保留了代码结构。
 - 逐字效果的模糊依赖 `Modifier.blur`，在 Android 12 以下自动退化为只降透明度。
 - 悬浮歌词只跟随本应用的播放；系统层级决定它画不到锁屏之上，锁屏时自动隐藏。
+  只画当前一行；位置可锁定，锁定后窗口改走点击穿透，解锁入口留在设置页与通知栏。
   窗口、样式与时钟的实现见 [floating-lyrics.md](floating-lyrics.md)。
 - 歌词测量在主线程完成，长歌词首次进入时有一次可感知的停顿。
 
