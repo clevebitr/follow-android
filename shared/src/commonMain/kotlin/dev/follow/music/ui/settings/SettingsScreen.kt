@@ -187,7 +187,7 @@ fun SettingsScreen(
             item {
                 ListSection("关于") {
                     ListSectionItem(
-                        title = "Follow 0.2.0",
+                        title = "Follow 1.0.0",
                         detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
                             "播放内容由使用者自行指定，版权归各自权利人所有。",
                         icon = Icons.Rounded.Info,

@@ -4,6 +4,8 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 
 # 本机配置
+# 发布签名与其口令不入库，CI 从仓库 Secrets 读取
+androidApp/keystore/
 local.properties
 *.iml
 .idea/
