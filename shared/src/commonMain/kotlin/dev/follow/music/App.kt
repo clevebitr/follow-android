@@ -70,6 +70,7 @@ import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.CapsuleProgressBackground
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.NoticeBar
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
@@ -93,6 +94,7 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowShapes
 import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.rememberArtworkSeedColor
+import kotlinx.coroutines.delay
 
 /**
  * 应用根组合。
@@ -115,12 +117,15 @@ fun App(
     // 底部两条控件的实测高度：迷你播放条收起时提示条与列表留白都要跟着收。
     var bottomBarsHeight by remember { mutableStateOf(NavBarOnlyHeight) }
 
-    // 一次性提示（如导入结果）用 Snackbar 呈现，不占用页面布局。
-    val snackbarHostState = remember { SnackbarHostState() }
+    // 应用内提示：与胶囊控件同一套语言，自动消失，不占页面布局。
+    var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state) {
-        state.notices.collect { message ->
-            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
-        }
+        state.notices.collect { message -> notice = message }
+    }
+    LaunchedEffect(notice) {
+        if (notice == null) return@LaunchedEffect
+        delay(NOTICE_DURATION_MS)
+        notice = null
     }
 
     // 曲库里的记录是元数据准绳，播放快照只是兜底：
@@ -224,8 +229,8 @@ fun App(
             )
 
             // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
-            SnackbarHost(
-                hostState = snackbarHostState,
+            NoticeBar(
+                message = notice,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp)
@@ -384,6 +389,9 @@ private fun MainShell(
 
 /** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
 private val NavBarOnlyHeight: Dp = 82.dp
+
+/** 应用内提示的驻留时间；够读完一句话，又不至于挡着操作。 */
+private const val NOTICE_DURATION_MS = 2_400L
 
 /** 播放页控制区的粗略高度，仅用于把提示条抬到控制条上方。 */
 private val PlayerControlsReserve: Dp = 120.dp
