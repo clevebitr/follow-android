@@ -486,6 +486,19 @@ class FollowAppState(
         libraryPage = page
     }
 
+    /**
+     * 曲库的列表 / 网格模式。
+     *
+     * 存在曲库里而不是界面记忆：进出播放页会重建整个分区，
+     * 用 `rememberSaveable` 时子树被移除就再也取不回来。
+     */
+    val libraryGrid: Boolean get() = library.libraryGrid
+
+    fun toggleLibraryGrid() {
+        library = library.copy(libraryGrid = !library.libraryGrid)
+        persistLibrary()
+    }
+
     /** 返回上一级；返回 false 表示交给系统处理。 */
     fun back(): Boolean = when (screen) {
         is Screen.Player -> {
@@ -1414,6 +1427,7 @@ class FollowAppState(
                 playlists = library.playlists,
                 currentTrackId = playback.value.trackId,
                 history = library.history,
+                libraryGrid = library.libraryGrid,
             ),
         )
         refreshStats()

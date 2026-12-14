@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -178,42 +181,38 @@ fun App(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            // 播放页从底部长出，收起时缩回底部，与「点迷你播放条展开」的手势对应。
-            AnimatedContent(
-                targetState = state.screen is Screen.Player,
-                transitionSpec = {
-                    if (targetState) {
-                        (slideInVertically(
-                            animationSpec = spring(
-                                dampingRatio = FollowMotion.SLOW_SPATIAL_DAMPING,
-                                stiffness = FollowMotion.SLOW_SPATIAL_STIFFNESS,
-                            ),
-                        ) { it / 6 } + fadeIn(tween(durationMillis = 160))) togetherWith fadeOut(tween(durationMillis = 100))
-                    } else {
-                        fadeIn(tween(durationMillis = 160)) togetherWith
-                            (slideOutVertically(
-                                animationSpec = spring(
-                                    dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
-                                    stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
-                                ),
-                            ) { it / 6 } + fadeOut(tween(durationMillis = 120)))
-                    }
-                },
+            // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
+            // 动画不会被重新组合的整屏内容吃掉。
+            MainShell(
+                state = state,
+                playback = playback,
+                hasNowPlaying = track != null,
+                onBarsHeightChanged = { height -> bottomBarsHeight = height },
+                title = track?.title ?: playback.title,
+                artist = track?.artist ?: playback.artist,
+                coverUrl = track?.coverUrl ?: playback.coverUrl,
+            ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
+
+            // 播放页从底部长出、整屏缩回底部：位移给满高度，收起动作才看得出来。
+            AnimatedVisibility(
+                visible = state.screen is Screen.Player,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = FollowMotion.SLOW_SPATIAL_DAMPING,
+                        stiffness = FollowMotion.SLOW_SPATIAL_STIFFNESS,
+                    ),
+                    initialOffsetY = { fullHeight -> fullHeight },
+                ) + fadeIn(tween(durationMillis = 180)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = 420f,
+                    ),
+                    targetOffsetY = { fullHeight -> fullHeight },
+                ) + fadeOut(tween(durationMillis = 200)),
                 label = "player",
-            ) { isPlayer ->
-                if (isPlayer) {
-                    PlayerScreen(state = state)
-                } else {
-                    MainShell(
-                        state = state,
-                        playback = playback,
-                        hasNowPlaying = track != null,
-                        onBarsHeightChanged = { height -> bottomBarsHeight = height },
-                        title = track?.title ?: playback.title,
-                        artist = track?.artist ?: playback.artist,
-                        coverUrl = track?.coverUrl ?: playback.coverUrl,
-                    ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
-                }
+            ) {
+                PlayerScreen(state = state)
             }
 
             LyricSearchSheet(state = state)
@@ -335,9 +334,14 @@ private fun MainShell(
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
 
-                // 直接落位：分页里已经有内容，滑动动画只是额外重绘几帧整屏。
+                // 页面已经在组合里，滑动的成本只是平移与缩放，不会重新组合整屏。
                 LaunchedEffect(targetIndex) {
-                    if (tabPager.currentPage != targetIndex) tabPager.scrollToPage(targetIndex)
+                    if (tabPager.currentPage != targetIndex) {
+                        tabPager.animateScrollToPage(
+                            page = targetIndex,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        )
+                    }
                 }
 
                 HorizontalPager(
@@ -347,6 +351,8 @@ private fun MainShell(
                     modifier = Modifier.fillMaxSize(),
                     key = { index -> tabScreenKey(tabs[index]) },
                 ) { index ->
+                    // 只让分页做平移：整屏的 alpha 与缩放都会强制离屏合成，
+                    // 每帧多一次 1440×3216 的纹理拷贝，动画反而掉帧。
                     content(tabs[index])
                 }
 
@@ -562,6 +568,11 @@ private fun NavItem(
         animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
         label = "nav-content",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.1f else 1f,
+        animationSpec = spring(dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING, stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS),
+        label = "nav-icon",
+    )
 
     Column(
         modifier = modifier
@@ -577,7 +588,12 @@ private fun NavItem(
             imageVector = entry.icon,
             contentDescription = entry.label,
             tint = content,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
         )
         Spacer(Modifier.height(3.dp))
         Text(
