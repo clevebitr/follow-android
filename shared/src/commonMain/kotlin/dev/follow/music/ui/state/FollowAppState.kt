@@ -1416,9 +1416,15 @@ class FollowAppState(
                 history = library.history,
             ),
         )
+        refreshStats()
     }
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
+
+    /** 供界面在动作完成后给一句反馈，走与应用内提示同一条通道。 */
+    fun showNotice(message: String) {
+        notify(message)
+    }
 
     private fun notify(message: String) {
         mutableNotices.tryEmit(message)
@@ -1442,6 +1448,9 @@ class FollowAppState(
         const val HISTORY_LIMIT = 300
         /** 歌词偏移的上下限：超过一分钟的手动偏移基本都是误操作。 */
         const val MAX_LYRIC_OFFSET_MS = 60_000L
+        /** 批量匹配用的正则提前编译，避免每首曲目都重编译一次。 */
+        val MATCH_BRACKET = Regex("""[（(【\[].*?[)）】\]]""")
+        val MATCH_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
         /** 同步文件在 WebDAV 上的相对路径；固定单文件，不做多版本。 */
         const val SYNC_PATH = "follow/follow-sync.json"
         /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
