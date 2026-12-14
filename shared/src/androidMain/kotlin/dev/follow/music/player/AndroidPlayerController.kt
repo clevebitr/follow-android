@@ -238,6 +238,7 @@ private class AndroidPlayerController(
             artist = metadata?.artist?.toString().orEmpty(),
             coverUrl = metadata?.artworkUri?.toString(),
             isPlaying = mediaController.isPlaying,
+            playWhenReady = mediaController.playWhenReady,
             isBuffering = mediaController.playbackState == Player.STATE_BUFFERING,
             durationMs = mediaController.duration.coerceAtLeast(0L),
             queueIds = List(mediaController.mediaItemCount) { index ->

@@ -124,7 +124,7 @@ object AppState {
     fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
 }
 
-// 续播位置须在暂停与换曲时强制落盘，播放上下文不可被曲库顺序覆盖
+// 续播位置只在用户主动暂停时记录
 // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
 /**
  * 界面状态中枢。
@@ -148,10 +148,13 @@ class FollowAppState(
     private var lastProgressFlushMs = 0L
     private var trackedTrackId: String? = null
     private var lastPositionMs = 0L
+    /** 播放器是否处于用户主动暂停的状态；只有这种暂停才记录续播位置。 */
+    private var paused = false
     /** 尚未落盘的收听时长，落盘时累加进曲目与播放记录。 */
     private var listenAccumMs = 0L
     /** 当前播放记录的起始时间，用于把收听时长记到对应记录上。 */
     private var activeRecordAtMs: Long? = null
+
 
     var library by mutableStateOf(LibraryStore.load())
         private set
@@ -199,7 +202,7 @@ class FollowAppState(
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
-        // 进度单独订阅：只用来累计收听时长与写续播位置，不参与界面重组。
+        // 进度单独订阅：只用来累计收听时长与结算续播位置，不参与界面重组。
         scope.launch {
             Playback.controller.progress.collect { progress -> onProgressTick(progress) }
         }
@@ -274,11 +277,12 @@ class FollowAppState(
         if (importState is ImportState.Failure) importState = ImportState.Idle
     }
 
+    // 播放上下文须由调用方显式传入
+    // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
     /**
      * 播放一首曲目。
      *
-     * 如果它正是当前曲目，只切到播放页，不重新开始——这与 Apple Music 的行为一致；
-     * 换曲时优先从上次位置续播。
+     * 如果它正是当前曲目，只切到播放页，不重新开始；换曲时从暂停时记下的位置续播。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         val currentId = playback.value.trackId
@@ -738,6 +742,7 @@ class FollowAppState(
     // agents see: .agents/memories/codes/state-FollowAppState.md#统计与进度分离
     private fun onPlaybackEvent(snapshot: PlaybackState) {
         val id = snapshot.trackId
+        val wasPaused = paused
 
         // 曲目一旦不在曲库里就不再播放：队列里残留的媒体项会让状态与界面脱节。
         if (id != null && trackById(id) == null) {
@@ -747,18 +752,26 @@ class FollowAppState(
         }
 
         if (id != trackedTrackId) {
-            flushProgress(force = true)
+            // 离开上一首：它处于暂停时保留已记下的续播点，否则作废。
+            flushProgress(rememberPosition = if (paused) null else false, force = true)
             trackedTrackId = id
             lastPositionMs = 0L
             if (id != null) beginListening(id)
         }
 
+        paused = !snapshot.playWhenReady
+
         if (id == null) return
 
-        if (!snapshot.isPlaying) {
-            flushProgress(force = true)
-        } else if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
-            flushProgress(force = false)
+        when {
+            // 用户主动暂停：这是唯一写入续播位置的时机。
+            paused -> flushProgress(rememberPosition = true, force = true)
+
+            // 从暂停状态重新开始播放，暂停点即作废：续播位置只代表「此刻停在这里」。
+            wasPaused -> flushProgress(rememberPosition = false, force = true)
+
+            nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS ->
+                flushProgress(rememberPosition = false, force = false)
         }
 
         snapshot.error?.let { message ->
@@ -777,7 +790,8 @@ class FollowAppState(
         library = library.copy(
             tracks = library.tracks.map {
                 if (it.id == trackId) {
-                    it.copy(playCount = it.playCount + 1, lastPlayedAtMs = now)
+                    // 新一次播放会消耗掉旧的暂停点，续播位置随之清零。
+                    it.copy(playCount = it.playCount + 1, lastPlayedAtMs = now, resumePositionMs = 0L)
                 } else {
                     it
                 }
@@ -810,13 +824,19 @@ class FollowAppState(
             listenAccumMs += delta
         }
 
-        if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
-            flushProgress(force = false)
-        }
+        if (nowMs() - lastProgressFlushMs <= PROGRESS_FLUSH_MS) return
+
+        // 暂停中拖动进度也要落一次，续播点始终指向用户最后停留的位置。
+        flushProgress(rememberPosition = paused, force = paused)
     }
 
-    /** 把续播位置与累计收听时长落盘；播放中有节流，暂停与换曲时强制写。 */
-    private fun flushProgress(force: Boolean) {
+    /**
+     * 结算当前曲目的收听时长，并按需写入续播位置。
+     *
+     * [rememberPosition] 为 true 时把当前位置记为续播点，false 时清零，null 时保持原值。
+     * 续播位置只在用户暂停时才需要记，因此其它调用点一律传 false。
+     */
+    private fun flushProgress(rememberPosition: Boolean?, force: Boolean) {
         val trackId = trackedTrackId
         if (trackId == null) {
             listenAccumMs = 0L
@@ -833,7 +853,12 @@ class FollowAppState(
         val position = lastPositionMs.coerceAtLeast(0L)
         val listened = listenAccumMs
         val recordAt = activeRecordAtMs
-        if (position <= 0L && listened <= 0L && track.resumePositionMs <= 0L) return
+        val resume = when (rememberPosition) {
+            true -> position
+            false -> 0L
+            null -> track.resumePositionMs
+        }
+        if (listened <= 0L && resume == track.resumePositionMs) return
 
         library = library.copy(
             tracks = library.tracks.map {
@@ -841,7 +866,7 @@ class FollowAppState(
                     it
                 } else {
                     it.copy(
-                        resumePositionMs = position,
+                        resumePositionMs = resume,
                         listenedMs = it.listenedMs + listened,
                     )
                 }

@@ -30,6 +30,13 @@ data class PlaybackState(
     val artist: String = "",
     val coverUrl: String? = null,
     val isPlaying: Boolean = false,
+    /**
+     * 播放器是否处在「应当播放」状态。
+     *
+     * 暂停时为 false，缓冲期间仍为 true。两者一起用才能区分「用户按了暂停」与「还在缓冲」，
+     * 而用户主动暂停是唯一值得记录续播位置的时机。
+     */
+    val playWhenReady: Boolean = false,
     val isBuffering: Boolean = false,
     val durationMs: Long = 0L,
     val queueIds: List<String> = emptyList(),
