@@ -516,10 +516,10 @@ private fun InfoLine(label: String, value: String) {
 }
 
 /**
- * 艺人卡片：头像、名称、简介与最近活动。
+ * 艺人卡片：头像、名称、别名、简介与作品数。
  *
- * 头像与简介来自网易云的歌手接口，随曲目切换按歌手名取一次；取不到时退回首字占位。
- * 演出与巡演信息暂无可信来源，保留固定说明与后续接入位置。
+ * 头像与简介来自网易云的歌手接口，取不到时用 QQ 音乐的头像兜底，
+ * 都取不到才退回首字占位。演出一类数据没有可信来源，因此卡片不写这类占位文案。
  */
 @Composable
 private fun ArtistSummary(
@@ -634,19 +634,6 @@ private fun ArtistSummary(
         }
     }
 
-    Spacer(Modifier.height(14.dp))
-
-    Text(
-        text = "最近活动",
-        style = FollowTypeEmphasized.labelMedium,
-        color = Color.White.copy(alpha = 0.55f),
-    )
-    Spacer(Modifier.height(4.dp))
-    Text(
-        text = "暂无公开的演唱会或巡演信息",
-        style = MaterialTheme.typography.bodySmall,
-        color = Color.White.copy(alpha = 0.72f),
-    )
 }
 
 /**
