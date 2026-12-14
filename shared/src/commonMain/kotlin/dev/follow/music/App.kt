@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,6 +84,7 @@ import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
+import dev.follow.music.ui.trends.TrendsScreen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.DefaultSeedColor
 import dev.follow.music.ui.theme.FollowMotion
@@ -238,9 +240,10 @@ private fun snackbarBottomInset(screen: Screen): Dp {
 /** 底部导航可切换的四个分区。 */
 private fun tabIndexOf(screen: Screen): Int = when (screen) {
     is Screen.Library -> 0
-    is Screen.Playlists, is Screen.PlaylistDetail -> 1
-    is Screen.Stats -> 2
-    is Screen.Settings -> 3
+    is Screen.Trends -> 1
+    is Screen.Playlists, is Screen.PlaylistDetail -> 2
+    is Screen.Stats -> 3
+    is Screen.Settings -> 4
     else -> 0
 }
 
@@ -256,6 +259,8 @@ private fun TabContent(
             playingTrackId = playback.trackId,
             isPlaying = playback.isPlaying,
         )
+
+        Screen.Trends -> TrendsScreen(state = state)
 
         Screen.Playlists -> PlaylistsScreen(state = state)
 
@@ -462,6 +467,7 @@ private fun FloatingNavBar(
 ) {
     val items = listOf(
         NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
+        NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
         NavEntry(Screen.Playlists, "歌单", Icons.Rounded.PlaylistPlay),
         NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
         NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),

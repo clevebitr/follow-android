@@ -12,7 +12,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,25 +25,34 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +89,10 @@ import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.SelectionAction
+import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.rememberFollowTopBarState
+import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.theme.CapsuleShape
@@ -86,11 +102,12 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 曲库页：导入面板 + 曲目列表。
  *
- * 顶部是随滚动折叠的大标题顶栏；解析面板在曲库已有曲目时自动收成一行，
- * 点一下才展开完整输入框，空库时始终展开，省掉一次多余的点按。
+ * 支持列表与网格两种视图，长按进入多选后可批量重新解析音轨或匹配元数据；
+ * 批量任务串行执行，进度与当前曲目固定在列表上方的横条里，不随滚动消失。
  *
  * 行组件只接收曲目与一组稳定的回调，任意一首曲目变化时其余行都能跳过重组。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     state: FollowAppState,
@@ -101,7 +118,12 @@ fun LibraryScreen(
     val clipboard = LocalClipboardManager.current
     val importState = state.importState
     val tracks = state.library.tracks
+    val batch = state.batch
     val topBar = rememberFollowTopBarState()
+
+    var gridMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionMode = selectedIds.isNotEmpty()
 
     val actions = remember(state) {
         LibraryActions(
@@ -114,66 +136,325 @@ fun LibraryScreen(
         )
     }
 
+    fun toggleSelection(track: Track) {
+        selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         FollowTopBar(
             title = "Follow",
             state = topBar,
-        )
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 4.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item(key = "caption") {
-                FollowSectionCaption(
-                    text = "把正在听什么摆到屏幕上",
-                    modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-                )
-            }
-
-            item(key = "import") {
-                ImportPanel(
-                    value = state.input,
-                    onValueChange = { state.input = it },
-                    loading = importState is ImportState.Loading,
-                    hasTracks = tracks.isNotEmpty(),
-                    onSubmit = { state.submitInput(state.input) },
-                    onPaste = { state.importFromClipboard(clipboard.getText()?.text) },
-                )
-            }
-
-            item(key = "import-status") {
-                ImportStatusLine(importState = importState)
-            }
-
-            item(key = "library-header") {
-                LibraryHeader(
-                    count = tracks.size,
-                    onPlayAll = { state.playAll() },
-                )
-            }
-
-            if (tracks.isEmpty()) {
-                item(key = "empty") { EmptyLibraryHint() }
-            } else {
-                items(tracks, key = { it.id }) { track ->
-                    TrackRow(
-                        track = track,
-                        active = track.id == playingTrackId,
-                        isPlaying = isPlaying,
-                        actions = actions,
-                        modifier = Modifier.animateItem(),
+            actions = {
+                IconButton(onClick = { gridMode = !gridMode }) {
+                    Icon(
+                        imageVector = if (gridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                        contentDescription = if (gridMode) "切换为列表视图" else "切换为网格视图",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            },
+        )
+
+        if (selectionMode || batch.running || batch.message != null) {
+            BatchBar(
+                state = state,
+                batch = batch,
+                selectedIds = selectedIds,
+                totalCount = tracks.size,
+                onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
+                onClearSelection = { selectedIds = emptySet() },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+
+        if (gridMode) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 104.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(topBar.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = LocalBottomBarsInset.current + 24.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                    LibraryHeaderBlock(
+                        state = state,
+                        importState = importState,
+                        clipboard = clipboard,
+                        tracks = tracks,
+                    )
+                }
+
+                if (tracks.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { EmptyLibraryHint() }
+                } else {
+                    items(tracks, key = { it.id }) { track ->
+                        LibraryGridCell(
+                            track = track,
+                            active = track.id == playingTrackId,
+                            isPlaying = isPlaying,
+                            selectionMode = selectionMode,
+                            selected = track.id in selectedIds,
+                            actions = actions,
+                            onToggleSelect = { toggleSelection(track) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
             }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(topBar.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = LocalBottomBarsInset.current + 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "header") {
+                    LibraryHeaderBlock(
+                        state = state,
+                        importState = importState,
+                        clipboard = clipboard,
+                        tracks = tracks,
+                    )
+                }
+
+                if (tracks.isEmpty()) {
+                    item(key = "empty") { EmptyLibraryHint() }
+                } else {
+                    items(tracks, key = { it.id }) { track ->
+                        TrackRow(
+                            track = track,
+                            active = track.id == playingTrackId,
+                            isPlaying = isPlaying,
+                            selectionMode = selectionMode,
+                            selected = track.id in selectedIds,
+                            actions = actions,
+                            onToggleSelect = { toggleSelection(track) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 列表与网格共用的头部：说明、导入面板、导入结果与曲库标题。
+ *
+ * 两种视图都把它当作一个整体项插入，避免同一块内容写两遍。
+ */
+@Composable
+private fun LibraryHeaderBlock(
+    state: FollowAppState,
+    importState: ImportState,
+    clipboard: ClipboardManager,
+    tracks: List<Track>,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FollowSectionCaption(
+            text = "把正在听什么摆到屏幕上",
+            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+        )
+
+        ImportPanel(
+            value = state.input,
+            onValueChange = { state.input = it },
+            loading = importState is ImportState.Loading,
+            hasTracks = tracks.isNotEmpty(),
+            onSubmit = { state.submitInput(state.input) },
+            onPaste = { state.importFromClipboard(clipboard.getText()?.text) },
+        )
+
+        ImportStatusLine(importState = importState)
+
+        LibraryHeader(
+            count = tracks.size,
+            onPlayAll = { state.playAll() },
+        )
+    }
+}
+
+/**
+ * 多选与批量操作的横条。
+ *
+ * 选中态下给全选与两个批量动作；任务执行期间只留取消，进度条走真实完成比例。
+ */
+@Composable
+private fun BatchBar(
+    state: FollowAppState,
+    batch: BatchState,
+    selectedIds: Set<String>,
+    totalCount: Int,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedCount = selectedIds.size
+    val title = when {
+        batch.running -> "${batch.kind?.label.orEmpty()} ${batch.done}/${batch.total}"
+        selectedCount > 0 -> "已选 $selectedCount 首"
+        else -> "上次批量任务"
+    }
+    val detail = when {
+        batch.running -> batch.currentTitle
+        selectedCount > 0 -> "长按其他曲目可继续多选"
+        else -> batch.message.orEmpty()
+    }
+
+    SelectionActionBar(
+        title = title,
+        detail = detail,
+        progress = if (batch.running) batch.progress else null,
+        modifier = modifier,
+    ) {
+        if (batch.running) {
+            SelectionAction(text = "取消", onClick = { state.cancelBatch() })
+            return@SelectionActionBar
+        }
+
+        if (selectedCount > 0) {
+            SelectionAction(
+                text = "全选",
+                onClick = onSelectAll,
+                enabled = selectedCount < totalCount,
+            )
+            SelectionAction(
+                text = "解析音轨",
+                onClick = {
+                    state.startBatchResolve(selectedIds.toList())
+                    onClearSelection()
+                },
+            )
+            SelectionAction(
+                text = "匹配元数据",
+                onClick = {
+                    state.startBatchMetadata(selectedIds.toList())
+                    onClearSelection()
+                },
+            )
+        }
+
+        SelectionAction(
+            text = "退出",
+            onClick = {
+                onClearSelection()
+                state.dismissBatch()
+            },
+        )
+    }
+}
+
+/**
+ * 网格里的一个曲目格：封面在上、标题在下，右上角叠选中标记。
+ *
+ * 与列表行共用同一组回调，点击行为随多选状态切换。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryGridCell(
+    track: Track,
+    active: Boolean,
+    isPlaying: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    actions: LibraryActions,
+    onToggleSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FollowRadius.largeIncreased))
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() else actions.play(track) },
+                onLongClick = onToggleSelect,
+            )
+            .padding(4.dp),
+    ) {
+        Box {
+            CoverArt(
+                url = track.coverUrl,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                cornerRadius = FollowRadius.large,
+            )
+
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp),
+                ) {
+                    if (isPlaying) {
+                        PlayingBars(color = Color.White)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+            ) {
+                SelectionMark(selected = selected, visible = selectionMode)
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Text(
+            text = track.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = track.artist.ifBlank { "未知来源" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 多选标记：未选中时是空心圆，选中后填强调色并显示勾。 */
+@Composable
+private fun SelectionMark(selected: Boolean, visible: Boolean) {
+    if (!visible) return
+
+    Surface(
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier.size(20.dp),
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
@@ -387,30 +668,43 @@ private fun LibraryHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackRow(
     track: Track,
     active: Boolean,
     isPlaying: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
     actions: LibraryActions,
+    onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
-        onClick = { actions.play(track) },
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
-        color = if (active) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            Color.Transparent
+        color = when {
+            selected || active -> MaterialTheme.colorScheme.secondaryContainer
+            else -> Color.Transparent
         },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() else actions.play(track) },
+                onLongClick = onToggleSelect,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            SelectionMark(selected = selected, visible = selectionMode)
+
+            if (selectionMode) {
+                Spacer(Modifier.width(10.dp))
+            }
+
             CoverArt(
                 url = track.coverUrl,
                 modifier = Modifier.size(52.dp),

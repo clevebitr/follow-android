@@ -4,19 +4,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.BilibiliLinks
 import dev.follow.music.core.ListeningStats
+import dev.follow.music.core.MusicChart
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Playlist
+import dev.follow.music.core.SyncPayload
 import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
+import dev.follow.music.core.matchLocalTrack
+import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.WebDavConfig
+import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
+import dev.follow.music.net.FollowJson
+import dev.follow.music.net.NeteaseCharts
+import dev.follow.music.net.WebDavClient
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
@@ -24,7 +35,10 @@ import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +48,7 @@ import kotlinx.coroutines.launch
 /** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
 sealed interface Screen {
     data object Library : Screen
+    data object Trends : Screen
     data object Playlists : Screen
     data class PlaylistDetail(val playlistId: String) : Screen
     data object Stats : Screen
@@ -110,6 +125,43 @@ data class StorageState(
     val rootPath: String = "",
     val logPath: String = "",
     val message: String? = null,
+)
+
+/** 批量任务类型。 */
+enum class BatchKind(val label: String) {
+    Resolve("重新解析音轨"),
+    Metadata("匹配元数据"),
+}
+
+/** 批量任务状态：进度、成功与失败计数，以及当前处理到哪一首。 */
+data class BatchState(
+    val running: Boolean = false,
+    val kind: BatchKind? = null,
+    val total: Int = 0,
+    val done: Int = 0,
+    val succeeded: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String = "",
+    val message: String? = null,
+) {
+    val progress: Float get() = if (total <= 0) 0f else done.toFloat() / total
+}
+
+/** 趋势页状态：当前榜单、条目与加载情况。 */
+data class ChartState(
+    val chart: MusicChart = MusicChart.Hot,
+    val entries: List<ChartEntry> = emptyList(),
+    val loading: Boolean = false,
+    val failure: String? = null,
+    /** 榜单地区；目前固定为中国大陆，留字段以便以后扩展。 */
+    val region: String = "中国",
+)
+
+/** WebDAV 同步状态：配置、进行中的动作与上次同步时间。 */
+data class SyncState(
+    val config: WebDavConfig = WebDavConfig(),
+    val testing: Boolean = false,
+    val syncing: Boolean = false,
 )
 
 /**
@@ -200,6 +252,17 @@ class FollowAppState(
 
     var storage by mutableStateOf(StorageState())
         private set
+
+    var sync by mutableStateOf(SyncState(config = WebDavStore.load()))
+        private set
+
+    var chart by mutableStateOf(ChartState())
+        private set
+
+    var batch by mutableStateOf(BatchState())
+        private set
+
+    private var batchJob: Job? = null
 
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
@@ -403,6 +466,189 @@ class FollowAppState(
 
         else -> false
     }
+
+    // ---------------------------------------------------------------- 趋势页
+
+    /** 切换榜单并重新拉取；同一榜单重复点击不重复请求。 */
+    fun selectChart(target: MusicChart) {
+        if (chart.chart == target && (chart.loading || chart.entries.isNotEmpty())) return
+        chart = chart.copy(chart = target, entries = emptyList(), failure = null)
+        loadChart()
+    }
+
+    /** 拉取当前榜单；失败只写提示，不清空已经拿到的条目。 */
+    fun loadChart() {
+        if (chart.loading) return
+
+        val target = chart.chart
+        chart = chart.copy(loading = true, failure = null)
+        AppLog.info("chart", "拉取榜单：${target.title}")
+
+        scope.launch {
+            NeteaseCharts.fetch(target)
+                .onSuccess { entries ->
+                    chart = chart.copy(loading = false, entries = entries, failure = null)
+                    if (entries.isEmpty()) chart = chart.copy(failure = "榜单暂时没有内容")
+                }
+                .onFailure { error ->
+                    AppLog.warn("chart", "榜单拉取失败：${error.message}")
+                    chart = chart.copy(
+                        loading = false,
+                        failure = error.message?.takeIf { it.isNotBlank() } ?: "榜单拉取失败",
+                    )
+                }
+        }
+    }
+
+    /**
+     * 点榜单条目：只在本地曲库里找同一首歌。
+     *
+     * 榜单不含可播放地址，找不到就明确告知需要数据来源，不在后台擅自去搜索下载。
+     */
+    fun playChartEntry(entry: ChartEntry) {
+        val matched = matchLocalTrack(library.tracks, entry)
+        if (matched == null) {
+            notify("需要数据来源：先在曲库导入《${entry.title}》的链接")
+            return
+        }
+
+        play(matched)
+    }
+
+    // ---------------------------------------------------------------- 批量任务
+
+    /** 逐首重新解析音轨；串行执行并留出间隔，避免被接口限流。 */
+    fun startBatchResolve(trackIds: List<String>) {
+        startBatch(BatchKind.Resolve, trackIds.mapNotNull { trackById(it) })
+    }
+
+    /** 逐首按「艺人 + 标题」搜索并回填元数据，取标题最接近的一条候选。 */
+    fun startBatchMetadata(trackIds: List<String>) {
+        startBatch(BatchKind.Metadata, trackIds.mapNotNull { trackById(it) })
+    }
+
+    fun cancelBatch() {
+        val job = batchJob ?: return
+        job.cancel()
+        batchJob = null
+        batch = batch.copy(running = false, message = "已取消")
+        notify("批量任务已取消")
+    }
+
+    fun dismissBatch() {
+        if (batch.running) return
+        batch = BatchState()
+    }
+
+    /**
+     * 批量执行的统一外壳：串行跑完队列，逐首更新进度，结束给出汇总。
+     *
+     * 每首之间留 [BATCH_INTERVAL_MS] 间隔，接口对短时间密集请求不友好。
+     */
+    private fun startBatch(kind: BatchKind, queue: List<Track>) {
+        if (batch.running) return
+
+        if (queue.isEmpty()) {
+            notify("没有可执行的曲目")
+            return
+        }
+
+        batch = BatchState(running = true, kind = kind, total = queue.size)
+        AppLog.info("batch", "开始批量${kind.label}：${queue.size} 首")
+
+        batchJob = scope.launch {
+            var succeeded = 0
+            var failed = 0
+
+            for (track in queue) {
+                ensureActive()
+                batch = batch.copy(currentTitle = track.title)
+
+                val ok = runCatching { processOne(kind, track) }.getOrDefault(false)
+                if (ok) succeeded++ else failed++
+
+                batch = batch.copy(
+                    done = batch.done + 1,
+                    succeeded = succeeded,
+                    failed = failed,
+                    currentTitle = track.title,
+                )
+                delay(BATCH_INTERVAL_MS)
+            }
+
+            persistLibrary()
+            batch = batch.copy(
+                running = false,
+                message = "完成：成功 $succeeded 首，失败 $failed 首",
+            )
+            AppLog.info("batch", "批量${kind.label}结束：成功 $succeeded，失败 $failed")
+            notify("${kind.label}完成：成功 $succeeded，失败 $failed")
+        }
+    }
+
+    /** 按类型处理单首曲目；返回是否成功，异常由调用方计数。 */
+    private suspend fun processOne(kind: BatchKind, track: Track): Boolean = when (kind) {
+        BatchKind.Resolve -> {
+            val result = BilibiliApi.resolve(track.pageUrl)
+            val playable = result.playable.copy(track = mergeMetadata(result.playable.track, track))
+            resolved[track.id] = playable
+            subtitleUrls[track.id] = result.subtitleUrl
+            prepared.remove(track.id)
+            replaceTrack(playable.track, persist = false)
+            true
+        }
+
+        BatchKind.Metadata -> {
+            val term = "${track.artist} ${track.title}".trim()
+            val candidates = lyricsRepository.search(term)
+            val best = pickMetadataCandidate(candidates, track) ?: return false
+            val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
+
+            replaceTrack(
+                track.copy(
+                    title = best.title.ifBlank { track.title },
+                    artist = best.artist.ifBlank { track.artist },
+                    album = best.album.ifBlank { track.album },
+                    coverUrl = cover ?: track.coverUrl,
+                    metadataSource = best.provider,
+                ),
+                persist = false,
+            )
+            true
+        }
+    }
+
+    /** 批量匹配的候选评分：标题越接近越优先，其次看时长差在 30 秒内的加成。 */
+    private fun pickMetadataCandidate(candidates: List<LyricCandidate>, track: Track): LyricCandidate? {
+        if (candidates.isEmpty()) return null
+
+        val localTitle = normalizeForMatch(track.title)
+        return candidates.maxByOrNull { candidate ->
+            val remoteTitle = normalizeForMatch(candidate.title)
+            val titleScore = when {
+                localTitle.isEmpty() || remoteTitle.isEmpty() -> 0.0
+                localTitle == remoteTitle -> 3.0
+                localTitle.contains(remoteTitle) || remoteTitle.contains(localTitle) -> 2.0
+                else -> 0.0
+            }
+            val durationScore = if (track.durationMs > 0L && candidate.durationMs > 0L) {
+                val diff = kotlin.math.abs(candidate.durationMs - track.durationMs)
+                if (diff <= 30_000L) 1.0 - diff / 30_000.0 else 0.0
+            } else {
+                0.0
+            }
+            titleScore + durationScore
+        }?.takeIf { candidate ->
+            normalizeForMatch(candidate.title).let { remote ->
+                localTitle.isNotEmpty() && (localTitle == remote || localTitle.contains(remote) || remote.contains(localTitle))
+            }
+        }
+    }
+
+    private fun normalizeForMatch(text: String): String = text
+        .lowercase()
+        .replace(Regex("""[（(【\[].*?[)）】\]]"""), "")
+        .replace(Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]"""), "")
 
     // ---------------------------------------------------------------- 曲目信息维护
 
@@ -742,6 +988,100 @@ class FollowAppState(
         storage = storage.copy(message = "曲库与歌单已清空")
     }
 
+    // ---------------------------------------------------------------- WebDAV 同步
+
+    /** 保存配置并落盘；连接是否可用留给「测试连接」去验证。 */
+    fun saveWebDavConfig(config: WebDavConfig) {
+        val saved = config.copy(lastSyncedAtMs = sync.config.lastSyncedAtMs)
+        sync = sync.copy(config = saved)
+        WebDavStore.save(saved)
+        notify("WebDAV 配置已保存")
+    }
+
+    fun testWebDavConnection() {
+        if (sync.testing) return
+
+        val config = sync.config
+        if (!config.isUsable) {
+            notify("先填写 WebDAV 服务器地址")
+            return
+        }
+
+        sync = sync.copy(testing = true)
+        scope.launch {
+            runCatching { WebDavClient(config).verify() }
+                .onSuccess {
+                    sync = sync.copy(testing = false)
+                    notify("连接可用")
+                }
+                .onFailure { error ->
+                    AppLog.warn("sync", "WebDAV 连接失败：${error.message}")
+                    sync = sync.copy(testing = false)
+                    notify("连接失败：${error.message ?: "未知原因"}")
+                }
+        }
+    }
+
+    /**
+     * 双向同步：拉取远端载荷并与本机合并，合并结果再写回远端。
+     *
+     * 远端不存在时视作首次同步，直接把本机数据上传。
+     */
+    fun syncWebDav() {
+        if (sync.syncing) return
+
+        val config = sync.config
+        if (!config.isUsable) {
+            notify("先填写 WebDAV 服务器地址")
+            return
+        }
+
+        sync = sync.copy(syncing = true)
+        scope.launch {
+            runCatching {
+                val client = WebDavClient(config)
+                val remoteText = client.read(SYNC_PATH)
+                val remote = remoteText?.let {
+                    runCatching { FollowJson.decodeFromString<SyncPayload>(it) }.getOrNull()
+                }
+
+                if (remote != null) {
+                    val merged = mergeSyncPayload(
+                        localTracks = library.tracks,
+                        localPlaylists = library.playlists,
+                        localHistory = library.history,
+                        remote = remote,
+                        historyLimit = HISTORY_LIMIT,
+                    )
+                    library = library.copy(
+                        tracks = merged.tracks,
+                        playlists = merged.playlists,
+                        history = merged.history,
+                    )
+                }
+
+                val payload = syncPayloadOf(
+                    tracks = library.tracks,
+                    playlists = library.playlists,
+                    history = library.history,
+                    nowMs = nowMs(),
+                )
+                client.write(SYNC_PATH, FollowJson.encodeToString(SyncPayload.serializer(), payload))
+                payload.updatedAtMs
+            }.onSuccess { stamp ->
+                val saved = config.copy(lastSyncedAtMs = stamp)
+                sync = sync.copy(config = saved, syncing = false)
+                WebDavStore.save(saved)
+                persistLibrary()
+                notify("同步完成")
+            }.onFailure { error ->
+                AppLog.error("sync", "WebDAV 同步失败", error)
+                sync = sync.copy(syncing = false)
+                notify("同步失败：${error.message ?: "未知原因"}")
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 内部
 
     // 播放事件只在换曲、暂停、缓冲、模式变化时到来，进度走 onProgressTick
@@ -996,7 +1336,7 @@ class FollowAppState(
     }
 
     private fun Screen.isTab(): Boolean = when (this) {
-        is Screen.Library, is Screen.Playlists, is Screen.Stats, is Screen.Settings -> true
+        is Screen.Library, is Screen.Trends, is Screen.Playlists, is Screen.Stats, is Screen.Settings -> true
         else -> false
     }
 
@@ -1024,5 +1364,9 @@ class FollowAppState(
         const val HISTORY_LIMIT = 300
         /** 歌词偏移的上下限：超过一分钟的手动偏移基本都是误操作。 */
         const val MAX_LYRIC_OFFSET_MS = 60_000L
+        /** 同步文件在 WebDAV 上的相对路径；固定单文件，不做多版本。 */
+        const val SYNC_PATH = "follow/follow-sync.json"
+        /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
+        const val BATCH_INTERVAL_MS = 400L
     }
 }

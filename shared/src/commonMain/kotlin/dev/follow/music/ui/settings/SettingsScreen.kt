@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
@@ -21,6 +26,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,8 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.formatRelativeTime
+import dev.follow.music.data.WebDavConfig
 import dev.follow.music.platform.StorageUsage
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
@@ -49,9 +58,11 @@ import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionDivider
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionValue
+import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.StorageState
+import dev.follow.music.ui.state.SyncState
 
 /**
  * 设置页：缓存、文件位置、日志与播放数据。
@@ -73,6 +84,7 @@ fun SettingsScreen(
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var logVisible by remember { mutableStateOf(false) }
     var copiedPath by remember { mutableStateOf<String?>(null) }
+    var webDavField by remember { mutableStateOf<WebDavField?>(null) }
 
     val topBar = rememberFollowTopBarState()
 
@@ -164,6 +176,15 @@ fun SettingsScreen(
             }
 
             item {
+                WebDavGroup(
+                    sync = state.sync,
+                    onEdit = { target -> webDavField = target },
+                    onTest = { state.testWebDavConnection() },
+                    onSync = { state.syncWebDav() },
+                )
+            }
+
+            item {
                 ListSection("关于") {
                     ListSectionItem(
                         title = "Follow 0.2.0",
@@ -215,6 +236,23 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { logVisible = false }) { Text("关闭") }
             },
+        )
+    }
+
+    webDavField?.let { target ->
+        val config = state.sync.config
+        TextPromptDialog(
+            title = target.title,
+            initialValue = target.read(config),
+            label = target.title,
+            placeholder = target.placeholder,
+            keyboardType = if (target == WebDavField.Server) KeyboardType.Uri else KeyboardType.Text,
+            obscure = target == WebDavField.Password,
+            onConfirm = { value ->
+                state.saveWebDavConfig(target.write(config, value))
+                webDavField = null
+            },
+            onDismiss = { webDavField = null },
         )
     }
 
@@ -320,4 +358,101 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
     bytes >= 1024 -> "${bytes / 1024} KB"
     else -> "$bytes B"
+}
+
+/** WebDAV 配置里可以就地编辑的字段。 */
+private enum class WebDavField(val title: String, val placeholder: String) {
+    Server("服务器地址", "https://dav.example.com/dav"),
+    User("用户名", "留空表示匿名访问"),
+    Password("密码", "留空表示匿名访问"),
+    ;
+
+    fun read(config: WebDavConfig): String = when (this) {
+        Server -> config.baseUrl
+        User -> config.userName
+        Password -> config.password
+    }
+
+    fun write(config: WebDavConfig, value: String): WebDavConfig = when (this) {
+        Server -> config.copy(baseUrl = value)
+        User -> config.copy(userName = value)
+        Password -> config.copy(password = value)
+    }
+}
+
+/**
+ * WebDAV 同步分组。
+ *
+ * 只暴露四件事：改地址、改凭据、测连接、立即同步；
+ * 同步方向固定为「拉取 → 合并 → 写回」，不提供单向上传，避免出现两套行为。
+ */
+@Composable
+private fun WebDavGroup(
+    sync: SyncState,
+    onEdit: (WebDavField) -> Unit,
+    onTest: () -> Unit,
+    onSync: () -> Unit,
+) {
+    val config = sync.config
+    val lastSynced = config.lastSyncedAtMs
+    val lastSyncedText = if (lastSynced > 0L) {
+        formatRelativeTime(lastSynced, kotlin.time.Clock.System.now().toEpochMilliseconds())
+    } else {
+        "从未同步"
+    }
+
+    ListSection("WebDAV 同步") {
+        ListSectionItem(
+            title = "服务器地址",
+            detail = config.normalizedUrl.ifBlank { "未设置" },
+            monospaceDetail = true,
+            icon = Icons.Rounded.Dns,
+            trailing = { ListSectionValue("编辑") },
+            onClick = { onEdit(WebDavField.Server) },
+        )
+        ListSectionDivider()
+        ListSectionItem(
+            title = "用户名",
+            detail = config.userName.ifBlank { "匿名访问" },
+            icon = Icons.Rounded.Person,
+            trailing = { ListSectionValue("编辑") },
+            onClick = { onEdit(WebDavField.User) },
+        )
+        ListSectionDivider()
+        ListSectionItem(
+            title = "密码",
+            detail = if (config.password.isBlank()) "未设置" else "已保存",
+            icon = Icons.Rounded.Lock,
+            trailing = { ListSectionValue("编辑") },
+            onClick = { onEdit(WebDavField.Password) },
+        )
+        ListSectionDivider()
+        ListSectionItem(
+            title = "测试连接",
+            detail = "验证地址与凭据是否可用",
+            icon = Icons.Rounded.CloudSync,
+            trailing = {
+                if (sync.testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    ListSectionValue("测试")
+                }
+            },
+            onClick = onTest,
+        )
+        ListSectionDivider()
+        ListSectionItem(
+            title = "立即同步",
+            detail = "歌单与收听统计双向合并，合并结果写回远端",
+            icon = Icons.Rounded.Sync,
+            trailing = {
+                ListSectionValue(if (sync.syncing) "同步中…" else lastSyncedText)
+            },
+            onClick = onSync,
+        )
+    }
 }
