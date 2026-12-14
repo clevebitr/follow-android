@@ -41,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -291,6 +292,7 @@ class FollowAppState(
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
     init {
+        refreshStats()
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
@@ -307,12 +309,14 @@ class FollowAppState(
 
     fun trackById(id: String?): Track? = library.tracks.firstOrNull { it.id == id }
 
-    /** 统计墙的数据快照。调用方用 remember 缓存，不要每帧重算。 */
-    fun stats(): ListeningStats = listeningStats(
-        tracks = library.tracks,
-        history = library.history,
-        nowMs = nowMs(),
-    )
+    /**
+     * 统计墙的数据快照。
+     *
+     * 聚合在这里的后台协程里完成，界面直接读，组合期不做任何遍历：
+     * 切到统计页时若还在组合阶段算八十四格热力图，首帧必然会掉。
+     */
+    var stats by mutableStateOf(listeningStats(emptyList(), emptyList(), 0L))
+        private set
 
     fun submitInput(raw: String) {
         val text = raw.trim()
@@ -711,10 +715,10 @@ class FollowAppState(
         }
     }
 
-    private fun normalizeForMatch(text: String): String = text
-        .lowercase()
-        .replace(Regex("""[（(【\[].*?[)）】\]]"""), "")
-        .replace(Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]"""), "")
+    private fun normalizeForMatch(text: String): String = MATCH_PUNCTUATION.replace(
+        MATCH_BRACKET.replace(text.lowercase(), ""),
+        "",
+    )
 
     // ---------------------------------------------------------------- 曲目信息维护
 
@@ -1392,6 +1396,16 @@ class FollowAppState(
             artist != other.artist ||
             album != other.album ||
             coverUrl != other.coverUrl
+
+    /** 曲库或播放记录变化后触发一次后台重算，结果整体替换快照。 */
+    private fun refreshStats() {
+        val tracks = library.tracks
+        val history = library.history
+        scope.launch(Dispatchers.Default) {
+            val computed = listeningStats(tracks = tracks, history = history, nowMs = nowMs())
+            withContext(Dispatchers.Main) { stats = computed }
+        }
+    }
 
     private fun persistLibrary() {
         LibraryStore.save(

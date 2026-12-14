@@ -16,6 +16,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,9 +45,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -243,6 +242,9 @@ private fun snackbarBottomInset(screen: Screen, barsHeight: Dp): Dp {
     return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else barsHeight
 }
 
+/** 分页页面的稳定键：页面保留在组合里，键必须能区分四个分区。 */
+private fun tabScreenKey(screen: Screen): String = "tab-${screen::class.simpleName}"
+
 /** 底部导航可切换的四个分区。 */
 private fun tabIndexOf(screen: Screen): Int = when (screen) {
     // 歌单是曲库的下级页面，导航高亮跟着曲库走。
@@ -319,24 +321,34 @@ private fun MainShell(
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
-                AnimatedContent(
-                    targetState = activeScreen,
-                    transitionSpec = {
-                        // 分区切换只做淡入淡出加一点点横移：整屏内容做尺寸动画会逐帧重排，必然掉帧。
-                        val forward = tabIndexOf(targetState) >= tabIndexOf(initialState)
-                        val enter = slideInHorizontally(
-                            animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-                        ) { full -> if (forward) full / 16 else -full / 16 } + fadeIn(tween(120))
+                // 分区页面必须保留在组合里，否则每次切页都要重建整棵子树
+                // agents see: .agents/memories/codes/ui-App.md#分区切页保留页面
+                // 四个分区放在一个禁用滑动的分页里：访问过的页面保持组合，
+                // 切页只是平移图层，不再销毁重建整棵子树。
+                // 禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
+                val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
+                val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
+                val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
 
-                        val exit = slideOutHorizontally(
-                            animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-                        ) { full -> if (forward) -full / 24 else full / 24 } + fadeOut(tween(90))
+                // 直接落位：分页里已经有内容，滑动动画只是额外重绘几帧整屏。
+                LaunchedEffect(targetIndex) {
+                    if (tabPager.currentPage != targetIndex) tabPager.scrollToPage(targetIndex)
+                }
 
-                        enter togetherWith exit
-                    },
-                    label = "tab",
+                HorizontalPager(
+                    state = tabPager,
+                    userScrollEnabled = false,
+                    beyondViewportPageCount = tabs.lastIndex,
                     modifier = Modifier.fillMaxSize(),
-                ) { screen -> content(screen) }
+                    key = { index -> tabScreenKey(tabs[index]) },
+                ) { index ->
+                    content(tabs[index])
+                }
+
+                // 歌单详情这类非分区页面盖在分页之上，返回后仍停在被盖住的那一页。
+                if (activeScreen !in tabs) {
+                    content(activeScreen)
+                }
             }
 
             Column(

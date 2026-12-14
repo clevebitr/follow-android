@@ -47,8 +47,13 @@ fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? {
     }
 }
 
+// 正则不要写成内联字面量，每行每帧都会重新编译
+// agents see: .agents/memories/codes/core-ChartEntry.md#匹配开销
+private val BRACKET_PATTERN = Regex("""[（(【\[].*?[)）】\]]""")
+private val PUNCTUATION_PATTERN = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
+
 /** 去掉空白、连字符与括号内容，统一大小写，避免《》与空格造成的不匹配。 */
-private fun normalizeChartText(text: String): String = text
-    .lowercase()
-    .replace(Regex("""[（(【\[].*?[)）】\]]"""), "")
-    .replace(Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]"""), "")
+private fun normalizeChartText(text: String): String = PUNCTUATION_PATTERN.replace(
+    BRACKET_PATTERN.replace(text.lowercase(), ""),
+    "",
+)

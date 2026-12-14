@@ -86,7 +86,8 @@ fun StatsWall(
     onPlay: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val stats = remember(state.library.tracks, state.library.history) { state.stats() }
+    // 统计在状态中枢里后台算好，这里只读快照，切页首帧不做聚合。
+    val stats = state.stats
     val gridState = rememberLazyStaggeredGridState()
     val topBar = rememberFollowTopBarState()
 
@@ -718,11 +719,16 @@ private fun heatLevel(listenedMs: Long): Int {
     }
 }
 
-/** 入场时把条形与柱状图从零长到目标值，避免整屏数据一次性弹出。 */
+/** 入场时把条形与柱状图从零长到目标值；只在首次进入统计页时播放，来回切页不重放。 */
 @Composable
 private fun rememberEntrance(): State<Float> {
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { started = true }
+    var started by remember { mutableStateOf(entrancePlayed) }
+    LaunchedEffect(Unit) {
+        if (!entrancePlayed) {
+            entrancePlayed = true
+            started = true
+        }
+    }
 
     return animateFloatAsState(
         targetValue = if (started) 1f else 0f,
@@ -730,6 +736,9 @@ private fun rememberEntrance(): State<Float> {
         label = "entrance",
     )
 }
+
+/** 入场动效是否播放过；进程内只播一次，切页回来不再重放。 */
+private var entrancePlayed = false
 
 private fun dayLabel(index: Int, lastIndex: Int): String = when (lastIndex - index) {
     0 -> "今天"
