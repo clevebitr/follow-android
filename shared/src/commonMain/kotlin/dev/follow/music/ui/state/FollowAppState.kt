@@ -25,7 +25,10 @@ import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 /** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
@@ -38,12 +41,11 @@ sealed interface Screen {
     data object Player : Screen
 }
 
-/** 链接导入的进度状态。 */
+/** 链接导入的进度状态。导入成功后不再驻留页面文字，改用一次性提示告知结果。 */
 sealed interface ImportState {
     data object Idle : ImportState
     data object Loading : ImportState
     data class Failure(val message: String) : ImportState
-    data class Success(val title: String) : ImportState
 }
 
 /** 歌词加载状态。 */
@@ -155,6 +157,9 @@ class FollowAppState(
     /** 当前播放记录的起始时间，用于把收听时长记到对应记录上。 */
     private var activeRecordAtMs: Long? = null
 
+    /** 一次性轻提示：界面用 Snackbar 展示，展示后即弃，不参与重组状态。 */
+    private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
+    val notices: SharedFlow<String> = mutableNotices.asSharedFlow()
 
     var library by mutableStateOf(LibraryStore.load())
         private set
@@ -244,8 +249,9 @@ class FollowAppState(
                     }
                     AppLog.info("import", "解析成功：${playable.track.title}")
 
-                    importState = ImportState.Success(existing?.title ?: playable.track.title)
+                    importState = ImportState.Idle
                     input = ""
+                    notify("已加入：${existing?.title ?: playable.track.title}")
 
                     val track = existing ?: playable.track
                     playContext = library.tracks.map { it.id }
@@ -990,6 +996,10 @@ class FollowAppState(
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
+    private fun notify(message: String) {
+        mutableNotices.tryEmit(message)
+    }
+
     private fun formatBytes(bytes: Long): String = when {
         bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
         bytes >= 1024 -> "${bytes / 1024} KB"
@@ -1000,6 +1010,8 @@ class FollowAppState(
         const val PROGRESS_FLUSH_MS = 10_000L
         const val RESUME_MIN_MS = 3_000L
         const val RESUME_TAIL_MS = 5_000L
+        /** 提示通道的缓冲容量；提示只用于反馈结果，满了就丢。 */
+        const val NOTICE_BUFFER = 8
         /** 单次进度差值上限：超过它视为拖动或跳转，不计入收听时长。 */
         const val MAX_LISTEN_STEP_MS = 2_000L
         /** 播放记录只留最近若干条，统计页只需要近期数据。 */

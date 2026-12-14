@@ -43,6 +43,9 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -105,6 +108,14 @@ fun App(
     // 状态挂在进程上：分享进入与桌面进入共用同一份曲库，不会各存一套。
     val state = remember { AppState.get() }
     val playback by state.playback.collectAsState()
+
+    // 一次性提示（如导入结果）用 Snackbar 呈现，不占用页面布局。
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(state) {
+        state.notices.collect { message ->
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        }
+    }
 
     // 曲库里的记录是元数据准绳，播放快照只是兜底：
     // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
@@ -204,8 +215,24 @@ fun App(
                 onConfirm = state::savePlaylistName,
                 onDismiss = state::closePlaylistDialog,
             )
+
+            // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = snackbarBottomInset(state.screen) + 12.dp),
+            )
         }
     }
+}
+
+/** 提示条要避开的底部高度：分区页让开浮动底栏，播放页让开控制条。 */
+@Composable
+private fun snackbarBottomInset(screen: Screen): Dp {
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else navBarInset + BottomBarsHeight
 }
 
 /** 底部导航可切换的四个分区。 */
@@ -330,7 +357,10 @@ private fun MainShell(
 /** 迷你播放条与导航栏占掉的总高度，列表据此留滚动余量。 */
 private val BottomBarsHeight: Dp = 148.dp
 
-// 迷你播放条只承担「正在播放的是什么」与一个播放键
+/** 播放页控制区的粗略高度，仅用于把提示条抬到控制条上方。 */
+private val PlayerControlsReserve: Dp = 120.dp
+
+// 迷你播放条只呈现当前曲目与播放键
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
 /**
  * 迷你播放条。

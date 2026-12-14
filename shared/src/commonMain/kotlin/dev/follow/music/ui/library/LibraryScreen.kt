@@ -330,22 +330,25 @@ private fun ImportPanel(
     }
 }
 
+/**
+ * 导入失败的就地提示。
+ *
+ * 成功结果由 Snackbar 告知，不占用列表空间；失败必须留在原地，
+ * 用户往往要对照输入框重试。
+ */
 @Composable
 private fun ImportStatusLine(importState: ImportState) {
+    val failure = importState as? ImportState.Failure
+
     AnimatedVisibility(
-        visible = importState is ImportState.Failure || importState is ImportState.Success,
+        visible = failure != null,
         enter = fadeIn() + scaleIn(initialScale = 0.96f),
         exit = fadeOut() + scaleOut(targetScale = 0.96f),
     ) {
-        val failure = importState as? ImportState.Failure
         Text(
-            text = failure?.message ?: "已加入：${(importState as? ImportState.Success)?.title.orEmpty()}",
+            text = failure?.message.orEmpty(),
             style = MaterialTheme.typography.bodySmall,
-            color = if (failure != null) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
+            color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(horizontal = 6.dp),
         )
     }
