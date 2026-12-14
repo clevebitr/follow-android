@@ -22,16 +22,16 @@ jobs:
     env:
       FOLLOW_KEY_ALIAS: follow
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: 接受 Android SDK 许可
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -71,7 +71,7 @@ jobs:
           cp androidApp/build/outputs/apk/release/androidApp-release.apk "dist/follow-$VERSION-$SHORT-r.apk"
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: follow-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short }}
           path: dist/*.apk
