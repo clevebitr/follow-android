@@ -1,0 +1,53 @@
+package dev.follow.music.platform
+
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
+
+/**
+ * 导出日志（Android）。
+ *
+ * API 29 起走 MediaStore 的 Downloads 集合，不需要任何存储权限；
+ * 更低的版本只能直接写公共目录，写不进去就返回 null，由界面提示改走分享。
+ */
+actual fun exportLogToDownloads(fileName: String, content: String): String? {
+    val context = AppContextHolder.context
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }
+            .getOrNull() ?: return null
+
+        val ok = runCatching {
+            resolver.openOutputStream(uri)?.use { stream ->
+                stream.write(content.toByteArray())
+            } ?: return null
+            resolver.update(
+                uri,
+                ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
+                null,
+                null,
+            )
+        }.isSuccess
+        if (!ok) return null
+
+        return "${Environment.DIRECTORY_DOWNLOADS}/$fileName"
+    }
+
+    // Android 10 以下：直接写公共下载目录，没有权限时会失败。
+    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    val file = File(dir, fileName)
+    return runCatching {
+        dir.mkdirs()
+        file.writeText(content)
+        file.absolutePath
+    }.getOrNull()
+}

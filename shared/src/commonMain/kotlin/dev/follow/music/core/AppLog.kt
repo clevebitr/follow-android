@@ -16,6 +16,9 @@ object AppLog {
     private const val FILE = "logs/follow.log"
     private const val MAX_BYTES = 256 * 1024
 
+    /** 单条堆栈的上限：极端递归会把日志刷爆。 */
+    private const val MAX_STACK_CHARS = 8_000
+
     fun info(tag: String, message: String) = write("I", tag, message)
 
     fun warn(tag: String, message: String) = write("W", tag, message)
@@ -27,6 +30,11 @@ object AppLog {
             "$message | ${throwable::class.simpleName}: ${throwable.message}"
         }
         write("E", tag, detail)
+    }
+
+    /** 完整堆栈：崩溃现场需要行号，只记类名与消息不够定位。 */
+    fun stack(tag: String, message: String, throwable: Throwable) {
+        write("E", tag, "$message\n${throwable.stackTraceToString().take(MAX_STACK_CHARS)}")
     }
 
     fun read(): String = LocalFiles.read(FILE).orEmpty()

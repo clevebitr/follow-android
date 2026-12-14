@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -61,6 +62,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.follow.music.platform.FloatingLyricsHost
+import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.platform.StorageUsage
@@ -115,6 +118,8 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+    var exportedPath by remember { mutableStateOf<String?>(null) }
+    var exportFailed by remember { mutableStateOf(false) }
                 .nestedScroll(topBar.nestedScrollConnection),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -182,7 +187,16 @@ fun SettingsScreen(
                         icon = Icons.Rounded.RestartAlt,
                         onClick = { state.clearPlaybackProgress() },
                     )
-                    ListSectionDivider()
+                    ListSectionItem(
+                        title = "导出日志到下载目录",
+                        detail = "导出成 follow-log.txt，文件管理器和电脑都能读",
+                        icon = Icons.Rounded.SaveAlt,
+                        divider = true,
+                        onClick = {
+                            exportedPath = exportLogToDownloads("follow-log.txt", state.readLog())
+                            exportFailed = exportedPath == null
+                        },
+                    )
                     ListSectionItem(
                         title = "清空曲库与歌单",
                         detail = "只删应用内的数据，不影响哔哩哔哩上的内容",
@@ -277,6 +291,36 @@ fun SettingsScreen(
             obscure = target == WebDavField.Password,
             onConfirm = { value ->
                 state.saveWebDavConfig(target.write(config, value))
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        // 日志要能拿出来：反馈问题时光靠肉眼看屏不方便。
+                        clipboard.setText(AnnotatedString(state.readLog().ifBlank { "暂无日志" }))
+                    },
+                ) { Text("复制") }
+            },
+        )
+    }
+
+    exportedPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { exportedPath = null },
+            title = { Text("日志已导出") },
+            text = { Text("位置：$path\n在该目录里打开 follow-log.txt 即可查看或转发。") },
+            confirmButton = {
+                TextButton(onClick = { exportedPath = null }) { Text("好") }
+            },
+        )
+    }
+
+    if (exportFailed) {
+        AlertDialog(
+            onDismissRequest = { exportFailed = false },
+            title = { Text("导出失败") },
+            text = { Text("系统不允许写入下载目录，改用「查看日志」里的「复制」把内容贴出来。") },
+            confirmButton = {
+                TextButton(onClick = { exportFailed = false }) { Text("好") }
+            },
                 webDavField = null
             },
             onDismiss = { webDavField = null },

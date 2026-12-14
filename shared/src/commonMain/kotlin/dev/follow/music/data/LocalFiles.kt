@@ -11,6 +11,14 @@ expect object LocalFiles {
 
     fun write(name: String, text: String)
 
+    /**
+     * 原子写：先写临时文件再改名。
+     *
+     * 设置类文件必须用它——进程在写到一半被杀时，正式文件要么是旧内容，
+     * 要么是新内容，不会变成半个 JSON 让下次启动读到默认值。
+     */
+    fun writeAtomic(name: String, text: String)
+
     fun append(name: String, text: String)
 
     fun remove(name: String)

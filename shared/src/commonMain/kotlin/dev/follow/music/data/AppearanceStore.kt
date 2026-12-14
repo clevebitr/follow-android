@@ -19,6 +19,6 @@ object AppearanceStore {
     }
 
     fun save(settings: AppearanceSettings) {
-        LocalFiles.write(APPEARANCE_FILE, FollowJson.encodeToString(AppearanceSettings.serializer(), settings))
+        LocalFiles.writeAtomic(APPEARANCE_FILE, FollowJson.encodeToString(AppearanceSettings.serializer(), settings))
     }
 }
