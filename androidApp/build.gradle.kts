@@ -58,6 +58,10 @@ dependencies {
     implementation(compose.runtime)
     implementation(compose.ui)
 
-    // Android Studio 的 Compose 预览渲染倚赖这部分工具，只在 debug 变体引入。
+    // 预览代码放在 src/debug，渲染器必须与它同一个模块的类路径
+    // agents see: .agents/memories/architecture/预览-渲染器须在渲染模块类路径.md
     debugImplementation(compose.uiTooling)
+    debugImplementation(compose.foundation)
+    debugImplementation(compose.material3)
+    debugImplementation(compose.materialIconsExtended)
 }

@@ -34,7 +34,6 @@ shared/src/commonMain/kotlin/dev/follow/music/
   ui/home                       导入与曲库
   ui/player                     播放页与歌词搜索面板
   ui/lyrics                     逐字歌词排版与绘制
-  ui/preview                    @Preview 样本：歌词三种行型、通用组件、设计令牌
   ui/stats                      统计组件墙
   ui/state                      FollowAppState：界面状态中枢
 shared/src/androidMain/kotlin/dev/follow/music/
@@ -43,6 +42,8 @@ shared/src/androidMain/kotlin/dev/follow/music/
   player/AndroidPlayerController.kt  MediaController 封装
   playback/FollowPlaybackService.kt  MediaSessionService + ExoPlayer
   ui/theme/ArtworkSeed.android.kt   封面取色
+androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
+  *Preview.kt                   @Preview 样本：歌词三种行型、通用组件、设计令牌
 ```
 
 ## 细节
@@ -81,12 +82,13 @@ shared/src/androidMain/kotlin/dev/follow/music/
 
 ### 预览
 
-- `ui/preview` 下的组合只用于 Android Studio 的 Compose 预览，运行时不引用：
+- 预览组合位于 app 模块的 debug 源集（`androidApp/src/debug`），运行时不引用：
   歌词三种行型（逐字、折行、行级）、通用组件样本与类型/配色令牌各一屏。
 - 预览组合不得触碰 `Playback.controller`、`AppContextHolder` 这类平台单例：
   预览渲染不创建 Application，走到那些单例会直接失败。
-- `@Preview` 注解来自 `compose.components.uiToolingPreview`，渲染工具由 app 模块的
-  debug 依赖提供；预览入口写成公开无参函数，与 Studio 模板一致。
+- 预览入口写成公开无参函数，与 Studio 模板一致。
+- 渲染器与预览必须在同一个模块的类路径上，否则报 `ComposeViewAdapter` 找不到；
+  KMP 库模块无法按变体引入 `ui-tooling`，预览因此不能放在 `shared`。
 
 ### 设计系统
 
