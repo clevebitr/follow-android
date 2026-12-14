@@ -411,10 +411,14 @@ private fun BatchBar(
         title = title,
         detail = detail,
         progress = if (batch.running) batch.progress else null,
+        onClose = {
+            onClearSelection()
+            if (!batch.running) state.dismissBatch() else state.cancelBatch()
+        },
         modifier = modifier,
     ) {
         if (batch.running) {
-            SelectionAction(text = "取消", onClick = { state.cancelBatch() })
+            SelectionAction(text = "取消任务", onClick = { state.cancelBatch() })
             return@SelectionActionBar
         }
 
@@ -439,14 +443,6 @@ private fun BatchBar(
                 },
             )
         }
-
-        SelectionAction(
-            text = "退出",
-            onClick = {
-                onClearSelection()
-                state.dismissBatch()
-            },
-        )
     }
 }
 

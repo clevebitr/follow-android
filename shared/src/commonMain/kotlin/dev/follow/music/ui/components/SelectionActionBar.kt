@@ -2,17 +2,24 @@ package dev.follow.music.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,23 +31,25 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 多选与批量操作的横条。
  *
- * 曲库、歌单等可批量的列表共用：左边显示已选数量与当前进度，右边放操作按钮，
- * 批量执行期间补一条进度线，让「正在处理第几首」始终看得见。
+ * 版面固定为三行：标题与关闭、进度、动作。动作放在可换行的流式布局里，
+ * 窄屏上宁可折成两行，也不要把按钮文字挤断。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SelectionActionBar(
     title: String,
     modifier: Modifier = Modifier,
     detail: String? = null,
     progress: Float? = null,
-    actions: @Composable () -> Unit = {},
+    onClose: (() -> Unit)? = null,
+    actions: @Composable androidx.compose.foundation.layout.FlowRowScope.() -> Unit = {},
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(FollowRadius.large),
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -61,35 +70,46 @@ fun SelectionActionBar(
                     }
                 }
 
-                Spacer(Modifier.width(8.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    actions()
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "退出多选",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
             if (progress != null) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = actions,
+            )
         }
     }
 }
 
-/** 横条里的文字按钮，统一字号与颜色。 */
+/** 批量条里的动作按钮：等高的 tonal 按钮，文字不换行也不再被挤断。 */
 @Composable
 fun SelectionAction(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
-    TextButton(onClick = onClick, enabled = enabled) {
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    FilledTonalButton(onClick = onClick, enabled = enabled) {
+        Text(text = text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
