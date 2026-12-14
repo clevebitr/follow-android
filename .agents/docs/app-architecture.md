@@ -158,8 +158,9 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 配色：三套来源可选——封面取色（Material Color Utilities 的 TonalSpot 现算）、
   系统取色（Android 12 起的 `dynamicDarkColorScheme`）、五组预制调色板；
   低版本没有系统取色时自动回落到封面取色，设置存 `appearance.json`。
-- 背景：`FollowBackdrop` 统一出图，静态模糊已实现，`BackdropStyle.Fluid`
-  是给封面取色的流动模糊留的位置；取样压到 480px、模糊走 GPU 的 RenderEffect。
+- 背景：`FollowBackdrop` 统一出图。静态档是「模糊封面 + 厚遮罩」；
+  流体档是「静态模糊 + 三团缓慢漂移的柔光 + 薄遮罩」，模糊层不动、光斑只改图层位移，
+  取样压到 480px，模糊走 GPU 的 RenderEffect。
 
 ### 关键约定
 
