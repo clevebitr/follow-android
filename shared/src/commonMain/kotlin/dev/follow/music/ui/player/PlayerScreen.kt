@@ -208,6 +208,8 @@ fun PlayerScreen(
                                 style = LyricStyle.Default,
                                 litColor = Color.White,
                                 baseColor = Color.White,
+                                // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
+                                positionKey = track?.id to lyricOffset,
                                 emptyContent = {
                                     LyricPlaceholder(
                                         loadState = state.lyricState,
@@ -747,7 +749,7 @@ private fun PlayerMenu(
     }
 }
 
-/** 偏移量的统一写法：正数前加加号，单位用毫秒与秒各给一次。 */
+/** 偏移量的统一写法：正数补加号，毫秒与秒各给一次，便于对照歌词源。 */
 internal fun formatOffsetLabel(offsetMs: Long): String {
     if (offsetMs == 0L) return "0 ms"
     val sign = if (offsetMs > 0) "+" else "−"
@@ -763,5 +765,5 @@ private fun formatSeconds(seconds: Double): String {
     return if (fraction == 0) "$whole" else "$whole.${fraction.toString().padStart(2, '0')}"
 }
 
-/** 供其他页面复用的空歌词提示行数统计。 */
+/** 歌词行数，空歌词按 0 行计；供提示文案判断是否已有歌词。 */
 internal fun lyricLineCount(lines: List<LyricLine>?): Int = lines?.size ?: 0
