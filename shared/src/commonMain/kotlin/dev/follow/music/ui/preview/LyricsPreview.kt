@@ -7,11 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LyricLine
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.theme.FollowTheme
-import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
  * 歌词页的预览。

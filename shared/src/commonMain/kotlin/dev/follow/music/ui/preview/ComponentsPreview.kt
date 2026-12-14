@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowSectionCaption
@@ -34,7 +35,6 @@ import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTheme
-import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
  * 通用组件的预览。

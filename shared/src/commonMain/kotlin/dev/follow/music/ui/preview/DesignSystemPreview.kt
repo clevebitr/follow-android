@@ -18,12 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.FollowTypeBaseline
 import dev.follow.music.ui.theme.FollowTypeEmphasized
-import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
  * 设计令牌的预览。
