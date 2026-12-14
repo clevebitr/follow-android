@@ -58,6 +58,7 @@ fun FollowTopBar(
     title: String,
     state: FollowTopBarState,
     modifier: Modifier = Modifier,
+    navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     LargeTopAppBar(
@@ -69,6 +70,7 @@ fun FollowTopBar(
             )
         },
         modifier = modifier,
+        navigationIcon = navigationIcon,
         actions = actions,
         // 状态栏高度由外层 Scaffold 统一让开，这里再加一次会多出一条空白。
         windowInsets = WindowInsets(0, 0, 0, 0),

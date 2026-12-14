@@ -464,7 +464,8 @@ class FollowAppState(
         // 空曲库时播放页没有可播内容；有曲目就放行，
         // 因为刚提交导入的那一刻播放快照还没跟上。
         if (target is Screen.Player && library.tracks.isEmpty()) return
-        if (target.isTab()) lastTab = target
+        // 歌单是曲库的子页面，从播放页回来时也应回到进入播放页之前的那一屏。
+        if (target !is Screen.Player) lastTab = target
         screen = target
     }
 
@@ -475,8 +476,14 @@ class FollowAppState(
             true
         }
 
+        // 歌单已并入曲库，两个页面都是曲库的下级。
         is Screen.PlaylistDetail -> {
             screen = Screen.Playlists
+            true
+        }
+
+        is Screen.Playlists -> {
+            screen = Screen.Library
             true
         }
 
@@ -1383,11 +1390,6 @@ class FollowAppState(
                 history = library.history,
             ),
         )
-    }
-
-    private fun Screen.isTab(): Boolean = when (this) {
-        is Screen.Library, is Screen.Trends, is Screen.Playlists, is Screen.Stats, is Screen.Settings -> true
-        else -> false
     }
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()

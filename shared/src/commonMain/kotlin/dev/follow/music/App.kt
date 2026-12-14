@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -239,11 +238,11 @@ private fun snackbarBottomInset(screen: Screen): Dp {
 
 /** 底部导航可切换的四个分区。 */
 private fun tabIndexOf(screen: Screen): Int = when (screen) {
-    is Screen.Library -> 0
+    // 歌单是曲库的下级页面，导航高亮跟着曲库走。
+    is Screen.Library, is Screen.Playlists, is Screen.PlaylistDetail -> 0
     is Screen.Trends -> 1
-    is Screen.Playlists, is Screen.PlaylistDetail -> 2
-    is Screen.Stats -> 3
-    is Screen.Settings -> 4
+    is Screen.Stats -> 2
+    is Screen.Settings -> 3
     else -> 0
 }
 
@@ -457,7 +456,7 @@ private fun MiniPlayer(
 /**
  * 悬浮胶囊导航。
  *
- * 四个入口平分宽度、图标在上文字在下，选中只换颜色与底色：
+ * 四个入口平分宽度、图标在上文字在下，选中只换颜色与底色；歌单并入曲库，不单列：
  * 不做宽度动画，切换时不会把相邻项挤开，也不会逐帧重排整条导航。
  */
 @Composable
@@ -468,7 +467,6 @@ private fun FloatingNavBar(
     val items = listOf(
         NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
         NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
-        NavEntry(Screen.Playlists, "歌单", Icons.Rounded.PlaylistPlay),
         NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
         NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
     )

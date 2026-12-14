@@ -79,6 +79,11 @@ fun PlaylistsScreen(
         FollowTopBar(
             title = "歌单",
             state = topBar,
+            navigationIcon = {
+                IconButton(onClick = { state.navigateTo(Screen.Library) }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "返回曲库")
+                }
+            },
             actions = {
                 IconButton(onClick = { state.openPlaylistEditor() }) {
                     Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
