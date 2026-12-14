@@ -53,11 +53,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,6 +112,9 @@ fun App(
     // 状态挂在进程上：分享进入与桌面进入共用同一份曲库，不会各存一套。
     val state = remember { AppState.get() }
     val playback by state.playback.collectAsState()
+
+    // 底部两条控件的实测高度：迷你播放条收起时提示条与列表留白都要跟着收。
+    var bottomBarsHeight by remember { mutableStateOf(NavBarOnlyHeight) }
 
     // 一次性提示（如导入结果）用 Snackbar 呈现，不占用页面布局。
     val snackbarHostState = remember { SnackbarHostState() }
@@ -197,6 +204,7 @@ fun App(
                         state = state,
                         playback = playback,
                         hasNowPlaying = track != null,
+                        onBarsHeightChanged = { height -> bottomBarsHeight = height },
                         title = track?.title ?: playback.title,
                         artist = track?.artist ?: playback.artist,
                         coverUrl = track?.coverUrl ?: playback.coverUrl,
@@ -222,17 +230,17 @@ fun App(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp)
-                    .padding(bottom = snackbarBottomInset(state.screen) + 12.dp),
+                    .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
             )
         }
     }
 }
 
-/** 提示条要避开的底部高度：分区页让开浮动底栏，播放页让开控制条。 */
+/** 提示条要避开的底部高度：分区页让开实测的浮动栏，播放页让开控制条。 */
 @Composable
-private fun snackbarBottomInset(screen: Screen): Dp {
+private fun snackbarBottomInset(screen: Screen, barsHeight: Dp): Dp {
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else navBarInset + BottomBarsHeight
+    return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else barsHeight
 }
 
 /** 底部导航可切换的四个分区。 */
@@ -283,6 +291,7 @@ private fun MainShell(
     state: FollowAppState,
     playback: PlaybackState,
     hasNowPlaying: Boolean,
+    onBarsHeightChanged: (Dp) -> Unit,
     title: String,
     artist: String,
     coverUrl: String?,
@@ -291,10 +300,15 @@ private fun MainShell(
     // 播放页是全屏页：过渡期间旧内容要停在原分区，导航高亮也不能跟着跳到播放页。
     val activeScreen = if (state.screen is Screen.Player) state.lastTabScreen else state.screen
 
+    // 留白按底部两条控件的实测高度给：迷你播放条收起时不应继续占着它的位置。
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomBarsInset = navBarInset + BottomBarsHeight
+    val density = LocalDensity.current
+    var barsHeight by remember { mutableStateOf(navBarInset + NavBarOnlyHeight) }
 
-    CompositionLocalProvider(LocalBottomBarsInset provides bottomBarsInset) {
+    // 实测值要回传给根组合：提示条与列表留白用的是同一份数字。
+    LaunchedEffect(barsHeight) { onBarsHeightChanged(barsHeight) }
+
+    CompositionLocalProvider(LocalBottomBarsInset provides barsHeight) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -328,7 +342,8 @@ private fun MainShell(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
             ) {
                 AnimatedVisibility(
                     // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
@@ -355,8 +370,8 @@ private fun MainShell(
     }
 }
 
-/** 迷你播放条与导航栏占掉的总高度，列表据此留滚动余量。 */
-private val BottomBarsHeight: Dp = 148.dp
+/** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
+private val NavBarOnlyHeight: Dp = 82.dp
 
 /** 播放页控制区的粗略高度，仅用于把提示条抬到控制条上方。 */
 private val PlayerControlsReserve: Dp = 120.dp
