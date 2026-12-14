@@ -17,6 +17,8 @@ data class ArtistProfile(
     val hasBrief: Boolean get() = brief.isNotBlank()
 }
 
+// 网易云图片是 http，Android 拦明文请求
+// agents see: .agents/memories/codes/net-ArtistProfiles.md#图片地址必须是 https
 /**
  * 把图片地址升级到 https。
  *
