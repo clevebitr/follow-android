@@ -2,6 +2,7 @@ package dev.follow.music.net
 
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.MusicChart
+import dev.follow.music.core.secureImageUrl
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -73,7 +74,7 @@ object NeteaseCharts {
                 title = track.name.trim(),
                 artist = artists.joinToString("/") { it.name.trim() },
                 album = album?.name.orEmpty(),
-                coverUrl = album?.picUrl?.takeIf { it.isNotBlank() },
+                coverUrl = secureImageUrl(album?.picUrl),
             )
         }.filter { it.title.isNotEmpty() }
     }

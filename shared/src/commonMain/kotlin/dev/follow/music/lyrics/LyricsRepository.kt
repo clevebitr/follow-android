@@ -1,6 +1,7 @@
 package dev.follow.music.lyrics
 
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.secureImageUrl
 import dev.follow.music.core.Track
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
@@ -72,9 +73,12 @@ class LyricsRepository(
     }
 
     /** 取候选的封面：QQ 在搜索结果里就有，网易云要再查一次详情。 */
-    suspend fun coverFor(candidate: LyricCandidate): String? = when (candidate.provider) {
-        NeteaseProvider.id -> candidate.coverUrl.ifBlank { NeteaseProvider.coverFor(candidate.id) }
-        else -> candidate.coverUrl.ifBlank { null }
+    suspend fun coverFor(candidate: LyricCandidate): String? {
+        val url = when (candidate.provider) {
+            NeteaseProvider.id -> candidate.coverUrl.ifBlank { NeteaseProvider.coverFor(candidate.id) }
+            else -> candidate.coverUrl
+        }
+        return secureImageUrl(url)
     }
 
     suspend fun load(candidate: LyricCandidate, track: Track): Result<LyricDocument> {

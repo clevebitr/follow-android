@@ -94,7 +94,7 @@ fun TrendsScreen(
         ) {
             item(key = "caption") {
                 FollowSectionCaption(
-                    text = "${chart.region} · 网易云音乐 · 只读榜单",
+                    text = "${chart.region} · 网易云音乐",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
