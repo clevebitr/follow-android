@@ -796,8 +796,13 @@ class FollowAppState(
         library = library.copy(
             tracks = library.tracks.map {
                 if (it.id == trackId) {
-                    // 新一次播放会消耗掉旧的暂停点，续播位置随之清零。
-                    it.copy(playCount = it.playCount + 1, lastPlayedAtMs = now, resumePositionMs = 0L)
+                    // 新一次播放会消耗掉旧的暂停点；首次收听只记一次。
+                    it.copy(
+                        playCount = it.playCount + 1,
+                        lastPlayedAtMs = now,
+                        firstPlayedAtMs = if (it.firstPlayedAtMs == 0L) now else it.firstPlayedAtMs,
+                        resumePositionMs = 0L,
+                    )
                 } else {
                     it
                 }
@@ -955,6 +960,7 @@ class FollowAppState(
         lyricOffsetMs = stored.lyricOffsetMs,
         resumePositionMs = stored.resumePositionMs,
         lastPlayedAtMs = stored.lastPlayedAtMs,
+        firstPlayedAtMs = stored.firstPlayedAtMs,
         metadataSource = stored.metadataSource,
     )
 

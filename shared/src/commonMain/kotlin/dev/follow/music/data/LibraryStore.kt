@@ -27,10 +27,35 @@ object LibraryStore {
 
     fun load(): LibraryState {
         val text = LocalFiles.read(LIBRARY_FILE) ?: return LibraryState()
-        return runCatching { FollowJson.decodeFromString<LibraryState>(text) }.getOrDefault(LibraryState())
+        val state = runCatching { FollowJson.decodeFromString<LibraryState>(text) }
+            .getOrDefault(LibraryState())
+        return state.withFirstPlayedBackfill()
     }
 
     fun save(state: LibraryState) {
         LocalFiles.write(LIBRARY_FILE, FollowJson.encodeToString(LibraryState.serializer(), state))
+    }
+
+    /**
+     * 补齐缺失的首次收听时间。
+     *
+     * 早期版本没有这个字段，只能用播放记录里最早的一条倒推；倒推不到就留零，
+     * 界面上显示为尚无记录，而不是杜撰一个时间。
+     */
+    private fun LibraryState.withFirstPlayedBackfill(): LibraryState {
+        if (history.isEmpty() || tracks.none { it.firstPlayedAtMs == 0L }) return this
+
+        val earliest = history
+            .groupBy { it.trackId }
+            .mapValues { (_, records) -> records.minOf { it.startedAtMs } }
+
+        return copy(
+            tracks = tracks.map { track ->
+                when {
+                    track.firstPlayedAtMs > 0L -> track
+                    else -> track.copy(firstPlayedAtMs = earliest[track.id] ?: 0L)
+                }
+            },
+        )
     }
 }

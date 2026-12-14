@@ -28,7 +28,10 @@ data class Track(
      * 小于 3 秒或距结尾不足 5 秒时按从头播放处理。
      */
     val resumePositionMs: Long = 0L,
+    /** 上次播放的时刻。 */
     val lastPlayedAtMs: Long = 0L,
+    /** 首次收听的时刻；只写一次，统计「第一次听这首歌」时读它。 */
+    val firstPlayedAtMs: Long = 0L,
     /** 累计播放次数。进入播放即计一次，与收听时长分开累加。 */
     val playCount: Int = 0,
     /** 累计实际收听时长；拖动跳过的片段不计入。 */

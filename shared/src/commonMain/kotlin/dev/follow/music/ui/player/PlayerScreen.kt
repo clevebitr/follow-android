@@ -3,6 +3,7 @@ package dev.follow.music.ui.player
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.TextButton
@@ -30,6 +32,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -45,7 +48,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -66,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,9 +76,15 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.core.LyricLine
 import dev.follow.music.core.Track
+import dev.follow.music.core.formatClock
+import dev.follow.music.core.formatDate
+import dev.follow.music.core.formatListenDuration
 import dev.follow.music.player.Playback
 import dev.follow.music.player.RepeatMode
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.InfoCard
+import dev.follow.music.ui.components.MetricCell
+import dev.follow.music.ui.components.MetricRow
 import dev.follow.music.ui.components.PlaybackSlider
 import dev.follow.music.ui.components.PositionText
 import dev.follow.music.ui.components.formatDuration
@@ -349,12 +358,20 @@ private fun TabSwitcher(
     }
 }
 
-/** 信息视图：封面、标题信息与来源，附编辑与匹配入口。 */
+/**
+ * 信息视图：封面、曲目信息、收听统计与艺人卡片。
+ *
+ * 编辑信息、匹配元数据与歌词偏移都收在右上角的菜单里，这里只读不改；
+ * 统计与艺人两块用 [InfoCard] 承载，与趋势页、统计页共用同一种卡片容器。
+ */
 @Composable
 private fun TrackInfoPanel(
     state: FollowAppState,
     track: Track?,
 ) {
+    val cardColors = Color.White.copy(alpha = 0.10f)
+    val cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -409,37 +426,62 @@ private fun TrackInfoPanel(
         InfoLine("元数据来源", track?.metadataSource ?: "哔哩哔哩")
         InfoLine("歌词偏移", formatOffsetLabel(track?.lyricOffsetMs ?: 0L))
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (track != null) {
-                FilledTonalButton(onClick = { state.openEditTrack(track) }) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("编辑信息")
-                }
-                FilledTonalButton(onClick = { state.openMatch(track) }) {
-                    Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("匹配元数据")
-                }
+        InfoCard(
+            title = "收听统计",
+            containerColor = cardColors,
+            contentColor = Color.White,
+            border = cardBorder,
+        ) {
+            val firstPlayedAt = track?.firstPlayedAtMs ?: 0L
+            MetricCell(
+                value = if (firstPlayedAt > 0L) formatDate(firstPlayedAt) else "—",
+                label = if (firstPlayedAt > 0L) {
+                    "首次收听 · ${formatClock(firstPlayedAt)}"
+                } else {
+                    "还没有播放记录"
+                },
+                valueColor = Color.White,
+                labelColor = Color.White.copy(alpha = 0.62f),
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            MetricRow {
+                MetricCell(
+                    value = formatListenDuration(track?.listenedMs ?: 0L),
+                    label = "累计收听",
+                    modifier = Modifier.weight(1f),
+                    valueColor = Color.White,
+                    labelColor = Color.White.copy(alpha = 0.62f),
+                )
+                MetricCell(
+                    value = "${track?.playCount ?: 0} 遍",
+                    label = "播放次数",
+                    modifier = Modifier.weight(1f),
+                    valueColor = Color.White,
+                    labelColor = Color.White.copy(alpha = 0.62f),
+                )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        if (track != null) {
-            FilledTonalButton(onClick = { state.openLyricOffsetPanel() }) {
-                Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("调整歌词偏移")
-            }
+        InfoCard(
+            title = "艺人",
+            containerColor = cardColors,
+            contentColor = Color.White,
+            border = cardBorder,
+        ) {
+            ArtistSummary(artist = track?.artist, source = track?.metadataSource)
         }
 
         Spacer(Modifier.height(28.dp))
     }
 }
 
+/** 信息视图里的一行：左标签、右数值。 */
 @Composable
 private fun InfoLine(label: String, value: String) {
     Row(
@@ -462,6 +504,66 @@ private fun InfoLine(label: String, value: String) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * 艺人卡片：头像占位、名称与最近活动。
+ *
+ * 演出与巡演信息没有可用的公开来源，这里只保留固定说明；
+ * 后续接入数据源时替换这段文案即可，版面不必改动。
+ */
+@Composable
+private fun ArtistSummary(artist: String?, source: String?) {
+    val name = artist?.takeIf { it.isNotBlank() }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.16f),
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = name?.take(1) ?: "—",
+                    style = FollowTypeEmphasized.titleMedium,
+                    color = Color.White,
+                )
+            }
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name ?: "未知艺人",
+                style = FollowTypeEmphasized.titleSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "来自${source ?: "哔哩哔哩"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    Text(
+        text = "最近活动",
+        style = FollowTypeEmphasized.labelMedium,
+        color = Color.White.copy(alpha = 0.55f),
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "暂无公开的演唱会或巡演信息",
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = 0.72f),
+    )
 }
 
 /**
@@ -695,58 +797,69 @@ private fun PlayerMenu(
     track: Track?,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
-            text = { Text("搜索并更换歌词") },
+        MenuItem(
+            icon = Icons.Rounded.LibraryMusic,
+            label = "搜索并更换歌词",
             onClick = {
                 onDismiss()
                 state.openLyricSearch()
             },
         )
-        DropdownMenuItem(
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("歌词偏移…")
-                }
-            },
+        MenuItem(
+            icon = Icons.Rounded.Timer,
+            label = "歌词偏移…",
+            enabled = track != null,
             onClick = {
                 onDismiss()
                 state.openLyricOffsetPanel()
             },
-            enabled = track != null,
         )
-        DropdownMenuItem(
-            text = { Text("编辑歌曲信息") },
+        MenuItem(
+            icon = Icons.Rounded.Edit,
+            label = "编辑歌曲信息",
+            enabled = track != null,
             onClick = {
                 track?.let { state.openEditTrack(it) }
                 onDismiss()
             },
-            enabled = track != null,
         )
-        DropdownMenuItem(
-            text = { Text("匹配元数据") },
+        MenuItem(
+            icon = Icons.Rounded.TravelExplore,
+            label = "匹配元数据",
+            enabled = track != null,
             onClick = {
                 track?.let { state.openMatch(it) }
                 onDismiss()
             },
-            enabled = track != null,
         )
-        DropdownMenuItem(
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("加入歌单")
-                }
-            },
+        MenuItem(
+            icon = Icons.Rounded.PlaylistAdd,
+            label = "加入歌单",
+            enabled = track != null,
             onClick = {
                 track?.let { state.openPlaylistPicker(it) }
                 onDismiss()
             },
-            enabled = track != null,
         )
     }
+}
+
+/** 菜单项统一成「图标 + 文案」，避免菜单里有的带图标有的不带。 */
+@Composable
+private fun MenuItem(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        },
+        enabled = enabled,
+        onClick = onClick,
+    )
 }
 
 /** 偏移量的统一写法：正数补加号，毫秒与秒各给一次，便于对照歌词源。 */

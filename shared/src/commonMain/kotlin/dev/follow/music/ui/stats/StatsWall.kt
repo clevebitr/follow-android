@@ -59,6 +59,8 @@ import dev.follow.music.core.DailyListening
 import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.RecentPlay
 import dev.follow.music.core.Track
+import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.core.TrackListening
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
@@ -129,8 +131,8 @@ fun StatsWall(
                 MetricCard(
                     icon = Icons.Rounded.Timer,
                     label = "累计收听",
-                    value = formatListened(stats.totalPlayedMs),
-                    caption = "曲库总时长 ${formatListened(stats.totalDurationMs)}",
+                    value = formatListenDuration(stats.totalPlayedMs),
+                    caption = "曲库总时长 ${formatListenDuration(stats.totalDurationMs)}",
                 )
             }
 
@@ -201,7 +203,7 @@ private fun TodayHero(stats: ListeningStats) {
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = formatListened(stats.todayPlayedMs),
+                text = formatListenDuration(stats.todayPlayedMs),
                 style = FollowTypeEmphasized.displaySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1,
@@ -418,7 +420,7 @@ private fun ArtistCard(artists: List<ArtistListening>) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = formatListened(artist.listenedMs),
+                        text = formatListenDuration(artist.listenedMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -497,7 +499,7 @@ private fun TrackCard(
                             )
                         }
                         Text(
-                            text = formatListened(entry.listenedMs),
+                            text = formatListenDuration(entry.listenedMs),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -547,7 +549,7 @@ private fun RecentCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = formatRelative(entry.record.startedAtMs),
+                            text = formatRelativeTime(entry.record.startedAtMs, kotlin.time.Clock.System.now().toEpochMilliseconds()),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -740,34 +742,6 @@ private fun averagePlays(stats: ListeningStats): String {
     val average = stats.totalPlayCount.toFloat() / stats.trackCount
     return (average * 10).roundToInt().let { "${it / 10}.${it % 10}" }
 }
-
-/** 时长按中文阅读习惯取最大两个量级。 */
-internal fun formatListened(millis: Long): String {
-    if (millis <= 0L) return "0 分钟"
-    val totalMinutes = millis / 60_000L
-    if (totalMinutes < 1L) return "不到 1 分钟"
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
-    return when {
-        hours <= 0 -> "$minutes 分钟"
-        minutes == 0L -> "$hours 小时"
-        else -> "$hours 小时 $minutes 分"
-    }
-}
-
-/** 相对时间只精确到天，播放列表不需要秒级精度。 */
-private fun formatRelative(startedAtMs: Long): String {
-    val elapsed = (nowMillis() - startedAtMs).coerceAtLeast(0L)
-    val minutes = elapsed / 60_000L
-    return when {
-        minutes < 1 -> "刚刚"
-        minutes < 60 -> "$minutes 分钟前"
-        minutes < 60 * 24 -> "${minutes / 60} 小时前"
-        else -> "${minutes / (60 * 24)} 天前"
-    }
-}
-
-private fun nowMillis(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
 private const val MAX_BAR_HEIGHT_DP = 84
 
