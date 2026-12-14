@@ -256,6 +256,10 @@ class FollowAppState(
     var lyrics by mutableStateOf<LyricDocument?>(null)
         private set
 
+    /** 当前这份歌词属于哪首曲目；换曲后歌还没取回来时，界面靠它判断是不是旧词。 */
+    var lyricsTrackId by mutableStateOf<String?>(null)
+        private set
+
     var lyricState by mutableStateOf<LyricLoadState>(LyricLoadState.Idle)
         private set
 
@@ -473,6 +477,7 @@ class FollowAppState(
         // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
         if (playing) {
             lyrics = null
+            lyricsTrackId = null
             lyricState = LyricLoadState.Idle
             Playback.controller.stop()
         }
@@ -962,6 +967,7 @@ class FollowAppState(
     // ---------------------------------------------------------------- 歌词
 
     fun loadLyrics(track: Track, subtitleUrl: String? = null) {
+        lyricsTrackId = track.id
         lyrics = null
         lyricState = LyricLoadState.Loading
 
@@ -1043,6 +1049,7 @@ class FollowAppState(
             lyricsRepository.load(candidate, track)
                 .onSuccess { document ->
                     lyrics = document
+                    lyricsTrackId = track.id
                     lyricState = LyricLoadState.Ready(document.sourceLabel)
                     search = search.copy(visible = false, loading = false)
                     replaceTrack(track.copy(lyricSource = candidate.provider), persist = false)
@@ -1098,6 +1105,7 @@ class FollowAppState(
         subtitleUrls.clear()
         prepared.clear()
         lyrics = null
+        lyricsTrackId = null
         lyricState = LyricLoadState.Idle
         Playback.controller.stop()
         persistLibrary()
