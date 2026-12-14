@@ -405,7 +405,9 @@ class FollowAppState(
     /**
      * 播放一首曲目。
      *
-     * 如果它正是当前曲目，只切到播放页，不重新开始；换曲时从暂停时记下的位置续播。
+     * 如果它正是当前曲目，只切到播放页，不重新开始。
+     * 暂停点不再自动续上：几乎每首都听过的人会觉得「每次都是中途开始」，
+     * 想接着听走显式入口 [resumeFrom]。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         val currentId = playback.value.trackId
@@ -419,9 +421,30 @@ class FollowAppState(
         // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
         playContext = context ?: shuffledQueueAround(track.id)
 
+        playFrom(track, startPositionMs = 0L, context = context)
+    }
+
+    /** 从上次暂停处继续；没有可用的暂停点时等同于 [play]。 */
+    fun resumeFrom(track: Track) {
+        playFrom(track, startPositionMs = resumePointOf(track))
+    }
         val cached = resolved[track.id]
+    /**
+     * 暂停点的当前值：不足 3 秒或距结尾不足 5 秒都算没有，
+     * 界面据此决定要不要给出「继续上次」的入口。
+     */
+    fun resumePointOf(track: Track): Long {
+        val position = track.resumePositionMs
+        val duration = track.durationMs
+        if (position < RESUME_MIN_MS) return 0L
+        if (duration > 0 && position > duration - RESUME_TAIL_MS) return 0L
+        return position
+    }
+
+    /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 起播。 */
+    private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
         if (cached != null) {
-            Playback.controller.playQueue(listOf(cached), 0, resumePositionOf(track))
+            Playback.controller.playQueue(listOf(cached), 0, startPositionMs)
             loadLyrics(track, subtitleUrls[track.id])
             prepareNext(track.id)
             return
@@ -438,7 +461,7 @@ class FollowAppState(
                     resolved[track.id] = playable
                     subtitleUrls[track.id] = result.subtitleUrl
 
-                    Playback.controller.playQueue(listOf(playable), 0, resumePositionOf(track))
+                    Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
                     loadLyrics(track, result.subtitleUrl)
                     prepareNext(track.id)
                 }

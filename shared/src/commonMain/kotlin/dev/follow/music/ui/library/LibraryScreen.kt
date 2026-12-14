@@ -222,6 +222,8 @@ private fun TracksPage(
 
     val actions = remember(state) {
         LibraryActions(
+            resume = { track -> state.resumeFrom(track) },
+            resumePoint = { track -> state.resumePointOf(track) },
             play = { track -> state.play(track) },
             edit = { track -> state.openEditTrack(track) },
             match = { track -> state.openMatch(track) },
@@ -546,6 +548,8 @@ private fun SelectionMark(selected: Boolean, visible: Boolean) {
             )
         }
     }
+    val resume: (Track) -> Unit,
+    val resumePoint: (Track) -> Long,
 }
 
 /** 曲库行的回调集合。用 @Stable 包住，行组件才能稳定跳过重组。 */
@@ -844,6 +848,14 @@ private fun TrackRow(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "更多",
+                    // 续播不再自动发生，暂停过的曲目在这里给一个明确入口。
+                    val resumePoint = actions.resumePoint(track)
+                    if (resumePoint > 0L) {
+                        DropdownMenuItem(
+                            text = { Text("继续上次 · ${formatDuration(resumePoint)}") },
+                            onClick = { menuOpen = false; actions.resume(track) },
+                        )
+                    }
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
