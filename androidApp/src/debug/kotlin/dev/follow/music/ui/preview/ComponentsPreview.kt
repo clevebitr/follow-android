@@ -13,11 +13,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,8 +35,8 @@ import dev.follow.music.ui.components.MetricRow
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.ListSection
-import dev.follow.music.ui.components.ListSectionContent
-import dev.follow.music.ui.components.ListSectionDivider
+import dev.follow.music.ui.components.ListSectionActions
+import dev.follow.music.ui.components.ListSectionButton
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.components.rememberFollowTopBarState
@@ -65,18 +65,24 @@ fun ListSectionPreview() {
                     title = "歌词与封面",
                     detail = "缓存目录位于应用私有空间",
                     icon = Icons.Rounded.Storage,
+                    divider = true,
                     trailing = { ListSectionValue("1.2 MB") },
                     onClick = {},
                 )
-                ListSectionDivider()
                 ListSectionItem(
                     title = "图片缓存",
                     icon = Icons.Rounded.Image,
+                    divider = true,
                     trailing = { ListSectionValue("824 KB") },
                 )
-                ListSectionDivider()
-                ListSectionContent {
-                    FilledTonalButton(onClick = {}) { Text("清理媒体缓存") }
+                // 动作按内容取宽，窄屏折行，不把按钮文字挤断
+                ListSectionActions {
+                    ListSectionButton(
+                        text = "清理歌词与封面",
+                        icon = Icons.Rounded.DeleteSweep,
+                        onClick = {},
+                    )
+                    ListSectionButton(text = "只清封面", tonal = false, onClick = {})
                 }
             }
 
@@ -86,6 +92,7 @@ fun ListSectionPreview() {
                     detail = "/data/user/0/dev.follow.music/files/follow",
                     monospaceDetail = true,
                     icon = Icons.Rounded.Folder,
+                    divider = true,
                     trailing = {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
@@ -95,7 +102,6 @@ fun ListSectionPreview() {
                         )
                     },
                 )
-                ListSectionDivider()
                 ListSectionItem(
                     title = "清空曲库与歌单",
                     destructive = true,
