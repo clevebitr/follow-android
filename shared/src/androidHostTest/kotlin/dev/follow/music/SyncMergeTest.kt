@@ -1,0 +1,130 @@
+package dev.follow.music
+
+import dev.follow.music.core.PlayRecord
+import dev.follow.music.core.Playlist
+import dev.follow.music.core.SyncedTrackStats
+import dev.follow.music.core.SyncPayload
+import dev.follow.music.core.Track
+import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.syncPayloadOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** 同步载荷的合并规则：统计取大、歌单取并集、记录去重。 */
+class SyncMergeTest {
+
+    private fun track(
+        id: String,
+        playCount: Int = 0,
+        listenedMs: Long = 0L,
+        firstPlayedAtMs: Long = 0L,
+        lastPlayedAtMs: Long = 0L,
+        lyricOffsetMs: Long = 0L,
+    ): Track = Track(
+        id = id,
+        bvid = null,
+        pageUrl = "https://www.bilibili.com/video/$id",
+        title = "曲目 $id",
+        artist = "艺人",
+        playCount = playCount,
+        listenedMs = listenedMs,
+        firstPlayedAtMs = firstPlayedAtMs,
+        lastPlayedAtMs = lastPlayedAtMs,
+        lyricOffsetMs = lyricOffsetMs,
+    )
+
+    @Test
+    fun statsTakeLargerValueInsteadOfSumming() {
+        val local = listOf(track("a", playCount = 5, listenedMs = 60_000L, firstPlayedAtMs = 200L, lastPlayedAtMs = 900L))
+        val remote = SyncPayload(
+            tracks = listOf(
+                SyncedTrackStats(id = "a", playCount = 8, listenedMs = 90_000L, firstPlayedAtMs = 100L, lastPlayedAtMs = 500L),
+            ),
+        )
+
+        val merged = mergeSyncPayload(local, emptyList(), emptyList(), remote, historyLimit = 300).tracks.single()
+
+        assertEquals(8, merged.playCount)
+        assertEquals(90_000L, merged.listenedMs)
+        assertEquals(100L, merged.firstPlayedAtMs, "首次收听取更早的一侧")
+        assertEquals(900L, merged.lastPlayedAtMs, "最近播放取更晚的一侧")
+    }
+
+    @Test
+    fun localLyricOffsetWinsWhenPresent() {
+        val local = listOf(track("a", lyricOffsetMs = -200L))
+        val remote = SyncPayload(tracks = listOf(SyncedTrackStats(id = "a", lyricOffsetMs = 800L)))
+
+        val merged = mergeSyncPayload(local, emptyList(), emptyList(), remote, historyLimit = 300).tracks.single()
+
+        assertEquals(-200L, merged.lyricOffsetMs)
+    }
+
+    @Test
+    fun remoteLyricOffsetFillsEmptyLocal() {
+        val local = listOf(track("a"))
+        val remote = SyncPayload(tracks = listOf(SyncedTrackStats(id = "a", lyricOffsetMs = 800L)))
+
+        val merged = mergeSyncPayload(local, emptyList(), emptyList(), remote, historyLimit = 300).tracks.single()
+
+        assertEquals(800L, merged.lyricOffsetMs)
+    }
+
+    @Test
+    fun unknownRemoteTrackIsIgnored() {
+        val local = listOf(track("a"))
+        val remote = SyncPayload(tracks = listOf(SyncedTrackStats(id = "gone", playCount = 3)))
+
+        val merged = mergeSyncPayload(local, emptyList(), emptyList(), remote, historyLimit = 300)
+
+        assertEquals(1, merged.tracks.size)
+        assertEquals(0, merged.tracks.single().playCount)
+    }
+
+    @Test
+    fun playlistsMergeTrackIdsAndKeepLocalName() {
+        val local = listOf(Playlist(id = "p1", name = "本地名字", trackIds = listOf("a", "b"), createdAtMs = 10L))
+        val remote = SyncPayload(
+            playlists = listOf(
+                Playlist(id = "p1", name = "远端名字", trackIds = listOf("b", "c"), createdAtMs = 10L),
+                Playlist(id = "p2", name = "远端独有", trackIds = listOf("d"), createdAtMs = 20L),
+            ),
+        )
+
+        val merged = mergeSyncPayload(emptyList(), local, emptyList(), remote, historyLimit = 300)
+
+        assertEquals(2, merged.playlists.size)
+        val first = merged.playlists.first { it.id == "p1" }
+        assertEquals("本地名字", first.name)
+        assertEquals(listOf("a", "b", "c"), first.trackIds)
+    }
+
+    @Test
+    fun historyDeduplicatesAndTrims() {
+        val local = listOf(PlayRecord("a", 100L), PlayRecord("a", 200L))
+        val remote = SyncPayload(
+            history = listOf(
+                PlayRecord("a", 100L),
+                PlayRecord("b", 150L),
+                PlayRecord("c", 500L),
+            ),
+        )
+
+        val merged = mergeSyncPayload(emptyList(), emptyList(), local, remote, historyLimit = 3)
+
+        // 去重后共四条，只保留最近三条。
+        assertEquals(3, merged.history.size)
+        assertEquals(listOf(150L, 200L, 500L), merged.history.map { it.startedAtMs })
+    }
+
+    @Test
+    fun payloadRoundTripKeepsStatistics() {
+        val tracks = listOf(track("a", playCount = 2, listenedMs = 1_000L, firstPlayedAtMs = 5L, lyricOffsetMs = 30L))
+
+        val payload = syncPayloadOf(tracks, emptyList(), emptyList(), nowMs = 999L)
+
+        assertEquals(999L, payload.updatedAtMs)
+        assertEquals(2, payload.tracks.single().playCount)
+        assertEquals(30L, payload.tracks.single().lyricOffsetMs)
+    }
+}

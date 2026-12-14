@@ -15,8 +15,8 @@ android {
         applicationId = "dev.follow.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "1.0.0"
     }
 
     buildFeatures {
@@ -34,9 +34,31 @@ android {
         }
     }
 
+    // 发布签名：keystore 与口令都不入库，本机放在 androidApp/keystore/，CI 从 Secrets 还原。
+    // 两者缺一时显式跳过签名，让 assembleRelease 仍然可用（产物为未签名 APK）。
+    val releaseKeystore = rootProject.file("androidApp/keystore/follow-release.jks")
+    val releaseStorePassword = System.getenv("FOLLOW_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("FOLLOW_KEY_ALIAS") ?: "follow"
+    val releaseKeyPassword = System.getenv("FOLLOW_KEY_PASSWORD") ?: releaseStorePassword
+    val canSignRelease = releaseKeystore.exists() && !releaseStorePassword.isNullOrBlank()
+
+    signingConfigs {
+        if (canSignRelease) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (canSignRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -57,4 +79,11 @@ dependencies {
 
     implementation(compose.runtime)
     implementation(compose.ui)
+
+    // 预览代码放在 src/debug，渲染器必须与它同一个模块的类路径
+    // agents see: .agents/memories/architecture/预览-渲染器须在渲染模块类路径.md
+    debugImplementation(compose.uiTooling)
+    debugImplementation(compose.foundation)
+    debugImplementation(compose.material3)
+    debugImplementation(compose.materialIconsExtended)
 }

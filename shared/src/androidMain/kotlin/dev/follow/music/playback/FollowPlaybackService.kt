@@ -1,13 +1,18 @@
 package dev.follow.music.playback
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.follow.music.net.FOLLOW_USER_AGENT
@@ -26,10 +31,15 @@ class FollowPlaybackService : MediaSessionService() {
 
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
+    private var liveUpdate: PlaybackLiveUpdate? = null
 
     override fun onCreate() {
         super.onCreate()
         AppContextHolder.init(this)
+
+        // 渠道先由本服务建好，媒体通知沿用同一个 id，就有了中文名与静音设置。
+        ensureChannels()
+        setMediaNotificationProvider(buildMediaNotificationProvider())
 
         val httpClient = OkHttpClient.Builder()
             .followRedirects(true)
@@ -59,8 +69,10 @@ class FollowPlaybackService : MediaSessionService() {
         player = exoPlayer
 
         val builder = MediaSession.Builder(this, exoPlayer)
-        buildLaunchIntent()?.let(builder::setSessionActivity)
+        playerPendingIntent(this)?.let(builder::setSessionActivity)
         session = builder.build()
+
+        liveUpdate = PlaybackLiveUpdate(this).also { it.attach(exoPlayer) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -74,6 +86,8 @@ class FollowPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        liveUpdate?.release()
+        liveUpdate = null
         session?.release()
         session = null
         player?.release()
@@ -81,21 +95,72 @@ class FollowPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private fun buildLaunchIntent(): PendingIntent? {
-        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
-        return PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+    private fun buildMediaNotificationProvider(): DefaultMediaNotificationProvider {
+        val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(PLAYBACK_CHANNEL_ID)
+            .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+            .build()
+        provider.setSmallIcon(notificationIconRes(this))
+        return provider
     }
 
-    private companion object {
-        val BILLI_REQUEST_HEADERS: Map<String, String> = mapOf(
+    private fun ensureChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+
+        val playback = NotificationChannel(
+            PLAYBACK_CHANNEL_ID,
+            "正在播放",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "媒体控制、第三方媒体会话与耳机按键"
+            setShowBadge(false)
+        }
+
+        manager.createNotificationChannel(playback)
+        manager.createNotificationChannel(PlaybackLiveUpdate.channel())
+    }
+
+    companion object {
+        const val PLAYBACK_CHANNEL_ID = "follow_playback"
+        const val LIVE_UPDATE_CHANNEL_ID = "follow_playback_progress"
+
+        private const val PLAYBACK_NOTIFICATION_ID = 0x0F0100
+        private const val NOTIFICATION_ICON_NAME = "ic_notification"
+        private const val EXTRA_OPEN_PLAYER = "dev.follow.music.extra.OPEN_PLAYER"
+
+        private val BILLI_REQUEST_HEADERS: Map<String, String> = mapOf(
             "Referer" to "https://www.bilibili.com/",
             "Origin" to "https://www.bilibili.com",
             "Accept" to "*/*",
         )
+
+        /**
+         * 通知小图标放在应用模块的资源里，共享模块看不到它的 R 类，因此按名字查找。
+         * 找不到时退回 media3 自带的音符图标，不影响通知可用性。
+         */
+        fun notificationIconRes(context: Context): Int {
+            val res = context.resources
+            val found = res.getIdentifier(NOTIFICATION_ICON_NAME, "drawable", context.packageName)
+            return if (found != 0) found else androidx.media3.session.R.drawable.media3_notification_small_icon
+        }
+
+        /** 点通知或胶囊直接进播放页，而不是回到上次停留的分区。 */
+        fun playerPendingIntent(context: Context): PendingIntent? {
+            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: return null
+            intent.putExtra(EXTRA_OPEN_PLAYER, true)
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            return PendingIntent.getActivity(
+                context,
+                1,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
+        /** 供 Activity 读取的一次性意图标记。 */
+        fun readsOpenPlayer(intent: Intent?): Boolean =
+            intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true
     }
 }

@@ -21,9 +21,21 @@ data class Track(
     val addedAtMs: Long = 0L,
     val lyricSource: String? = null,
     val lyricOffsetMs: Long = 0L,
-    /** 上次播到的位置，用于续播；小于 3 秒或接近结尾时忽略。 */
+    /**
+     * 上次暂停时停留的位置，用于再次播放时续播。
+     *
+     * 只在用户主动暂停时写入，换曲、停止与中断播放都不产生该值；
+     * 小于 3 秒或距结尾不足 5 秒时按从头播放处理。
+     */
     val resumePositionMs: Long = 0L,
+    /** 上次播放的时刻。 */
     val lastPlayedAtMs: Long = 0L,
+    /** 首次收听的时刻；只写一次，统计「第一次听这首歌」时读它。 */
+    val firstPlayedAtMs: Long = 0L,
+    /** 累计播放次数。进入播放即计一次，与收听时长分开累加。 */
+    val playCount: Int = 0,
+    /** 累计实际收听时长；拖动跳过的片段不计入。 */
+    val listenedMs: Long = 0L,
     /** 元数据来自哪家接口，仅用于界面显示来源。 */
     val metadataSource: String? = null,
 ) {
@@ -46,7 +58,12 @@ data class LyricWord(
     val endMs: Long,
 )
 
-/** 一行歌词。[words] 非空表示可做逐字高亮，否则整行一起点亮。 */
+/**
+ * 一行歌词。
+ *
+ * [words] 多于一段且拼接后与 [text] 一致时才能逐字高亮；
+ * 否则整行随时间轴一次性点亮，不做字符级推测。
+ */
 @Serializable
 data class LyricLine(
     val startMs: Long,
@@ -72,6 +89,14 @@ data class LyricDocument(
         val Empty = LyricDocument(emptyList(), "")
     }
 }
+
+/** 一条播放记录。只保留曲目 id 与时间，供统计页做趋势聚合。 */
+@Serializable
+data class PlayRecord(
+    val trackId: String,
+    val startedAtMs: Long,
+    val listenedMs: Long = 0L,
+)
 
 /** 用户自建歌单。只保存曲目 id，曲目本体留在曲库里。 */
 @Serializable

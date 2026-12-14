@@ -32,7 +32,7 @@ object BilibiliLinks {
     /**
      * 解析视频标识。
      *
-     * 成绩顺序固定：先看链接里的 video 路径，再看裸 BV 号，最后看 av 号，
+     * 识别顺序固定：先看链接里的 video 路径，再看裸 BV 号，最后看 av 号，
      * 这样分享文案里的标题文字不会抢先命中。
      */
     fun parseVideoId(text: String): VideoId? {

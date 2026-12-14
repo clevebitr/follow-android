@@ -1,84 +1,136 @@
 package dev.follow.music
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.CapsuleProgressBackground
+import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.NoticeBar
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
-import dev.follow.music.ui.library.PlaylistsScreen
 import dev.follow.music.ui.platform.PlatformBackHandler
+import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
 import dev.follow.music.ui.player.MetadataMatchSheet
 import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.PlayerScreen
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
+import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
+import dev.follow.music.ui.stats.StatsWall
+import dev.follow.music.ui.trends.TrendsScreen
+import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.DefaultSeedColor
+import dev.follow.music.ui.theme.FollowMotion
+import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.FollowShapes
 import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.rememberArtworkSeedColor
-import dev.follow.music.ui.wall.SongWall
+import kotlinx.coroutines.delay
 
 /**
  * 应用根组合。
  *
  * 主题种子色跟随当前封面变化，因此主题包在状态之内；
  * 播放页是全屏页，其余四个分区共用底部导航与迷你播放条。
+ * 播放进度不再进入这里：位置每 120 毫秒变一次，读它会让整棵树跟着重组。
  */
 @Composable
 fun App(
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
+    openPlayerRequest: Boolean = false,
+    onOpenPlayerConsumed: () -> Unit = {},
 ) {
-    val scope = rememberCoroutineScope()
-    val state = remember { FollowAppState(scope) }
+    // 状态挂在进程上：分享进入与桌面进入共用同一份曲库，不会各存一套。
+    val state = remember { AppState.get() }
     val playback by state.playback.collectAsState()
-    val track = state.currentTrack(playback)
+
+    // 底部两条控件的实测高度：迷你播放条收起时提示条与列表留白都要跟着收。
+    var bottomBarsHeight by remember { mutableStateOf(NavBarOnlyHeight) }
+
+    // 应用内提示：与胶囊控件同一套语言，自动消失，不占页面布局。
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state) {
+        state.notices.collect { message -> notice = message }
+    }
+    LaunchedEffect(notice) {
+        if (notice == null) return@LaunchedEffect
+        delay(NOTICE_DURATION_MS)
+        notice = null
+    }
+
+    // 曲库里的记录是元数据准绳，播放快照只是兜底：
+    // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
+    val track = remember(playback.trackId, state.library.tracks) { state.currentTrack(playback) }
 
     val seed = rememberArtworkSeedColor(track?.coverUrl ?: playback.coverUrl, DefaultSeedColor)
 
@@ -86,6 +138,12 @@ fun App(
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         state.submitInput(text)
         onSharedTextConsumed()
+    }
+
+    LaunchedEffect(openPlayerRequest) {
+        if (!openPlayerRequest) return@LaunchedEffect
+        state.navigateTo(Screen.Player)
+        onOpenPlayerConsumed()
     }
 
     // 从后台恢复时把歌词补上，避免只有播放进度没有词。
@@ -99,7 +157,7 @@ fun App(
     }
 
     val overlayVisible = state.search.visible || state.edit.visible ||
-        state.match.visible || state.playlistDialog.visible
+        state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
 
     PlatformBackHandler(
         enabled = state.screen !is Screen.Library || overlayVisible,
@@ -107,6 +165,7 @@ fun App(
         when {
             state.search.visible -> state.closeLyricSearch()
             state.match.visible -> state.closeMatch()
+            state.offsetPanel.visible -> state.closeLyricOffsetPanel()
             state.edit.visible -> state.closeEditTrack()
             state.playlistDialog.visible -> state.closePlaylistDialog()
             else -> state.back()
@@ -119,41 +178,48 @@ fun App(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            if (state.screen is Screen.Player) {
-                PlayerScreen(state = state)
-            } else {
-                MainShell(state = state, playback = playback) { screen ->
-                    when (screen) {
-                        Screen.Library -> LibraryScreen(
-                            state = state,
-                            playingTrackId = playback.trackId,
-                            isPlaying = playback.isPlaying,
-                        )
-
-                        Screen.Playlists -> PlaylistsScreen(state = state)
-
-                        is Screen.PlaylistDetail -> PlaylistDetailScreen(
-                            state = state,
-                            playlistId = screen.playlistId,
-                        )
-
-                        Screen.Wall -> SongWall(
-                            tracks = state.library.tracks,
-                            activeTrackId = playback.trackId,
-                            onPlay = { picked -> state.play(picked) },
-                            onClose = { state.navigateTo(Screen.Library) },
-                        )
-
-                        Screen.Settings -> SettingsScreen(state = state, storage = state.storage)
-
-                        Screen.Player -> PlayerScreen(state = state)
+            // 播放页从底部长出，收起时缩回底部，与「点迷你播放条展开」的手势对应。
+            AnimatedContent(
+                targetState = state.screen is Screen.Player,
+                transitionSpec = {
+                    if (targetState) {
+                        (slideInVertically(
+                            animationSpec = spring(
+                                dampingRatio = FollowMotion.SLOW_SPATIAL_DAMPING,
+                                stiffness = FollowMotion.SLOW_SPATIAL_STIFFNESS,
+                            ),
+                        ) { it / 6 } + fadeIn(tween(durationMillis = 160))) togetherWith fadeOut(tween(durationMillis = 100))
+                    } else {
+                        fadeIn(tween(durationMillis = 160)) togetherWith
+                            (slideOutVertically(
+                                animationSpec = spring(
+                                    dampingRatio = FollowMotion.FAST_SPATIAL_DAMPING,
+                                    stiffness = FollowMotion.FAST_SPATIAL_STIFFNESS,
+                                ),
+                            ) { it / 6 } + fadeOut(tween(durationMillis = 120)))
                     }
+                },
+                label = "player",
+            ) { isPlayer ->
+                if (isPlayer) {
+                    PlayerScreen(state = state)
+                } else {
+                    MainShell(
+                        state = state,
+                        playback = playback,
+                        hasNowPlaying = track != null,
+                        onBarsHeightChanged = { height -> bottomBarsHeight = height },
+                        title = track?.title ?: playback.title,
+                        artist = track?.artist ?: playback.artist,
+                        coverUrl = track?.coverUrl ?: playback.coverUrl,
+                    ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
                 }
             }
 
             LyricSearchSheet(state = state)
             MetadataMatchSheet(match = state.match, state = state)
             TrackEditDialog(edit = state.edit, state = state)
+            LyricOffsetSheet(state = state)
             PlaylistPickerSheet(dialog = state.playlistDialog, state = state)
             PlaylistNameDialog(
                 dialog = state.playlistDialog,
@@ -161,139 +227,236 @@ fun App(
                 onConfirm = state::savePlaylistName,
                 onDismiss = state::closePlaylistDialog,
             )
+
+            // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
+            NoticeBar(
+                message = notice,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
+            )
         }
     }
 }
 
-/** 底部导航 + 迷你播放条的容器。 */
+/** 提示条要避开的底部高度：分区页让开实测的浮动栏，播放页让开控制条。 */
+@Composable
+private fun snackbarBottomInset(screen: Screen, barsHeight: Dp): Dp {
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else barsHeight
+}
+
+/** 分页页面的稳定键：页面保留在组合里，键必须能区分四个分区。 */
+private fun tabScreenKey(screen: Screen): String = "tab-${screen::class.simpleName}"
+
+/** 底部导航可切换的四个分区。 */
+private fun tabIndexOf(screen: Screen): Int = when (screen) {
+    // 歌单是曲库的下级页面，导航高亮跟着曲库走。
+    is Screen.Library, is Screen.PlaylistDetail -> 0
+    is Screen.Trends -> 1
+    is Screen.Stats -> 2
+    is Screen.Settings -> 3
+    else -> 0
+}
+
+@Composable
+private fun TabContent(
+    state: FollowAppState,
+    screen: Screen,
+    playback: PlaybackState,
+) {
+    when (screen) {
+        Screen.Library -> LibraryScreen(
+            state = state,
+            playingTrackId = playback.trackId,
+            isPlaying = playback.isPlaying,
+        )
+
+        Screen.Trends -> TrendsScreen(state = state)
+
+        is Screen.PlaylistDetail -> PlaylistDetailScreen(state = state, playlistId = screen.playlistId)
+
+        Screen.Stats -> StatsWall(state = state, onPlay = { picked -> state.play(picked) })
+
+        Screen.Settings -> SettingsScreen(state = state, storage = state.storage)
+
+        // 播放页是全屏页，不会走分区容器，这里只是补全穷举。
+        Screen.Player -> PlayerScreen(state = state)
+    }
+}
+
+/**
+ * 底部导航 + 迷你播放条的容器。
+ *
+ * 两条控件是叠在内容之上的，不是占位的实体底栏：
+ * 内容一直画到屏幕底部，控件自身不着色的地方就能透出后面的列表，
+ * 这样才有「浮起来」的层次。列表的滚动余量由 [LocalBottomBarsInset] 给出。
+ */
 @Composable
 private fun MainShell(
     state: FollowAppState,
     playback: PlaybackState,
+    hasNowPlaying: Boolean,
+    onBarsHeightChanged: (Dp) -> Unit,
+    title: String,
+    artist: String,
+    coverUrl: String?,
     content: @Composable (Screen) -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        bottomBar = {
-            Column {
-                if (playback.hasTrack) {
+    // 播放页是全屏页：过渡期间旧内容要停在原分区，导航高亮也不能跟着跳到播放页。
+    val activeScreen = if (state.screen is Screen.Player) state.lastTabScreen else state.screen
+
+    // 留白按底部两条控件的实测高度给：迷你播放条收起时不应继续占着它的位置。
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val density = LocalDensity.current
+    var barsHeight by remember { mutableStateOf(navBarInset + NavBarOnlyHeight) }
+
+    // 实测值要回传给根组合：提示条与列表留白用的是同一份数字。
+    LaunchedEffect(barsHeight) { onBarsHeightChanged(barsHeight) }
+
+    CompositionLocalProvider(LocalBottomBarsInset provides barsHeight) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                // 分区页面必须保留在组合里，否则每次切页都要重建整棵子树
+                // agents see: .agents/memories/codes/ui-App.md#分区切页保留页面
+                // 四个分区放在一个禁用滑动的分页里：访问过的页面保持组合，
+                // 切页只是平移图层，不再销毁重建整棵子树。
+                // 禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
+                val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
+                val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
+                val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
+
+                // 直接落位：分页里已经有内容，滑动动画只是额外重绘几帧整屏。
+                LaunchedEffect(targetIndex) {
+                    if (tabPager.currentPage != targetIndex) tabPager.scrollToPage(targetIndex)
+                }
+
+                HorizontalPager(
+                    state = tabPager,
+                    userScrollEnabled = false,
+                    beyondViewportPageCount = tabs.lastIndex,
+                    modifier = Modifier.fillMaxSize(),
+                    key = { index -> tabScreenKey(tabs[index]) },
+                ) { index ->
+                    content(tabs[index])
+                }
+
+                // 歌单详情这类非分区页面盖在分页之上，返回后仍停在被盖住的那一页。
+                if (activeScreen !in tabs) {
+                    content(activeScreen)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
+            ) {
+                AnimatedVisibility(
+                    // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
+                    visible = playback.hasTrack && hasNowPlaying,
+                    enter = slideInVertically { it } + fadeIn(tween(180)),
+                    exit = slideOutVertically { it } + fadeOut(tween(140)),
+                ) {
                     MiniPlayer(
                         playback = playback,
+                        title = title,
+                        artist = artist,
+                        coverUrl = coverUrl,
                         onOpen = { state.navigateTo(Screen.Player) },
                         onToggle = { Playback.controller.togglePlayPause() },
                     )
                 }
 
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    NavItem(
-                        selected = state.screen is Screen.Library,
-                        label = "曲库",
-                        icon = Icons.Rounded.LibraryMusic,
-                        onClick = { state.navigateTo(Screen.Library) },
-                    )
-                    NavItem(
-                        selected = state.screen is Screen.Playlists || state.screen is Screen.PlaylistDetail,
-                        label = "歌单",
-                        icon = Icons.Rounded.PlaylistPlay,
-                        onClick = { state.navigateTo(Screen.Playlists) },
-                    )
-                    NavItem(
-                        selected = state.screen is Screen.Wall,
-                        label = "歌曲墙",
-                        icon = Icons.Rounded.GridView,
-                        onClick = { state.navigateTo(Screen.Wall) },
-                    )
-                    NavItem(
-                        selected = state.screen is Screen.Settings,
-                        label = "设置",
-                        icon = Icons.Rounded.Settings,
-                        onClick = { state.navigateTo(Screen.Settings) },
-                    )
-                }
+                FloatingNavBar(
+                    current = activeScreen,
+                    onSelect = { target -> state.navigateTo(target) },
+                )
             }
-        },
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            AnimatedContent(
-                targetState = state.screen,
-                transitionSpec = {
-                    fadeIn(tween(durationMillis = 200)) togetherWith fadeOut(tween(durationMillis = 120))
-                },
-                label = "tab",
-            ) { screen -> content(screen) }
         }
     }
 }
 
-@Composable
-private fun RowScope.NavItem(
-    selected: Boolean,
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
-    NavigationBarItem(
-        selected = selected,
-        onClick = onClick,
-        icon = { Icon(icon, contentDescription = label) },
-        label = { Text(label) },
-    )
-}
+/** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
+private val NavBarOnlyHeight: Dp = 82.dp
 
+/** 应用内提示的驻留时间；够读完一句话，又不至于挡着操作。 */
+private const val NOTICE_DURATION_MS = 2_400L
+
+/** 播放页控制区的粗略高度，仅用于把提示条抬到控制条上方。 */
+private val PlayerControlsReserve: Dp = 120.dp
+
+// 迷你播放条只呈现当前曲目与播放键
+// agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
+/**
+ * 迷你播放条。
+ *
+ * 一条与导航栏同宽的悬浮胶囊，自身不铺底色，只描一圈极淡的边：
+ * 已播放的部分由压暗的强调色填出来，未播放的部分透出下面的列表，
+ * 因此它是「浮在内容上的一层」，而不是把一整行涂满的色带。
+ */
 @Composable
 private fun MiniPlayer(
     playback: PlaybackState,
+    title: String,
+    artist: String,
+    coverUrl: String?,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(FollowRadius.extraLarge)
+
     Surface(
         onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
+        shape = shape,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
     ) {
-        Column {
-            LinearProgressIndicator(
-                progress = { playback.progress },
+        Box {
+            // 进度只填已播放的部分，形状跟着胶囊走，内容压在它上面。
+            CapsuleProgressBackground(
+                durationMs = playback.durationMs,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Transparent,
+                    .matchParentSize()
+                    .clip(shape),
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverArt(
-                    url = playback.coverUrl,
+                    url = coverUrl,
                     modifier = Modifier.size(40.dp),
-                    cornerRadius = 10.dp,
+                    cornerRadius = FollowRadius.medium,
                 )
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
-                ) {
+                Spacer(Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = playback.title.ifBlank { "未在播放" },
+                        text = title.ifBlank { "未在播放" },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = playback.artist,
+                        text = artist.ifBlank { " " },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -301,16 +464,127 @@ private fun MiniPlayer(
                     )
                 }
 
-                IconButton(onClick = onToggle) {
+                Spacer(Modifier.width(8.dp))
+
+                FilledIconButton(
+                    onClick = onToggle,
+                    modifier = Modifier.size(40.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
                     Icon(
                         imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playback.isPlaying) "暂停" else "播放",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-
-                androidx.compose.foundation.layout.Spacer(Modifier.width(2.dp))
             }
         }
+    }
+}
+
+/**
+ * 悬浮胶囊导航。
+ *
+ * 四个入口平分宽度、图标在上文字在下，选中只换颜色与底色；歌单并入曲库，不单列：
+ * 不做宽度动画，切换时不会把相邻项挤开，也不会逐帧重排整条导航。
+ */
+@Composable
+private fun FloatingNavBar(
+    current: Screen,
+    onSelect: (Screen) -> Unit,
+) {
+    val items = listOf(
+        NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
+        NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
+        NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
+        NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
+    )
+    val currentIndex = tabIndexOf(current)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = CapsuleShape,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, entry ->
+                NavItem(
+                    entry = entry,
+                    selected = index == currentIndex,
+                    onClick = { onSelect(entry.screen) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private data class NavEntry(
+    val screen: Screen,
+    val label: String,
+    val icon: ImageVector,
+)
+
+@Composable
+private fun NavItem(
+    entry: NavEntry,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            Color.Transparent
+        },
+        animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+        label = "nav-container",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
+        label = "nav-content",
+    )
+
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clip(FollowShapes.extraLarge)
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = entry.icon,
+            contentDescription = entry.label,
+            tint = content,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = entry.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            maxLines = 1,
+        )
     }
 }

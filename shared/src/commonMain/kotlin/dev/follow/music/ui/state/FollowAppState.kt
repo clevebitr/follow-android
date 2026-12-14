@@ -4,40 +4,71 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ArtistProfile
+import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.BilibiliLinks
+import dev.follow.music.core.ListeningStats
+import dev.follow.music.core.MusicChart
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Playlist
+import dev.follow.music.core.SyncPayload
 import dev.follow.music.core.Track
+import dev.follow.music.core.listeningStats
+import dev.follow.music.core.matchLocalTrack
+import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.WebDavConfig
+import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
+import dev.follow.music.net.ArtistProfiles
+import dev.follow.music.net.FollowJson
+import dev.follow.music.net.NeteaseCharts
+import dev.follow.music.net.WebDavClient
 import dev.follow.music.player.Playback
+import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 /** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
 sealed interface Screen {
     data object Library : Screen
-    data object Playlists : Screen
+    data object Trends : Screen
     data class PlaylistDetail(val playlistId: String) : Screen
-    data object Wall : Screen
+    data object Stats : Screen
     data object Settings : Screen
     data object Player : Screen
 }
 
-/** 链接导入的进度状态。 */
+/** 曲库分区内的两个页面：曲目与歌单，用顶部分类徽章与左右滑动切换。 */
+enum class LibraryPage(val label: String) {
+    Tracks("曲库"),
+    Playlists("歌单"),
+}
+
+/** 链接导入的进度状态。导入成功后不再驻留页面文字，改用一次性提示告知结果。 */
 sealed interface ImportState {
     data object Idle : ImportState
     data object Loading : ImportState
     data class Failure(val message: String) : ImportState
-    data class Success(val title: String) : ImportState
 }
 
 /** 歌词加载状态。 */
@@ -77,6 +108,12 @@ data class MatchState(
     val message: String? = null,
 )
 
+/** 歌词偏移面板。 */
+data class OffsetPanelState(
+    val visible: Boolean = false,
+    val trackId: String? = null,
+)
+
 /** 歌单新建/重命名/加入选择。 */
 data class PlaylistDialogState(
     val visible: Boolean = false,
@@ -98,7 +135,66 @@ data class StorageState(
     val message: String? = null,
 )
 
-// 续播位置须在暂停与换曲时强制落盘，播放上下文不可被曲库顺序覆盖
+/** 歌手资料状态：按歌手名缓存，切换曲目时只在资料未就绪时重查。 */
+data class ArtistProfileState(
+    val artistName: String = "",
+    val profile: ArtistProfile? = null,
+    val loading: Boolean = false,
+    val failure: String? = null,
+)
+
+/** 批量任务类型。 */
+enum class BatchKind(val label: String) {
+    Resolve("重新解析音轨"),
+    Metadata("匹配元数据"),
+}
+
+/** 批量任务状态：进度、成功与失败计数，以及当前处理到哪一首。 */
+data class BatchState(
+    val running: Boolean = false,
+    val kind: BatchKind? = null,
+    val total: Int = 0,
+    val done: Int = 0,
+    val succeeded: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String = "",
+    val message: String? = null,
+) {
+    val progress: Float get() = if (total <= 0) 0f else done.toFloat() / total
+}
+
+/** 趋势页状态：当前榜单、条目与加载情况。 */
+data class ChartState(
+    val chart: MusicChart = MusicChart.Hot,
+    val entries: List<ChartEntry> = emptyList(),
+    val loading: Boolean = false,
+    val failure: String? = null,
+    /** 榜单地区；目前固定为中国大陆，留字段以便以后扩展。 */
+    val region: String = "中国",
+)
+
+/** WebDAV 同步状态：配置、进行中的动作与上次同步时间。 */
+data class SyncState(
+    val config: WebDavConfig = WebDavConfig(),
+    val testing: Boolean = false,
+    val syncing: Boolean = false,
+)
+
+/**
+ * 进程级界面状态。
+ *
+ * 分享进入、通知点入与桌面启动可能各起一个 Activity 实例；
+ * 状态若跟着 Activity 走，就会出现「这个实例里加了歌、那个实例里看不到」，
+ * 而且后结束的实例会把磁盘上的曲库按自己的旧数据覆盖回去。
+ * 因此状态挂在进程上，与 Activity 生命周期解耦。
+ */
+object AppState {
+    private var instance: FollowAppState? = null
+
+    fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
+}
+
+// 续播位置只在用户主动暂停时记录
 // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
 /**
  * 界面状态中枢。
@@ -106,7 +202,9 @@ data class StorageState(
  * 负责链接导入、播放编排、歌词取用、曲目信息维护、歌单与缓存运维。
  * 音频直链只在内存里保留一份，重启后按需重新解析；磁盘上只有元数据、歌词与进度。
  */
-class FollowAppState(private val scope: CoroutineScope) {
+class FollowAppState(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) {
 
     private val lyricsRepository = LyricsRepository()
 
@@ -119,7 +217,17 @@ class FollowAppState(private val scope: CoroutineScope) {
 
     private var lastProgressFlushMs = 0L
     private var trackedTrackId: String? = null
-    private var trackedPositionMs = 0L
+    private var lastPositionMs = 0L
+    /** 播放器是否处于用户主动暂停的状态；只有这种暂停才记录续播位置。 */
+    private var paused = false
+    /** 尚未落盘的收听时长，落盘时累加进曲目与播放记录。 */
+    private var listenAccumMs = 0L
+    /** 当前播放记录的起始时间，用于把收听时长记到对应记录上。 */
+    private var activeRecordAtMs: Long? = null
+
+    /** 一次性轻提示：界面用 Snackbar 展示，展示后即弃，不参与重组状态。 */
+    private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
+    val notices: SharedFlow<String> = mutableNotices.asSharedFlow()
 
     var library by mutableStateOf(LibraryStore.load())
         private set
@@ -128,6 +236,12 @@ class FollowAppState(private val scope: CoroutineScope) {
         private set
 
     private var lastTab: Screen = Screen.Library
+
+    var libraryPage by mutableStateOf(LibraryPage.Tracks)
+        private set
+
+    /** 最近停留的分区。播放页是全屏页，退出时回到这里。 */
+    val lastTabScreen: Screen get() = lastTab
 
     var input by mutableStateOf("")
 
@@ -152,14 +266,39 @@ class FollowAppState(private val scope: CoroutineScope) {
     var playlistDialog by mutableStateOf(PlaylistDialogState())
         private set
 
+    var offsetPanel by mutableStateOf(OffsetPanelState())
+        private set
+
     var storage by mutableStateOf(StorageState())
         private set
+
+    var sync by mutableStateOf(SyncState(config = WebDavStore.load()))
+        private set
+
+    var chart by mutableStateOf(ChartState())
+        private set
+
+    var batch by mutableStateOf(BatchState())
+        private set
+
+    var artistProfile by mutableStateOf(ArtistProfileState())
+        private set
+
+    /** 歌手资料的会话内缓存：简介是长文本，来回切曲目不必重复请求。 */
+    private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
+
+    private var batchJob: Job? = null
 
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
     init {
+        refreshStats()
         scope.launch {
-            playback.collect { snapshot -> onPlaybackTick(snapshot) }
+            playback.collect { snapshot -> onPlaybackEvent(snapshot) }
+        }
+        // 进度单独订阅：只用来累计收听时长与结算续播位置，不参与界面重组。
+        scope.launch {
+            Playback.controller.progress.collect { progress -> onProgressTick(progress) }
         }
     }
 
@@ -169,6 +308,15 @@ class FollowAppState(private val scope: CoroutineScope) {
         library.tracks.firstOrNull { it.id == state.trackId }
 
     fun trackById(id: String?): Track? = library.tracks.firstOrNull { it.id == id }
+
+    /**
+     * 统计墙的数据快照。
+     *
+     * 聚合在这里的后台协程里完成，界面直接读，组合期不做任何遍历：
+     * 切到统计页时若还在组合阶段算八十四格热力图，首帧必然会掉。
+     */
+    var stats by mutableStateOf(listeningStats(emptyList(), emptyList(), 0L))
+        private set
 
     fun submitInput(raw: String) {
         val text = raw.trim()
@@ -192,8 +340,9 @@ class FollowAppState(private val scope: CoroutineScope) {
                     }
                     AppLog.info("import", "解析成功：${playable.track.title}")
 
-                    importState = ImportState.Success(existing?.title ?: playable.track.title)
+                    importState = ImportState.Idle
                     input = ""
+                    notify("已加入：${existing?.title ?: playable.track.title}")
 
                     val track = existing ?: playable.track
                     playContext = library.tracks.map { it.id }
@@ -225,11 +374,12 @@ class FollowAppState(private val scope: CoroutineScope) {
         if (importState is ImportState.Failure) importState = ImportState.Idle
     }
 
+    // 播放上下文须由调用方显式传入
+    // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
     /**
      * 播放一首曲目。
      *
-     * 如果它正是当前曲目，只切到播放页，不重新开始——这与 Apple Music 的行为一致；
-     * 换曲时优先从上次位置续播。
+     * 如果它正是当前曲目，只切到播放页，不重新开始；换曲时从暂停时记下的位置续播。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         val currentId = playback.value.trackId
@@ -271,6 +421,12 @@ class FollowAppState(private val scope: CoroutineScope) {
         }
     }
 
+    /** 从曲库第一首开始，按曲库顺序播放。 */
+    fun playAll() {
+        val first = library.tracks.firstOrNull() ?: return
+        play(first, context = library.tracks.map { it.id })
+    }
+
     fun playPlaylist(playlist: Playlist) {
         val tracks = playlist.trackIds.mapNotNull { id -> trackById(id) }
         val first = tracks.firstOrNull() ?: return
@@ -292,6 +448,8 @@ class FollowAppState(private val scope: CoroutineScope) {
     }
 
     fun removeTrack(track: Track) {
+        val playing = playback.value.trackId == track.id
+
         library = library.copy(
             tracks = library.tracks.filterNot { it.id == track.id },
             playlists = library.playlists.map { playlist ->
@@ -302,12 +460,30 @@ class FollowAppState(private val scope: CoroutineScope) {
         subtitleUrls.remove(track.id)
         prepared.remove(track.id)
         lyricsRepository.invalidate(track)
+
+        // 移出正在播放的曲目必须同时停掉播放器，
+        // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
+        if (playing) {
+            lyrics = null
+            lyricState = LyricLoadState.Idle
+            Playback.controller.stop()
+        }
+
         persistLibrary()
     }
 
     fun navigateTo(target: Screen) {
-        if (target.isTab()) lastTab = target
+        // 空曲库时播放页没有可播内容；有曲目就放行，
+        // 因为刚提交导入的那一刻播放快照还没跟上。
+        if (target is Screen.Player && library.tracks.isEmpty()) return
+        // 歌单是曲库的子页面，从播放页回来时也应回到进入播放页之前的那一屏。
+        if (target !is Screen.Player) lastTab = target
         screen = target
+    }
+
+    /** 切换曲库分区内的页面；由芯片点击与左右滑动共同驱动。 */
+    fun selectLibraryPage(page: LibraryPage) {
+        libraryPage = page
     }
 
     /** 返回上一级；返回 false 表示交给系统处理。 */
@@ -317,13 +493,232 @@ class FollowAppState(private val scope: CoroutineScope) {
             true
         }
 
+        // 歌单详情是曲库的下级页面，返回时回到曲库并停在歌单页。
         is Screen.PlaylistDetail -> {
-            screen = Screen.Playlists
+            screen = Screen.Library
+            libraryPage = LibraryPage.Playlists
             true
         }
 
         else -> false
     }
+
+    // ---------------------------------------------------------------- 歌手资料
+
+    /** 取当前曲目所属歌手的头像与简介；已缓存或正在加载时直接复用。 */
+    fun loadArtistProfile(artistName: String) {
+        val name = artistName.trim()
+        if (name.isEmpty()) return
+        if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
+
+        artistProfileCache[name]?.let { cached ->
+            artistProfile = ArtistProfileState(artistName = name, profile = cached)
+            return
+        }
+
+        artistProfile = ArtistProfileState(artistName = name, loading = true)
+        scope.launch {
+            runCatching { ArtistProfiles.fetch(name) }
+                .onSuccess { profile ->
+                    if (profile == null) {
+                        artistProfile = ArtistProfileState(artistName = name, failure = "没有找到这位歌手的资料")
+                        return@onSuccess
+                    }
+                    artistProfileCache[name] = profile
+                    artistProfile = ArtistProfileState(artistName = name, profile = profile)
+                }
+                .onFailure { error ->
+                    AppLog.warn("artist", "歌手资料获取失败：$name / ${error.message}")
+                    artistProfile = ArtistProfileState(
+                        artistName = name,
+                        failure = error.message?.takeIf { it.isNotBlank() } ?: "歌手资料获取失败",
+                    )
+                }
+        }
+    }
+
+    // ---------------------------------------------------------------- 趋势页
+
+    /** 切换榜单并重新拉取；同一榜单重复点击不重复请求。 */
+    fun selectChart(target: MusicChart) {
+        if (chart.chart == target && (chart.loading || chart.entries.isNotEmpty())) return
+        chart = chart.copy(chart = target, entries = emptyList(), failure = null)
+        loadChart()
+    }
+
+    /** 拉取当前榜单；失败只写提示，不清空已经拿到的条目。 */
+    fun loadChart() {
+        if (chart.loading) return
+
+        val target = chart.chart
+        chart = chart.copy(loading = true, failure = null)
+        AppLog.info("chart", "拉取榜单：${target.title}")
+
+        scope.launch {
+            NeteaseCharts.fetch(target)
+                .onSuccess { entries ->
+                    chart = chart.copy(loading = false, entries = entries, failure = null)
+                    if (entries.isEmpty()) chart = chart.copy(failure = "榜单暂时没有内容")
+                }
+                .onFailure { error ->
+                    AppLog.warn("chart", "榜单拉取失败：${error.message}")
+                    chart = chart.copy(
+                        loading = false,
+                        failure = error.message?.takeIf { it.isNotBlank() } ?: "榜单拉取失败",
+                    )
+                }
+        }
+    }
+
+    /**
+     * 点榜单条目：只在本地曲库里找同一首歌。
+     *
+     * 榜单不含可播放地址，找不到就明确告知需要数据来源，不在后台擅自去搜索下载。
+     */
+    fun playChartEntry(entry: ChartEntry) {
+        val matched = matchLocalTrack(library.tracks, entry)
+        if (matched == null) {
+            notify("需要数据来源：先在曲库导入《${entry.title}》的链接")
+            return
+        }
+
+        play(matched)
+    }
+
+    // ---------------------------------------------------------------- 批量任务
+
+    /** 逐首重新解析音轨；串行执行并留出间隔，避免被接口限流。 */
+    fun startBatchResolve(trackIds: List<String>) {
+        startBatch(BatchKind.Resolve, trackIds.mapNotNull { trackById(it) })
+    }
+
+    /** 逐首按「艺人 + 标题」搜索并回填元数据，取标题最接近的一条候选。 */
+    fun startBatchMetadata(trackIds: List<String>) {
+        startBatch(BatchKind.Metadata, trackIds.mapNotNull { trackById(it) })
+    }
+
+    fun cancelBatch() {
+        val job = batchJob ?: return
+        job.cancel()
+        batchJob = null
+        batch = batch.copy(running = false, message = "已取消")
+        notify("批量任务已取消")
+    }
+
+    fun dismissBatch() {
+        if (batch.running) return
+        batch = BatchState()
+    }
+
+    /**
+     * 批量执行的统一外壳：串行跑完队列，逐首更新进度，结束给出汇总。
+     *
+     * 每首之间留 [BATCH_INTERVAL_MS] 间隔，接口对短时间密集请求不友好。
+     */
+    private fun startBatch(kind: BatchKind, queue: List<Track>) {
+        if (batch.running) return
+
+        if (queue.isEmpty()) {
+            notify("没有可执行的曲目")
+            return
+        }
+
+        batch = BatchState(running = true, kind = kind, total = queue.size)
+        AppLog.info("batch", "开始批量${kind.label}：${queue.size} 首")
+
+        batchJob = scope.launch {
+            var succeeded = 0
+            var failed = 0
+
+            for (track in queue) {
+                ensureActive()
+                batch = batch.copy(currentTitle = track.title)
+
+                val ok = runCatching { processOne(kind, track) }.getOrDefault(false)
+                if (ok) succeeded++ else failed++
+
+                batch = batch.copy(
+                    done = batch.done + 1,
+                    succeeded = succeeded,
+                    failed = failed,
+                    currentTitle = track.title,
+                )
+                delay(BATCH_INTERVAL_MS)
+            }
+
+            persistLibrary()
+            batch = batch.copy(
+                running = false,
+                message = "完成：成功 $succeeded 首，失败 $failed 首",
+            )
+            AppLog.info("batch", "批量${kind.label}结束：成功 $succeeded，失败 $failed")
+            notify("${kind.label}完成：成功 $succeeded，失败 $failed")
+        }
+    }
+
+    /** 按类型处理单首曲目；返回是否成功，异常由调用方计数。 */
+    private suspend fun processOne(kind: BatchKind, track: Track): Boolean = when (kind) {
+        BatchKind.Resolve -> {
+            val result = BilibiliApi.resolve(track.pageUrl)
+            val playable = result.playable.copy(track = mergeMetadata(result.playable.track, track))
+            resolved[track.id] = playable
+            subtitleUrls[track.id] = result.subtitleUrl
+            prepared.remove(track.id)
+            replaceTrack(playable.track, persist = false)
+            true
+        }
+
+        BatchKind.Metadata -> {
+            val term = "${track.artist} ${track.title}".trim()
+            val candidates = lyricsRepository.search(term)
+            val best = pickMetadataCandidate(candidates, track) ?: return false
+            val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
+
+            replaceTrack(
+                track.copy(
+                    title = best.title.ifBlank { track.title },
+                    artist = best.artist.ifBlank { track.artist },
+                    album = best.album.ifBlank { track.album },
+                    coverUrl = cover ?: track.coverUrl,
+                    metadataSource = best.provider,
+                ),
+                persist = false,
+            )
+            true
+        }
+    }
+
+    /** 批量匹配的候选评分：标题越接近越优先，其次看时长差在 30 秒内的加成。 */
+    private fun pickMetadataCandidate(candidates: List<LyricCandidate>, track: Track): LyricCandidate? {
+        if (candidates.isEmpty()) return null
+
+        val localTitle = normalizeForMatch(track.title)
+        return candidates.maxByOrNull { candidate ->
+            val remoteTitle = normalizeForMatch(candidate.title)
+            val titleScore = when {
+                localTitle.isEmpty() || remoteTitle.isEmpty() -> 0.0
+                localTitle == remoteTitle -> 3.0
+                localTitle.contains(remoteTitle) || remoteTitle.contains(localTitle) -> 2.0
+                else -> 0.0
+            }
+            val durationScore = if (track.durationMs > 0L && candidate.durationMs > 0L) {
+                val diff = kotlin.math.abs(candidate.durationMs - track.durationMs)
+                if (diff <= 30_000L) 1.0 - diff / 30_000.0 else 0.0
+            } else {
+                0.0
+            }
+            titleScore + durationScore
+        }?.takeIf { candidate ->
+            normalizeForMatch(candidate.title).let { remote ->
+                localTitle.isNotEmpty() && (localTitle == remote || localTitle.contains(remote) || remote.contains(localTitle))
+            }
+        }
+    }
+
+    private fun normalizeForMatch(text: String): String = MATCH_PUNCTUATION.replace(
+        MATCH_BRACKET.replace(text.lowercase(), ""),
+        "",
+    )
 
     // ---------------------------------------------------------------- 曲目信息维护
 
@@ -491,7 +886,10 @@ class FollowAppState(private val scope: CoroutineScope) {
     fun deletePlaylist(playlist: Playlist) {
         library = library.copy(playlists = library.playlists.filterNot { it.id == playlist.id })
         persistLibrary()
-        if (screen == Screen.PlaylistDetail(playlist.id)) screen = Screen.Playlists
+        if (screen == Screen.PlaylistDetail(playlist.id)) {
+            screen = Screen.Library
+            libraryPage = LibraryPage.Playlists
+        }
     }
 
     fun addTrackToPlaylist(playlistId: String, trackId: String) {
@@ -539,9 +937,26 @@ class FollowAppState(private val scope: CoroutineScope) {
         }
     }
 
+    fun openLyricOffsetPanel() {
+        val track = currentTrack(playback.value) ?: return
+        offsetPanel = OffsetPanelState(visible = true, trackId = track.id)
+    }
+
+    fun closeLyricOffsetPanel() {
+        offsetPanel = OffsetPanelState()
+    }
+
     fun adjustLyricOffset(trackId: String, deltaMs: Long) {
         val track = trackById(trackId) ?: return
-        replaceTrack(track.copy(lyricOffsetMs = track.lyricOffsetMs + deltaMs))
+        setLyricOffset(trackId, track.lyricOffsetMs + deltaMs)
+    }
+
+    /** 直接把偏移设成某个值，供面板手填使用；超出上下限时夹紧。 */
+    fun setLyricOffset(trackId: String, offsetMs: Long) {
+        val track = trackById(trackId) ?: return
+        val clamped = offsetMs.coerceIn(-MAX_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS)
+        if (clamped == track.lyricOffsetMs) return
+        replaceTrack(track.copy(lyricOffsetMs = clamped))
     }
 
     fun resetLyricOffset(trackId: String) {
@@ -646,30 +1061,136 @@ class FollowAppState(private val scope: CoroutineScope) {
         storage = storage.copy(message = "曲库与歌单已清空")
     }
 
-    // ---------------------------------------------------------------- 内部
+    // ---------------------------------------------------------------- WebDAV 同步
 
-    private fun onPlaybackTick(snapshot: PlaybackState) {
-        val id = snapshot.trackId
+    /** 保存配置并落盘；连接是否可用留给「测试连接」去验证。 */
+    fun saveWebDavConfig(config: WebDavConfig) {
+        val saved = config.copy(lastSyncedAtMs = sync.config.lastSyncedAtMs)
+        sync = sync.copy(config = saved)
+        WebDavStore.save(saved)
+        notify("WebDAV 配置已保存")
+    }
 
-        if (id == null) {
-            flushProgress(trackedTrackId, trackedPositionMs, force = true)
-            trackedTrackId = null
-            trackedPositionMs = 0L
+    fun testWebDavConnection() {
+        if (sync.testing) return
+
+        val config = sync.config
+        if (!config.isUsable) {
+            notify("先填写 WebDAV 服务器地址")
             return
         }
 
-        if (trackedTrackId != id) {
-            flushProgress(trackedTrackId, trackedPositionMs, force = true)
-            trackedTrackId = id
-            trackedPositionMs = 0L
+        sync = sync.copy(testing = true)
+        scope.launch {
+            runCatching { WebDavClient(config).verify() }
+                .onSuccess {
+                    sync = sync.copy(testing = false)
+                    notify("连接可用")
+                }
+                .onFailure { error ->
+                    AppLog.warn("sync", "WebDAV 连接失败：${error.message}")
+                    sync = sync.copy(testing = false)
+                    notify("连接失败：${error.message ?: "未知原因"}")
+                }
+        }
+    }
+
+    /**
+     * 双向同步：拉取远端载荷并与本机合并，合并结果再写回远端。
+     *
+     * 远端不存在时视作首次同步，直接把本机数据上传。
+     */
+    fun syncWebDav() {
+        if (sync.syncing) return
+
+        val config = sync.config
+        if (!config.isUsable) {
+            notify("先填写 WebDAV 服务器地址")
+            return
         }
 
-        trackedPositionMs = snapshot.positionMs
+        sync = sync.copy(syncing = true)
+        scope.launch {
+            runCatching {
+                val client = WebDavClient(config)
+                val remoteText = client.read(SYNC_PATH)
+                val remote = remoteText?.let {
+                    runCatching { FollowJson.decodeFromString<SyncPayload>(it) }.getOrNull()
+                }
 
-        if (!snapshot.isPlaying) {
-            flushProgress(id, snapshot.positionMs, force = true)
-        } else if (nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
-            flushProgress(id, snapshot.positionMs, force = false)
+                if (remote != null) {
+                    val merged = mergeSyncPayload(
+                        localTracks = library.tracks,
+                        localPlaylists = library.playlists,
+                        localHistory = library.history,
+                        remote = remote,
+                        historyLimit = HISTORY_LIMIT,
+                    )
+                    library = library.copy(
+                        tracks = merged.tracks,
+                        playlists = merged.playlists,
+                        history = merged.history,
+                    )
+                }
+
+                val payload = syncPayloadOf(
+                    tracks = library.tracks,
+                    playlists = library.playlists,
+                    history = library.history,
+                    nowMs = nowMs(),
+                )
+                client.write(SYNC_PATH, FollowJson.encodeToString(SyncPayload.serializer(), payload))
+                payload.updatedAtMs
+            }.onSuccess { stamp ->
+                val saved = config.copy(lastSyncedAtMs = stamp)
+                sync = sync.copy(config = saved, syncing = false)
+                WebDavStore.save(saved)
+                persistLibrary()
+                notify("同步完成")
+            }.onFailure { error ->
+                AppLog.error("sync", "WebDAV 同步失败", error)
+                sync = sync.copy(syncing = false)
+                notify("同步失败：${error.message ?: "未知原因"}")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    // 播放事件只在换曲、暂停、缓冲、模式变化时到来，进度走 onProgressTick
+    // agents see: .agents/memories/codes/state-FollowAppState.md#统计与进度分离
+    private fun onPlaybackEvent(snapshot: PlaybackState) {
+        val id = snapshot.trackId
+        val wasPaused = paused
+
+        // 曲目一旦不在曲库里就不再播放：队列里残留的媒体项会让状态与界面脱节。
+        if (id != null && trackById(id) == null) {
+            AppLog.warn("player", "播放中的曲目已不在曲库，停止播放：$id")
+            Playback.controller.stop()
+            return
+        }
+
+        if (id != trackedTrackId) {
+            // 离开上一首：它处于暂停时保留已记下的续播点，否则作废。
+            flushProgress(rememberPosition = if (paused) null else false, force = true)
+            trackedTrackId = id
+            lastPositionMs = 0L
+            if (id != null) beginListening(id)
+        }
+
+        paused = !snapshot.playWhenReady
+
+        if (id == null) return
+
+        when {
+            // 用户主动暂停：这是唯一写入续播位置的时机。
+            paused -> flushProgress(rememberPosition = true, force = true)
+
+            // 从暂停状态重新开始播放，暂停点即作废：续播位置只代表「此刻停在这里」。
+            wasPaused -> flushProgress(rememberPosition = false, force = true)
+
+            nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS ->
+                flushProgress(rememberPosition = false, force = false)
         }
 
         snapshot.error?.let { message ->
@@ -679,20 +1200,119 @@ class FollowAppState(private val scope: CoroutineScope) {
         if (snapshot.queueIds.lastOrNull() == id) prepareNext(id)
     }
 
-    /** 记录续播位置；播放中写入磁盘有节流，暂停与换曲时强制落盘。 */
-    private fun flushProgress(trackId: String?, positionMs: Long, force: Boolean) {
-        if (trackId == null) return
-
+    /** 换曲即记一次播放，并开一条收听记录。 */
+    private fun beginListening(trackId: String) {
         val track = trackById(trackId) ?: return
-        if (positionMs <= 0L && track.resumePositionMs <= 0L) return
+        val now = nowMs()
+        val record = PlayRecord(trackId = trackId, startedAtMs = now)
 
-        replaceTrack(
-            track.copy(
-                resumePositionMs = positionMs.coerceAtLeast(0L),
-                lastPlayedAtMs = nowMs(),
-            ),
-            persist = false,
+        library = library.copy(
+            tracks = library.tracks.map {
+                if (it.id == trackId) {
+                    // 新一次播放会消耗掉旧的暂停点；首次收听只记一次。
+                    it.copy(
+                        playCount = it.playCount + 1,
+                        lastPlayedAtMs = now,
+                        firstPlayedAtMs = if (it.firstPlayedAtMs == 0L) now else it.firstPlayedAtMs,
+                        resumePositionMs = 0L,
+                    )
+                } else {
+                    it
+                }
+            },
+            history = (library.history + record).takeLast(HISTORY_LIMIT),
         )
+
+        activeRecordAtMs = now
+        listenAccumMs = 0L
+        lastProgressFlushMs = now
+        // 用更新后的曲目回写解析缓存，重播时不会把播放次数覆盖回旧值。
+        val updated = library.tracks.firstOrNull { it.id == trackId } ?: track
+        resolved[trackId]?.let { resolved[trackId] = it.copy(track = updated) }
+        persistLibrary()
+    }
+
+    /**
+     * 累计真实收听时长。
+     *
+     * 只有连续前进的差值才计入，拖动与缓冲回跳都会把差值拉到阈值以上而直接丢弃。
+     */
+    private fun onProgressTick(progress: PlaybackProgress) {
+        if (trackedTrackId == null) return
+
+        val position = progress.positionMs
+        val delta = position - lastPositionMs
+        lastPositionMs = position
+
+        if (delta in 1..MAX_LISTEN_STEP_MS) {
+            listenAccumMs += delta
+        }
+
+        if (nowMs() - lastProgressFlushMs <= PROGRESS_FLUSH_MS) return
+
+        // 暂停中拖动进度也要落一次，续播点始终指向用户最后停留的位置。
+        flushProgress(rememberPosition = paused, force = paused)
+    }
+
+    /**
+     * 结算当前曲目的收听时长，并按需写入续播位置。
+     *
+     * [rememberPosition] 为 true 时把当前位置记为续播点，false 时清零，null 时保持原值。
+     * 续播位置只在用户暂停时才需要记，因此其它调用点一律传 false。
+     */
+    private fun flushProgress(rememberPosition: Boolean?, force: Boolean) {
+        val trackId = trackedTrackId
+        if (trackId == null) {
+            listenAccumMs = 0L
+            activeRecordAtMs = null
+            return
+        }
+
+        val track = trackById(trackId)
+        if (track == null) {
+            listenAccumMs = 0L
+            return
+        }
+
+        val position = lastPositionMs.coerceAtLeast(0L)
+        val listened = listenAccumMs
+        val recordAt = activeRecordAtMs
+        val resume = when (rememberPosition) {
+            true -> position
+            false -> 0L
+            null -> track.resumePositionMs
+        }
+        if (listened <= 0L && resume == track.resumePositionMs) return
+
+        library = library.copy(
+            tracks = library.tracks.map {
+                if (it.id != trackId) {
+                    it
+                } else {
+                    it.copy(
+                        resumePositionMs = resume,
+                        listenedMs = it.listenedMs + listened,
+                    )
+                }
+            },
+            history = if (recordAt == null) {
+                library.history
+            } else {
+                library.history.map {
+                    if (it.trackId == trackId && it.startedAtMs == recordAt) {
+                        it.copy(listenedMs = it.listenedMs + listened)
+                    } else {
+                        it
+                    }
+                }
+            },
+        )
+
+        listenAccumMs = 0L
+        resolved[trackId]?.let { cached ->
+            val updated = library.tracks.firstOrNull { it.id == trackId }
+            if (updated != null) resolved[trackId] = cached.copy(track = updated)
+        }
 
         if (force || nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS) {
             lastProgressFlushMs = nowMs()
@@ -753,13 +1373,38 @@ class FollowAppState(private val scope: CoroutineScope) {
         lyricOffsetMs = stored.lyricOffsetMs,
         resumePositionMs = stored.resumePositionMs,
         lastPlayedAtMs = stored.lastPlayedAtMs,
+        firstPlayedAtMs = stored.firstPlayedAtMs,
         metadataSource = stored.metadataSource,
     )
 
     private fun replaceTrack(track: Track, persist: Boolean = true) {
+        val previous = library.tracks.firstOrNull { it.id == track.id }
+
         library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
         resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
+
+        // 元数据变了才回写播放器：只改进度时不应扰动媒体项。
+        if (previous != null && previous.metadataChanged(track) && playback.value.trackId == track.id) {
+            Playback.controller.updateMetadata(track)
+        }
+
         if (persist) persistLibrary()
+    }
+
+    private fun Track.metadataChanged(other: Track): Boolean =
+        title != other.title ||
+            artist != other.artist ||
+            album != other.album ||
+            coverUrl != other.coverUrl
+
+    /** 曲库或播放记录变化后触发一次后台重算，结果整体替换快照。 */
+    private fun refreshStats() {
+        val tracks = library.tracks
+        val history = library.history
+        scope.launch(Dispatchers.Default) {
+            val computed = listeningStats(tracks = tracks, history = history, nowMs = nowMs())
+            withContext(Dispatchers.Main) { stats = computed }
+        }
     }
 
     private fun persistLibrary() {
@@ -768,16 +1413,22 @@ class FollowAppState(private val scope: CoroutineScope) {
                 tracks = library.tracks,
                 playlists = library.playlists,
                 currentTrackId = playback.value.trackId,
+                history = library.history,
             ),
         )
-    }
-
-    private fun Screen.isTab(): Boolean = when (this) {
-        is Screen.Library, is Screen.Playlists, is Screen.Wall, is Screen.Settings -> true
-        else -> false
+        refreshStats()
     }
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
+
+    /** 供界面在动作完成后给一句反馈，走与应用内提示同一条通道。 */
+    fun showNotice(message: String) {
+        notify(message)
+    }
+
+    private fun notify(message: String) {
+        mutableNotices.tryEmit(message)
+    }
 
     private fun formatBytes(bytes: Long): String = when {
         bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
@@ -789,5 +1440,20 @@ class FollowAppState(private val scope: CoroutineScope) {
         const val PROGRESS_FLUSH_MS = 10_000L
         const val RESUME_MIN_MS = 3_000L
         const val RESUME_TAIL_MS = 5_000L
+        /** 提示通道的缓冲容量；提示只用于反馈结果，满了就丢。 */
+        const val NOTICE_BUFFER = 8
+        /** 单次进度差值上限：超过它视为拖动或跳转，不计入收听时长。 */
+        const val MAX_LISTEN_STEP_MS = 2_000L
+        /** 播放记录只留最近若干条，统计页只需要近期数据。 */
+        const val HISTORY_LIMIT = 300
+        /** 歌词偏移的上下限：超过一分钟的手动偏移基本都是误操作。 */
+        const val MAX_LYRIC_OFFSET_MS = 60_000L
+        /** 批量匹配用的正则提前编译，避免每首曲目都重编译一次。 */
+        val MATCH_BRACKET = Regex("""[（(【\[].*?[)）】\]]""")
+        val MATCH_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
+        /** 同步文件在 WebDAV 上的相对路径；固定单文件，不做多版本。 */
+        const val SYNC_PATH = "follow/follow-sync.json"
+        /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
+        const val BATCH_INTERVAL_MS = 400L
     }
 }

@@ -2,6 +2,7 @@ package dev.follow.music.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -9,6 +10,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.Track
 import dev.follow.music.platform.AppContextHolder
 import dev.follow.music.playback.FollowPlaybackService
 import kotlinx.coroutines.CoroutineScope
@@ -38,15 +40,19 @@ private class AndroidPlayerController(
     private val mutableState = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
 
+    private val mutableProgress = MutableStateFlow(PlaybackProgress())
+    override val progress: StateFlow<PlaybackProgress> = mutableProgress.asStateFlow()
+
     private var controller: MediaController? = null
     private var ticker: Job? = null
     private var pendingQueue: List<PlayableTrack>? = null
     private var pendingIndex: Int = 0
-    private var pendingPositionMs: Long = 0L
+    private var pendingPositionMs = 0L
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             publish()
+            publishProgress()
             if (player.isPlaying) startTicker() else stopTicker()
         }
 
@@ -65,8 +71,15 @@ private class AndroidPlayerController(
 
         future.addListener(
             {
-                val mediaController = runCatching { future.get() }.getOrNull() ?: return@addListener
+                val mediaController = runCatching { future.get() }.getOrElse { error ->
+                    // 连不上后台服务时界面不会自己好起来，必须把原因写进状态里。
+                    mutableState.value = mutableState.value.copy(
+                        error = "无法连接后台播放服务：${error.message ?: error::class.simpleName}",
+                    )
+                    return@addListener
+                }
                 controller = mediaController
+                mutableState.value = mutableState.value.copy(error = null)
                 mediaController.addListener(listener)
 
                 pendingQueue?.let { queue ->
@@ -75,6 +88,7 @@ private class AndroidPlayerController(
                     pendingPositionMs = 0L
                 }
                 publish()
+                publishProgress()
             },
             MoreExecutors.directExecutor(),
         )
@@ -95,20 +109,6 @@ private class AndroidPlayerController(
         mediaController.play()
     }
 
-    private fun PlayableTrack.toMediaItem(): MediaItem {
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .apply { track.coverUrl?.let { setArtworkUri(android.net.Uri.parse(it)) } }
-            .build()
-
-        return MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(audioUrl)
-            .setMediaMetadata(metadata)
-            .build()
-    }
-
     override fun playQueue(tracks: List<PlayableTrack>, startIndex: Int, startPositionMs: Long) {
         val mediaController = controller
         if (mediaController == null) {
@@ -118,7 +118,7 @@ private class AndroidPlayerController(
             return
         }
         applyQueue(mediaController, tracks, startIndex, startPositionMs)
-        publish()
+        publishProgress()
     }
 
     override fun appendQueue(tracks: List<PlayableTrack>) {
@@ -126,6 +126,25 @@ private class AndroidPlayerController(
         if (tracks.isEmpty()) return
         mediaController.addMediaItems(tracks.map { it.toMediaItem() })
         publish()
+    }
+
+    // 元数据是媒体项的一部分，改完标题后必须替换媒体项，通知栏才会跟着变。
+    // agents see: .agents/memories/codes/player-AndroidPlayerController.md#元数据回写
+    override fun updateMetadata(track: Track) {
+        val mediaController = controller ?: return
+        val index = currentIndexOf(mediaController, track.id) ?: return
+        val existing = mediaController.getMediaItemAt(index)
+
+        // 只换元数据，不换音轨地址：媒体源可原地更新，播放不中断。
+        val updated = existing.buildUpon()
+            .setMediaMetadata(track.toMediaMetadata())
+            .build()
+
+        runCatching { mediaController.replaceMediaItem(index, updated) }
+            .onFailure { mutableState.value = mutableState.value.copy(error = "元数据更新失败") }
+
+        publish()
+        publishProgress()
     }
 
     override fun togglePlayPause() {
@@ -143,7 +162,7 @@ private class AndroidPlayerController(
 
     override fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs)
-        publish()
+        publishProgress()
     }
 
     override fun setShuffle(enabled: Boolean) {
@@ -162,8 +181,13 @@ private class AndroidPlayerController(
     }
 
     override fun stop() {
-        controller?.stop()
+        val mediaController = controller ?: return
+        // 只 stop 不清队列的话，currentMediaItem 仍在，界面会继续显示上一首。
+        mediaController.stop()
+        runCatching { mediaController.clearMediaItems() }
         publish()
+        publishProgress()
+        stopTicker()
     }
 
     override fun release() {
@@ -177,7 +201,7 @@ private class AndroidPlayerController(
         if (ticker != null) return
         ticker = scope.launch {
             while (true) {
-                publish()
+                publishProgress()
                 delay(POSITION_POLL_MS)
             }
         }
@@ -186,6 +210,14 @@ private class AndroidPlayerController(
     private fun stopTicker() {
         ticker?.cancel()
         ticker = null
+    }
+
+    private fun publishProgress() {
+        val mediaController = controller ?: return
+        mutableProgress.value = PlaybackProgress(
+            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
+            bufferedMs = mediaController.bufferedPosition.coerceAtLeast(0L),
+        )
     }
 
     private fun publish() {
@@ -198,14 +230,16 @@ private class AndroidPlayerController(
             else -> RepeatMode.All
         }
 
+        val playerError = mediaController.playerError
+
         mutableState.value = PlaybackState(
             trackId = mediaController.currentMediaItem?.mediaId,
             title = metadata?.title?.toString().orEmpty(),
             artist = metadata?.artist?.toString().orEmpty(),
             coverUrl = metadata?.artworkUri?.toString(),
             isPlaying = mediaController.isPlaying,
+            playWhenReady = mediaController.playWhenReady,
             isBuffering = mediaController.playbackState == Player.STATE_BUFFERING,
-            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
             durationMs = mediaController.duration.coerceAtLeast(0L),
             queueIds = List(mediaController.mediaItemCount) { index ->
                 mediaController.getMediaItemAt(index).mediaId
@@ -213,9 +247,35 @@ private class AndroidPlayerController(
             index = mediaController.currentMediaItemIndex.coerceAtLeast(0),
             shuffle = mediaController.shuffleModeEnabled,
             repeatMode = repeatMode,
-            error = mutableState.value.error,
+            // 进入就绪或再次缓冲说明上一次错误已经过去，错误提示随之清掉。
+            error = when {
+                playerError != null -> playerError.message ?: "播放失败"
+                mediaController.playbackState == Player.STATE_READY -> null
+                mediaController.playbackState == Player.STATE_BUFFERING -> null
+                else -> mutableState.value.error
+            },
         )
     }
+
+    private fun currentIndexOf(mediaController: MediaController, trackId: String): Int? {
+        for (index in 0 until mediaController.mediaItemCount) {
+            if (mediaController.getMediaItemAt(index).mediaId == trackId) return index
+        }
+        return null
+    }
+
+    private fun PlayableTrack.toMediaItem(): MediaItem = MediaItem.Builder()
+        .setMediaId(track.id)
+        .setUri(audioUrl)
+        .setMediaMetadata(track.toMediaMetadata())
+        .build()
+
+    private fun Track.toMediaMetadata(): MediaMetadata = MediaMetadata.Builder()
+        .setTitle(title)
+        .setArtist(artist)
+        .setAlbumTitle(album.takeIf { it.isNotBlank() })
+        .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
+        .build()
 
     private companion object {
         const val POSITION_POLL_MS = 120L

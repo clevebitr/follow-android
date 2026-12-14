@@ -1,0 +1,59 @@
+package dev.follow.music.core
+
+/**
+ * 榜单条目。
+ *
+ * 只承载「看」需要的信息：名次、曲名、艺人、封面与专辑。
+ * 音频地址不在榜单里，想听要落回数据来源——本地曲库或站内解析。
+ */
+data class ChartEntry(
+    val rank: Int,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val coverUrl: String? = null,
+)
+
+/** 可供切换的榜单；地区固定为中国大陆，榜单标识沿用网易云的歌单 id。 */
+enum class MusicChart(val remoteId: Long, val title: String) {
+    Hot(3778678L, "热歌榜"),
+    Rising(19723756L, "飙升榜"),
+    New(3779629L, "新歌榜"),
+}
+
+/**
+ * 在本地曲库里找榜单条目对应的曲目。
+ *
+ * 先比「标题 + 艺人」的归一化文本，再退到只比标题：榜单里的艺人栏位常带多位合作者，
+ * 而曲库标题来自哔哩哔哩投稿标题，两者很难完全一致，因此用包含关系兜底。
+ */
+fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? {
+    if (tracks.isEmpty()) return null
+
+    val title = normalizeChartText(entry.title)
+    if (title.isEmpty()) return null
+    val artist = normalizeChartText(entry.artist)
+
+    val exact = tracks.firstOrNull { track ->
+        normalizeChartText(track.title) == title &&
+            (artist.isEmpty() || normalizeChartText(track.artist).contains(artist) ||
+                artist.contains(normalizeChartText(track.artist)))
+    }
+    if (exact != null) return exact
+
+    return tracks.firstOrNull { track ->
+        val localTitle = normalizeChartText(track.title)
+        localTitle.isNotEmpty() && (localTitle.contains(title) || title.contains(localTitle))
+    }
+}
+
+// 正则不要写成内联字面量，每行每帧都会重新编译
+// agents see: .agents/memories/codes/core-ChartEntry.md#匹配开销
+private val BRACKET_PATTERN = Regex("""[（(【\[].*?[)）】\]]""")
+private val PUNCTUATION_PATTERN = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
+
+/** 去掉空白、连字符与括号内容，统一大小写，避免《》与空格造成的不匹配。 */
+private fun normalizeChartText(text: String): String = PUNCTUATION_PATTERN.replace(
+    BRACKET_PATTERN.replace(text.lowercase(), ""),
+    "",
+)

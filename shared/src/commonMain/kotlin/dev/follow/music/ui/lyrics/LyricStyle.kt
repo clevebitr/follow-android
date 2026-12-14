@@ -11,9 +11,8 @@ import dev.follow.music.ui.theme.FollowFontFamily
 /**
  * 歌词页排版参数。
  *
- * 字号取 M3 Expressive headline-small（24sp）与 title-large（22sp）之间偏上的一档，
- * 保证 360dp 宽的手机上一行长句仍能读；当前行靠字重、字号比例与透明度拉开层级，
- * 不叠加阴影，避免与封面模糊背景糊在一起。
+ * 正文字号取 26sp，略高于 M3 的 headline-small（24sp），使 360dp 宽的手机上长句仍可读；
+ * 当前行靠字重、缩放与透明度拉开层级，不叠加阴影，避免与封面模糊层混淆。
  */
 data class LyricStyle(
     val fontFamily: FontFamily = FollowFontFamily,
