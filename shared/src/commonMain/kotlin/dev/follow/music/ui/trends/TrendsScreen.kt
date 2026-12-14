@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -28,19 +30,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.Track
 import dev.follow.music.core.matchLocalTrack
+import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.InfoCard
+import dev.follow.music.ui.components.MediaActionSheet
+import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -60,6 +71,14 @@ fun TrendsScreen(
 ) {
     val chart = state.chart
     val topBar = rememberFollowTopBarState()
+
+    // 每行的本地匹配一次算好：逐行各自遍历曲库并归一化字符串会把切页首帧拖慢。
+    val localMatches = remember(chart.entries, state.library.tracks) {
+        chart.entries.associateWith { entry -> matchLocalTrack(state.library.tracks, entry) }
+    }
+
+    val clipboard = LocalClipboardManager.current
+    var selected by remember { mutableStateOf<ChartEntry?>(null) }
 
     LaunchedEffect(chart.chart) {
         if (chart.entries.isEmpty() && !chart.loading && chart.failure == null) {
@@ -129,12 +148,33 @@ fun TrendsScreen(
                 ) { _, entry ->
                     ChartRow(
                         entry = entry,
-                        localMatch = matchLocalTrack(state.library.tracks, entry),
-                        onClick = { state.playChartEntry(entry) },
+                        localMatch = localMatches[entry],
+                        onClick = { selected = entry },
                     )
                 }
             }
         }
+    }
+
+    selected?.let { entry ->
+        ChartEntrySheet(
+            entry = entry,
+            localMatch = localMatches[entry],
+            onPlayLocal = {
+                state.playChartEntry(entry)
+                selected = null
+            },
+            onSearchOnBilibili = {
+                openBilibiliSearch("${entry.title} ${entry.artist}".trim())
+                selected = null
+            },
+            onCopyKeyword = {
+                clipboard.setText(AnnotatedString("${entry.title} ${entry.artist}".trim()))
+                state.showNotice("已复制歌名与艺人")
+                selected = null
+            },
+            onDismiss = { selected = null },
+        )
     }
 }
 
@@ -263,4 +303,41 @@ private fun FailureCard(message: String, onRetry: () -> Unit) {
 
         TextButton(onClick = onRetry) { Text("重试") }
     }
+}
+
+/** 榜单条目的操作面板：能听就听，不能听就把关键词交给哔哩哔哩自己去搜。 */
+@Composable
+private fun ChartEntrySheet(
+    entry: ChartEntry,
+    localMatch: Track?,
+    onPlayLocal: () -> Unit,
+    onSearchOnBilibili: () -> Unit,
+    onCopyKeyword: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MediaActionSheet(
+        title = entry.title,
+        subtitle = listOf(entry.artist, entry.album).filter { it.isNotBlank() }.joinToString(" · "),
+        coverUrl = entry.coverUrl,
+        badge = "第 ${entry.rank} 位",
+        onDismiss = onDismiss,
+        actions = listOf(
+            MediaSheetAction(
+                label = "在哔哩哔哩上搜索",
+                icon = Icons.Rounded.OpenInNew,
+                onClick = onSearchOnBilibili,
+            ),
+            MediaSheetAction(
+                label = "复制歌名与艺人",
+                icon = Icons.Rounded.ContentCopy,
+                onClick = onCopyKeyword,
+            ),
+            MediaSheetAction(
+                label = "播放曲库里的这首",
+                icon = Icons.Rounded.PlayArrow,
+                enabled = localMatch != null,
+                onClick = onPlayLocal,
+            ),
+        ),
+    )
 }
