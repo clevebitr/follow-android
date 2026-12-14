@@ -39,9 +39,9 @@ data class LyricCandidate(
  * 两家都是网页端私有接口，只用来读取用户本来就能看到的歌词文本，不涉及音频流。
  * 接口随时可能调整，因此每个源都独立失败、互不影响，取不到时由上层换源。
  */
-// QQ 搜索带 new_json 时字段名与老接口不同，两套都要认
-// agents see: .agents/memories/codes/lyrics-LyricSources.md#qq-搜索的两套字段名
-// 两家的返回格式与参数要求截然不同，逐家独立失败
+// QQ 搜索的两套字段名都要认
+// agents see: .agents/memories/codes/lyrics-LyricSources.md#QQ 搜索的两套字段名
+// 两家歌词源须各自独立失败
 // agents see: .agents/memories/codes/lyrics-LyricSources.md#两家歌词源的实际差异
 interface LyricProvider {
     val id: String

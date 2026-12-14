@@ -43,13 +43,13 @@ object LyricQueryBuilder {
         return parts.map { it.trim() }.filter { it.isNotBlank() }
     }
 
-    /** 去掉宣传标签；开头的括号内容较短时保留，避免误删「ぴ」这类被引号包住的曲名。 */
+    /** 去掉宣传标签；独占整段的括号内容与较短的引号曲名保留。 */
     private fun stripTags(text: String): String {
         var current = SQUARE_TAG.replace(text, " ").trim()
 
         repeat(3) {
             val match = TRAILING_BRACKET.find(current) ?: return@repeat
-            // 括号组独占整段时保留，否则「ぴ」这类被引号包住的曲名会被整段删掉。
+            // 括号组独占整段时视为正文，否则引号包住的短曲名会被整段删掉。
             if (match.range.first == 0) return@repeat
             current = current.substring(0, match.range.first).trim()
         }

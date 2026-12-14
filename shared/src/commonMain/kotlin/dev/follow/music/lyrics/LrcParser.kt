@@ -14,7 +14,7 @@ import dev.follow.music.core.LyricWord
  *
  * 统一输出行级时间轴与可选的词级时间轴，供渲染层按演唱进度做逐字点亮。
  */
-// yrc 的词时间是绝对毫秒，误当偏移会让高亮错位
+// yrc 词时间是绝对毫秒，不可当偏移
 // agents see: .agents/memories/codes/lyrics-LrcParser.md#LRC 与 yrc 的格式差异
 object LrcParser {
 
@@ -175,7 +175,7 @@ object LrcParser {
     }
 
     /**
-     * 增强 LRC 的行内时间戳只标了位置，没有文本，需要按时间戳顺序重新切分正文。
+     * 增强 LRC 的行内时间戳只标出切分点，正文需要按时间戳数量重新切段。
      */
     private fun splitWords(content: String, stamps: List<Long>): List<LyricWord> {
         val cuts = stamps.distinct().sorted()

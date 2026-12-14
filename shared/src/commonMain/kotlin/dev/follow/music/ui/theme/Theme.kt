@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  */
 val DefaultSeedColor = Color(0xFF9C8CD8)
 
-// 动态配色在后台线程生成，避免换曲时卡住入场动画
+// 动态配色须在后台线程生成
 // agents see: .agents/memories/codes/ui-Theme.md#动态配色不要在组合期生成
 /**
  * 深色优先的主题外壳。

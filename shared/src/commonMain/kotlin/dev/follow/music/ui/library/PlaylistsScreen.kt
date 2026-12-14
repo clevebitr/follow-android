@@ -372,7 +372,8 @@ private fun PlaylistTrackRow(
     }
 }
 
-/** 新建 / 重命名歌单对话框。 */@Composable
+/** 新建 / 重命名歌单对话框。 */
+@Composable
 fun PlaylistNameDialog(
     dialog: PlaylistDialogState,
     onNameChange: (String) -> Unit,

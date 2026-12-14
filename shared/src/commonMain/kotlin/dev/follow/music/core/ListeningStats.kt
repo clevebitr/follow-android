@@ -175,7 +175,7 @@ private fun streakOf(history: List<PlayRecord>, today: LocalDate, zone: TimeZone
     var streak = 0
     var cursor = today
     if (!days.contains(cursor)) {
-        // 今天还没听时，从昨天开始数，避免刚起床就显示中断。
+        // 今日尚无收听记录时从昨日起算，否则清晨会误判为中断。
         cursor = cursor.minusDays(1)
     }
     while (days.contains(cursor)) {

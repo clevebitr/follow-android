@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
-// 分组卡片共用一份排版，条目分隔线按图标宽度缩进
+// 分组卡片共用排版，分隔线按图标缩进
 // agents see: .agents/memories/codes/ui-ListSection.md#分组列表的排版约束
 /**
  * 分组列表。

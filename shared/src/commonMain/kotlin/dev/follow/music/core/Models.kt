@@ -21,7 +21,12 @@ data class Track(
     val addedAtMs: Long = 0L,
     val lyricSource: String? = null,
     val lyricOffsetMs: Long = 0L,
-    /** 上次播到的位置，用于续播；小于 3 秒或接近结尾时忽略。 */
+    /**
+     * 上次暂停时停留的位置，用于再次播放时续播。
+     *
+     * 只在用户主动暂停时写入，换曲、停止与中断播放都不产生该值；
+     * 小于 3 秒或距结尾不足 5 秒时按从头播放处理。
+     */
     val resumePositionMs: Long = 0L,
     val lastPlayedAtMs: Long = 0L,
     /** 累计播放次数。进入播放即计一次，与收听时长分开累加。 */
@@ -50,7 +55,12 @@ data class LyricWord(
     val endMs: Long,
 )
 
-/** 一行歌词。[words] 非空表示可做逐字高亮，否则整行一起点亮。 */
+/**
+ * 一行歌词。
+ *
+ * [words] 多于一段且拼接后与 [text] 一致时才能逐字高亮；
+ * 否则整行随时间轴一次性点亮，不做字符级推测。
+ */
 @Serializable
 data class LyricLine(
     val startMs: Long,

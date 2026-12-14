@@ -68,7 +68,6 @@ class LyricLayout private constructor(
         return null
     }
 
-    /** 让指定行对齐到视口内 alignFraction 位置所需的滚动量。 */
     /**
      * 当前行的加粗变体。
      *
@@ -92,6 +91,7 @@ class LyricLayout private constructor(
         return bold.takeIf { it.lineCount == spec.layout.lineCount }
     }
 
+    /** 让指定行停在视口内 [alignFraction] 位置所需的滚动量。 */
     fun targetScrollPx(index: Int, viewportPx: Float, alignFraction: Float): Float {
         val spec = specs.getOrNull(index) ?: return 0f
         val anchor = viewportPx * alignFraction
