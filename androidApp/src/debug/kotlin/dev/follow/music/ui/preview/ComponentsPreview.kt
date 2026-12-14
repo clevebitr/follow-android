@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,11 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.InfoCard
+import dev.follow.music.ui.components.MetricCell
+import dev.follow.music.ui.components.MetricRow
+import dev.follow.music.ui.components.SelectionAction
+import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionDivider
@@ -145,6 +152,76 @@ fun CoverArtPreview() {
             CoverArt(url = null, modifier = Modifier.size(96.dp), cornerRadius = FollowRadius.medium)
             CoverArt(url = null, modifier = Modifier.size(96.dp), cornerRadius = FollowRadius.extraLarge)
             CoverArt(url = " ", modifier = Modifier.size(96.dp), cornerRadius = FollowRadius.extraExtraLarge)
+        }
+    }
+}
+
+/** 信息卡片与指标行：播放页统计区、趋势页加载与失败态都用这两个组件。 */
+@Preview(name = "组件 · 信息卡片", widthDp = 360, heightDp = 320)
+@Composable
+fun InfoCardPreview() {
+    FollowTheme {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            InfoCard(title = "收听统计") {
+                MetricCell(value = "2026年12月14日", label = "首次收听 · 13:05")
+                Spacer(Modifier.height(12.dp))
+                MetricRow {
+                    MetricCell(value = "3 小时 12 分", label = "累计收听", modifier = Modifier.weight(1f))
+                    MetricCell(value = "27 遍", label = "播放次数", modifier = Modifier.weight(1f))
+                }
+            }
+
+            InfoCard(title = "艺人") {
+                Text(
+                    text = "最近活动",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "暂无公开的演唱会或巡演信息",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+/** 批量操作横条：选中态与执行中的两种形态。 */
+@Preview(name = "组件 · 批量操作条", widthDp = 360, heightDp = 260)
+@Composable
+fun SelectionActionBarPreview() {
+    FollowTheme {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SelectionActionBar(
+                title = "已选 3 首",
+                detail = "长按其他曲目可继续多选",
+            ) {
+                SelectionAction("全选", onClick = {})
+                SelectionAction("解析音轨", onClick = {})
+                SelectionAction("匹配元数据", onClick = {})
+                SelectionAction("退出", onClick = {})
+            }
+
+            SelectionActionBar(
+                title = "重新解析音轨 4/9",
+                detail = "夜色在窗外慢慢退下去",
+                progress = 4f / 9f,
+            ) {
+                SelectionAction("取消", onClick = {})
+            }
         }
     }
 }
