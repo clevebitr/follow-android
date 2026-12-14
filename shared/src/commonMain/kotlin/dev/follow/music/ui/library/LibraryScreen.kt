@@ -513,7 +513,7 @@ private fun LibraryGridCell(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = track.artist.ifBlank { "未知来源" },
+            text = track.displayArtist.ifBlank { "未知来源" },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -817,7 +817,7 @@ private fun TrackRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = listOfNotNull(
-                        track.artist.ifBlank { "未知来源" },
+                        track.displayArtist.ifBlank { "未知来源" },
                         track.album.takeIf { it.isNotBlank() },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,

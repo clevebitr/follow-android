@@ -36,6 +36,9 @@ import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.MatchState
+import dev.follow.music.core.ArtistNames
+import dev.follow.music.ui.components.HelpContent
+import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.theme.FollowRadius
 
 /**
@@ -143,7 +146,7 @@ fun MetadataMatchSheet(
                                 )
                                 Text(
                                     text = buildString {
-                                        append(candidate.artist.ifBlank { "未知艺人" })
+                                        append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
                                         if (candidate.album.isNotBlank()) {
                                             append(" · ")
                                             append(candidate.album)

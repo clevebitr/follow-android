@@ -422,7 +422,7 @@ private fun TrackInfoPanel(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = track?.artist.orEmpty(),
+            text = track?.displayArtist.orEmpty(),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White.copy(alpha = 0.72f),
             maxLines = 1,
@@ -490,8 +490,9 @@ private fun TrackInfoPanel(
 
         Spacer(Modifier.height(12.dp))
 
-        val artistName = track?.artist.orEmpty()
-        LaunchedEffect(artistName) { state.loadArtistProfile(artistName) }
+        // 歌手资料按单个人检索：整串「A/B/C」在两家接口里都查不到。
+        val primaryArtist = track?.artists?.firstOrNull().orEmpty()
+        LaunchedEffect(primaryArtist) { state.loadArtistProfile(primaryArtist) }
 
         InfoCard(
             title = "艺人",
@@ -500,7 +501,7 @@ private fun TrackInfoPanel(
             border = cardBorder,
         ) {
             ArtistSummary(
-                artist = track?.artist,
+                artist = primaryArtist,
                 source = track?.metadataSource,
                 profileState = state.artistProfile,
             )
@@ -697,7 +698,7 @@ private fun Controls(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = track?.artist.orEmpty().ifBlank { "从链接导入开始" },
+                        text = track?.displayArtist.orEmpty().ifBlank { "从链接导入开始" },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.66f),
                         maxLines = 1,

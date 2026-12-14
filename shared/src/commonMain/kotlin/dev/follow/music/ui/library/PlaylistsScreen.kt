@@ -334,7 +334,7 @@ private fun PlaylistTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = track.artist.ifBlank { "未知来源" },
+                    text = track.displayArtist.ifBlank { "未知来源" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

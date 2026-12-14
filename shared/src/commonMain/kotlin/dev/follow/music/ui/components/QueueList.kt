@@ -2,7 +2,6 @@ package dev.follow.music.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -214,7 +212,7 @@ private fun QueueRowHeader(track: Track, playing: Boolean) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (playing) "正在播放" else track.artist,
+                text = if (playing) "正在播放" else track.displayArtist,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -298,7 +296,7 @@ private fun QueueRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = track.artist.ifBlank { "未知来源" },
+                    text = track.displayArtist.ifBlank { "未知来源" },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

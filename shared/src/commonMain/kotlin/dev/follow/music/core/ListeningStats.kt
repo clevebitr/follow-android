@@ -103,8 +103,13 @@ fun listeningStats(
         dailyTotals[dateStartMs(date, zone)] ?: 0L
     }
 
+    // 合作曲按每一位作者分别计入：整串「A/B/C」当一个人会让常听榜失真。
     val topArtists = tracks
-        .groupBy { it.artist.ifBlank { "未知艺人" } }
+        .flatMap { track ->
+            val names = track.artists.ifEmpty { listOf("未知艺人") }
+            names.distinct().map { name -> name to track }
+        }
+        .groupBy({ it.first }, { it.second })
         .map { (artist, group) ->
             ArtistListening(
                 artist = artist,

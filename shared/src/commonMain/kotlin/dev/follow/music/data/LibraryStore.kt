@@ -3,6 +3,7 @@ package dev.follow.music.data
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
+import dev.follow.music.core.withParsedArtists
 import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 
@@ -31,11 +32,26 @@ object LibraryStore {
         val text = LocalFiles.read(LIBRARY_FILE) ?: return LibraryState()
         val state = runCatching { FollowJson.decodeFromString<LibraryState>(text) }
             .getOrDefault(LibraryState())
-        return state.withFirstPlayedBackfill()
+        return state.withFirstPlayedBackfill().withParsedArtists()
     }
 
     fun save(state: LibraryState) {
-        LocalFiles.write(LIBRARY_FILE, FollowJson.encodeToString(LibraryState.serializer(), state))
+        LocalFiles.writeAtomic(LIBRARY_FILE, FollowJson.encodeToString(LibraryState.serializer(), state))
+    }
+
+    /**
+     * 补齐缺失的多作者拆分。
+     *
+     * 早期曲库只存整串艺人，读盘时按同一条规则拆一次；之后写入的曲目都带着结果，
+     * 因此这里只在字段为空时动手，不做无谓的重算。
+     */
+    private fun LibraryState.withParsedArtists(): LibraryState {
+        if (tracks.none { it.artistNames.isEmpty() && it.artist.isNotBlank() }) return this
+        return copy(
+            tracks = tracks.map { track ->
+                if (track.artistNames.isEmpty()) track.withParsedArtists() else track
+            },
+        )
     }
 
     /**

@@ -492,7 +492,7 @@ private fun TrackCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${entry.track.artist.ifBlank { "未知艺人" }} · ${entry.playCount} 次",
+                                text = "${entry.track.displayArtist.ifBlank { "未知艺人" }} · ${entry.playCount} 次",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

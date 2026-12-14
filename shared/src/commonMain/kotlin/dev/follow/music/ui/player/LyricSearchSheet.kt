@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.ArtistNames
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
@@ -120,7 +121,7 @@ fun LyricSearchSheet(state: FollowAppState) {
                         supportingContent = {
                             Text(
                                 text = buildString {
-                                    append(candidate.artist.ifBlank { "未知艺人" })
+                                    append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
                                     if (candidate.album.isNotBlank()) {
                                         append(" · ")
                                         append(candidate.album)

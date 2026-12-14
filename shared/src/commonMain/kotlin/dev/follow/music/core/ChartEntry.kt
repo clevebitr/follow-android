@@ -36,8 +36,7 @@ fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? {
 
     val exact = tracks.firstOrNull { track ->
         normalizeChartText(track.title) == title &&
-            (artist.isEmpty() || normalizeChartText(track.artist).contains(artist) ||
-                artist.contains(normalizeChartText(track.artist)))
+            (artist.isEmpty() || track.artists.any { name -> nameMatches(name, artist) })
     }
     if (exact != null) return exact
 
@@ -45,6 +44,13 @@ fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? {
         val localTitle = normalizeChartText(track.title)
         localTitle.isNotEmpty() && (localTitle.contains(title) || title.contains(localTitle))
     }
+}
+
+/** 榜单里的合作者常与曲库写法不同，单个名字对单个名字做包含判断即可。 */
+private fun nameMatches(localName: String, remoteArtist: String): Boolean {
+    val local = normalizeChartText(localName)
+    if (local.isEmpty()) return false
+    return local.contains(remoteArtist) || remoteArtist.contains(local)
 }
 
 // 正则不要写成内联字面量，每行每帧都会重新编译

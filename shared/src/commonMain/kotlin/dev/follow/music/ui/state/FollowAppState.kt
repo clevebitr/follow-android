@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ArtistNames
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.BilibiliLinks
@@ -18,6 +19,9 @@ import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.withParsedArtists
+import dev.follow.music.core.FloatingLyricsSettings
+import dev.follow.music.core.FloatingLyricsStyle
 import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.LibraryState
@@ -658,7 +662,8 @@ class FollowAppState(
 
     /** 取当前曲目所属歌手的头像与简介；已缓存或正在加载时直接复用。 */
     fun loadArtistProfile(artistName: String) {
-        val name = artistName.trim()
+        // 接口按单个艺人检索，「A/B/C」这种整串一定搜不到，取首位作者。
+        val name = ArtistNames.primary(artistName)
         if (name.isEmpty()) return
         if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
 
@@ -820,7 +825,7 @@ class FollowAppState(
         }
 
         BatchKind.Metadata -> {
-            val term = "${track.artist} ${track.title}".trim()
+            val term = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
             val candidates = lyricsRepository.search(term)
             val best = pickMetadataCandidate(candidates, track) ?: return false
             val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
@@ -832,7 +837,7 @@ class FollowAppState(
                     album = best.album.ifBlank { track.album },
                     coverUrl = cover ?: track.coverUrl,
                     metadataSource = best.provider,
-                ),
+                ).withParsedArtists(),
                 persist = false,
             )
             true
@@ -917,7 +922,8 @@ class FollowAppState(
     }
 
     fun openMatch(track: Track) {
-        val query = "${track.artist} ${track.title}".trim()
+        // 预填用首位作者：整串「A/B/C 歌名」在两家接口里都搜不到。
+        val query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
         match = MatchState(visible = true, trackId = track.id, query = query)
         if (query.isNotBlank()) runMatch(query)
     }
@@ -962,7 +968,7 @@ class FollowAppState(
                     album = candidate.album.ifBlank { track.album },
                     coverUrl = cover ?: track.coverUrl,
                     metadataSource = candidate.provider,
-                ),
+                ).withParsedArtists(),
             )
             match = MatchState()
             AppLog.info("metadata", "匹配元数据：${candidate.title} / ${candidate.artist}")
@@ -983,7 +989,7 @@ class FollowAppState(
             visible = true,
             playlistId = playlist?.id,
             name = playlist?.name.orEmpty(),
-        )
+        ).withParsedArtists()
     }
 
     /** 从「加入歌单」面板新建歌单，创建后把曲目一并放进去。 */
@@ -1118,7 +1124,10 @@ class FollowAppState(
 
     fun openLyricSearch() {
         val track = currentTrack(playback.value) ?: return
-        search = LyricSearchState(visible = true, query = "${track.artist} ${track.title}".trim())
+        search = LyricSearchState(
+            visible = true,
+            query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim(),
+        )
         if (search.query.isNotBlank()) runSearch(search.query)
     }
 
@@ -1593,6 +1602,7 @@ class FollowAppState(
     private fun formatBytes(bytes: Long): String = when {
         bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
         bytes >= 1024 -> "${bytes / 1024} KB"
+        artistNames = stored.artistNames,
         else -> "$bytes B"
     }
 
