@@ -40,6 +40,9 @@
 后台播放共用同一个媒体会话，通知栏、锁屏与耳机按键一致，
 Android 16 起把播放进度提升为状态栏实时活动。
 
+**队列**：胶囊可以「长开」成播放队列，长按拖动排序、逐首移除，也可以按曲库重新随机生成；
+单曲点播时队列按曲库自动铺好，不会只有一首。
+
 **管理**：曲库可切列表或网格视图，长按多选后批量重新解析音轨、批量匹配元数据；
 播放页信息区显示首次收听时间、累计时长、播放次数与歌手头像简介。
 
@@ -76,6 +79,9 @@ FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.mus
 ```
 
 `local.properties` 中的 `sdk.dir` 需指向本机 SDK。
+
+发布走标签：推送形如 `v1.1.0` 的标签后，CI 用标签里的版本号（`-PfollowVersionName` 注入）
+构建签名包并发布到该标签的 Release；推到 main 只跑测试与 debug 打包。
 
 调整界面时可打开 `androidApp/src/debug/.../ui/preview` 下的 Compose 预览，
 其中备有歌词三种行型、通用组件与类型/配色令牌的样本。
