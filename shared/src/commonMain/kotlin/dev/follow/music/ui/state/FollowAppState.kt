@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.BilibiliLinks
 import dev.follow.music.core.ListeningStats
@@ -25,6 +26,7 @@ import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
+import dev.follow.music.net.ArtistProfiles
 import dev.follow.music.net.FollowJson
 import dev.follow.music.net.NeteaseCharts
 import dev.follow.music.net.WebDavClient
@@ -125,6 +127,14 @@ data class StorageState(
     val rootPath: String = "",
     val logPath: String = "",
     val message: String? = null,
+)
+
+/** 歌手资料状态：按歌手名缓存，切换曲目时只在资料未就绪时重查。 */
+data class ArtistProfileState(
+    val artistName: String = "",
+    val profile: ArtistProfile? = null,
+    val loading: Boolean = false,
+    val failure: String? = null,
 )
 
 /** 批量任务类型。 */
@@ -261,6 +271,12 @@ class FollowAppState(
 
     var batch by mutableStateOf(BatchState())
         private set
+
+    var artistProfile by mutableStateOf(ArtistProfileState())
+        private set
+
+    /** 歌手资料的会话内缓存：简介是长文本，来回切曲目不必重复请求。 */
+    private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
 
     private var batchJob: Job? = null
 
@@ -465,6 +481,40 @@ class FollowAppState(
         }
 
         else -> false
+    }
+
+    // ---------------------------------------------------------------- 歌手资料
+
+    /** 取当前曲目所属歌手的头像与简介；已缓存或正在加载时直接复用。 */
+    fun loadArtistProfile(artistName: String) {
+        val name = artistName.trim()
+        if (name.isEmpty()) return
+        if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
+
+        artistProfileCache[name]?.let { cached ->
+            artistProfile = ArtistProfileState(artistName = name, profile = cached)
+            return
+        }
+
+        artistProfile = ArtistProfileState(artistName = name, loading = true)
+        scope.launch {
+            runCatching { ArtistProfiles.fetch(name) }
+                .onSuccess { profile ->
+                    if (profile == null) {
+                        artistProfile = ArtistProfileState(artistName = name, failure = "没有找到这位歌手的资料")
+                        return@onSuccess
+                    }
+                    artistProfileCache[name] = profile
+                    artistProfile = ArtistProfileState(artistName = name, profile = profile)
+                }
+                .onFailure { error ->
+                    AppLog.warn("artist", "歌手资料获取失败：$name / ${error.message}")
+                    artistProfile = ArtistProfileState(
+                        artistName = name,
+                        failure = error.message?.takeIf { it.isNotBlank() } ?: "歌手资料获取失败",
+                    )
+                }
+        }
     }
 
     // ---------------------------------------------------------------- 趋势页

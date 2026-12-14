@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -89,6 +90,7 @@ import dev.follow.music.ui.components.PlaybackSlider
 import dev.follow.music.ui.components.PositionText
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.scrimBrush
+import dev.follow.music.ui.state.ArtistProfileState
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.state.FollowAppState
@@ -468,13 +470,20 @@ private fun TrackInfoPanel(
 
         Spacer(Modifier.height(12.dp))
 
+        val artistName = track?.artist.orEmpty()
+        LaunchedEffect(artistName) { state.loadArtistProfile(artistName) }
+
         InfoCard(
             title = "艺人",
             containerColor = cardColors,
             contentColor = Color.White,
             border = cardBorder,
         ) {
-            ArtistSummary(artist = track?.artist, source = track?.metadataSource)
+            ArtistSummary(
+                artist = track?.artist,
+                source = track?.metadataSource,
+                profileState = state.artistProfile,
+            )
         }
 
         Spacer(Modifier.height(28.dp))
@@ -507,27 +516,49 @@ private fun InfoLine(label: String, value: String) {
 }
 
 /**
- * 艺人卡片：头像占位、名称与最近活动。
+ * 艺人卡片：头像、名称、简介与最近活动。
  *
- * 演出与巡演信息没有可用的公开来源，这里只保留固定说明；
- * 后续接入数据源时替换这段文案即可，版面不必改动。
+ * 头像与简介来自网易云的歌手接口，随曲目切换按歌手名取一次；取不到时退回首字占位。
+ * 演出与巡演信息暂无可信来源，保留固定说明与后续接入位置。
  */
 @Composable
-private fun ArtistSummary(artist: String?, source: String?) {
+private fun ArtistSummary(
+    artist: String?,
+    source: String?,
+    profileState: ArtistProfileState,
+) {
     val name = artist?.takeIf { it.isNotBlank() }
+    val profile = profileState.profile?.takeIf { profileState.artistName == artist }
+    val avatarUrl = profile?.avatarUrl
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.16f),
-            modifier = Modifier.size(44.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = name?.take(1) ?: "—",
-                    style = FollowTypeEmphasized.titleMedium,
-                    color = Color.White,
+        if (avatarUrl != null) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f)),
+            ) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = name?.take(1) ?: "—",
+                        style = FollowTypeEmphasized.titleMedium,
+                        color = Color.White,
+                    )
+                }
             }
         }
 
@@ -535,19 +566,71 @@ private fun ArtistSummary(artist: String?, source: String?) {
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = name ?: "未知艺人",
+                text = profile?.name ?: name ?: "未知艺人",
                 style = FollowTypeEmphasized.titleSmall,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "来自${source ?: "哔哩哔哩"}",
+                text = profile?.alias?.takeIf { it.isNotBlank() }
+                    ?: "来自${source ?: "哔哩哔哩"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.6f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+
+    when {
+        profileState.loading -> {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "正在获取歌手资料…",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.6f),
+            )
+        }
+
+        profile?.hasBrief == true -> {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = profile.brief,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.82f),
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        profileState.failure != null -> {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = profileState.failure,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.6f),
+            )
+        }
+    }
+
+    if (profile != null && (profile.albumCount > 0 || profile.musicCount > 0)) {
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (profile.albumCount > 0) {
+                Text(
+                    text = "${profile.albumCount} 张专辑",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.6f),
+                )
+            }
+            if (profile.musicCount > 0) {
+                Text(
+                    text = "${profile.musicCount} 首单曲",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.6f),
+                )
+            }
         }
     }
 
