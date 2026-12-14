@@ -68,7 +68,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -79,8 +78,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.core.LyricLine
@@ -107,8 +106,8 @@ import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 import kotlinx.coroutines.launch
 
 /** 播放页的两个视图：歌词与歌曲信息。 */
@@ -143,8 +142,8 @@ fun PlayerScreen(
     val pagerState = rememberPagerState(pageCount = { PlayerTab.entries.size })
     val scope = rememberCoroutineScope()
     val currentTab = PlayerTab.entries[pagerState.currentPage]
-    val window = LocalWindowSize.current
 
+    val window = LocalWindowSize.current
     val durationMs = playback.durationMs
     val lyricOffset = track?.lyricOffsetMs ?: 0L
     val scrubState = rememberUpdatedState(scrubbing)
@@ -165,8 +164,8 @@ fun PlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
-                        .widthIn(max = window.contentMaxWidth)
                     modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(start = 6.dp, end = 6.dp, top = 8.dp),
@@ -201,8 +200,8 @@ fun PlayerScreen(
 
                 HorizontalPager(
                     state = pagerState,
-                        .widthIn(max = window.contentMaxWidth)
                     modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .weight(1f),
                     verticalAlignment = Alignment.Top,
@@ -211,6 +210,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
                         when (PlayerTab.entries[page]) {
                             PlayerTab.Lyrics -> Box(
@@ -308,11 +308,12 @@ fun PlayerScreen(
 private fun PlaybackErrorBanner(
     message: String,
     onRetry: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
         shape = RoundedCornerShape(FollowRadius.large),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
@@ -408,26 +409,26 @@ private fun TabSwitcher(
 private fun TrackInfoPanel(
     state: FollowAppState,
     track: Track?,
-) {
     maxWidth: Dp,
+) {
     val cardColors = Color.White.copy(alpha = 0.10f)
     val cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
             .widthIn(max = maxWidth)
+            .fillMaxSize()
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
 
-        CoverArt(
         // 封面按比例取宽，但给一个绝对上限：宽屏上封面不该跟着列宽长成半屏。
+        CoverArt(
             url = track?.coverUrl,
             modifier = Modifier
-                .fillMaxWidth(0.82f)
                 .widthIn(max = 400.dp)
+                .fillMaxWidth(0.82f)
                 .aspectRatio(1f),
             cornerRadius = FollowRadius.largeIncreased,
         )
@@ -687,6 +688,7 @@ private fun ArtistSummary(
  */
 @Composable
 private fun Controls(
+    modifier: Modifier = Modifier,
     track: Track?,
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -700,7 +702,7 @@ private fun Controls(
     onOpenQueue: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),

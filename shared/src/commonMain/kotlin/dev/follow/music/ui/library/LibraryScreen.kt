@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -102,10 +101,10 @@ import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
-import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 曲库分区：曲目与歌单两页。
@@ -215,15 +214,16 @@ private fun TracksPage(
     val importState = state.importState
     val tracks = state.library.tracks
     val batch = state.batch
+    val window = LocalWindowSize.current
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedIds.isNotEmpty()
 
     val actions = remember(state) {
         LibraryActions(
+            play = { track -> state.play(track) },
             resume = { track -> state.resumeFrom(track) },
             resumePoint = { track -> state.resumePointOf(track) },
-            play = { track -> state.play(track) },
             edit = { track -> state.openEditTrack(track) },
             match = { track -> state.openMatch(track) },
             addToPlaylist = { track -> state.openPlaylistPicker(track) },
@@ -542,14 +542,14 @@ private fun SelectionMark(selected: Boolean, visible: Boolean) {
             )
         }
     }
-    val resume: (Track) -> Unit,
-    val resumePoint: (Track) -> Long,
 }
 
 /** 曲库行的回调集合。用 @Stable 包住，行组件才能稳定跳过重组。 */
 @Stable
 private class LibraryActions(
     val play: (Track) -> Unit,
+    val resume: (Track) -> Unit,
+    val resumePoint: (Track) -> Long,
     val edit: (Track) -> Unit,
     val match: (Track) -> Unit,
     val addToPlaylist: (Track) -> Unit,
@@ -842,6 +842,12 @@ private fun TrackRow(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "更多",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     // 续播不再自动发生，暂停过的曲目在这里给一个明确入口。
                     val resumePoint = actions.resumePoint(track)
                     if (resumePoint > 0L) {
@@ -850,12 +856,6 @@ private fun TrackRow(
                             onClick = { menuOpen = false; actions.resume(track) },
                         )
                     }
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("编辑歌曲信息") },
                         onClick = { menuOpen = false; actions.edit(track) },

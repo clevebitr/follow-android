@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -30,8 +29,8 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
@@ -39,11 +38,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,17 +60,19 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import dev.follow.music.platform.FloatingLyricsHost
-import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.data.WebDavConfig
+import dev.follow.music.platform.FloatingLyricsHost
+import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.platform.StorageUsage
-import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
+import dev.follow.music.ui.components.HelpContent
+import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.ListSection
+import dev.follow.music.ui.components.ListSectionActions
+import dev.follow.music.ui.components.ListSectionButton
 import dev.follow.music.ui.components.ListSectionContent
-import dev.follow.music.ui.components.ListSectionDivider
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.components.TextPromptDialog
@@ -84,13 +84,25 @@ import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
 import dev.follow.music.ui.theme.PresetPalette
 import dev.follow.music.ui.state.SyncState
+import kotlinx.coroutines.delay
+
+/** 设置页的帮助内容：原先散在页面上的说明都收在这里。 */
+private val SettingsHelp = HelpContent(
+    title = "关于这些设置",
+    paragraphs = listOf(
+        "缓存、日志与播放数据都存放在应用私有目录，卸载应用会一并清除。",
+        "「清理歌词与封面」只删缓存文件，歌词与封面之后会重新取；「只清封面」保留歌词缓存。",
+        "「清空曲库与歌单」只删应用内的数据，不影响哔哩哔哩上的内容。",
+        "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
+    ),
+)
 
 /**
- * 设置页：缓存、文件位置、日志与播放数据。
+ * 设置页：外观、播放与数据、存储、同步、文件与日志。
  *
  * 版面按「分组卡片 + 标准条目」组织：每组一张卡片，组内条目同构，
  * 条目之间用缩进分隔线切开，不再是一堆各自带背景的小卡片。
- * 只暴露能被用户理解的三个动作——看占用、清缓存、看日志；
+ * 解释性文字不占版面，统一收进顶栏问号按钮弹出的帮助面板；
  * 路径直接给出绝对地址并可一键复制，方便用文件管理器核对。
  */
 @Composable
@@ -106,6 +118,8 @@ fun SettingsScreen(
     var logVisible by remember { mutableStateOf(false) }
     var copiedPath by remember { mutableStateOf<String?>(null) }
     var webDavField by remember { mutableStateOf<WebDavField?>(null) }
+    var exportedPath by remember { mutableStateOf<String?>(null) }
+    var exportFailed by remember { mutableStateOf(false) }
 
     val topBar = rememberFollowTopBarState()
 
@@ -113,13 +127,12 @@ fun SettingsScreen(
         FollowTopBar(
             title = "设置",
             state = topBar,
+            actions = { HelpHint(help = SettingsHelp) },
         )
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-    var exportedPath by remember { mutableStateOf<String?>(null) }
-    var exportFailed by remember { mutableStateOf(false) }
                 .nestedScroll(topBar.nestedScrollConnection),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -129,73 +142,28 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            // 顺序按「常用 → 破坏性 → 同步 → 诊断 → 说明」排。
             item {
-                FollowSectionCaption(
-                    text = "缓存、日志与播放数据都在应用私有目录里",
-                    modifier = Modifier.fillMaxWidth(),
+                AppearanceGroup(
+                    appearance = state.appearance,
+                    onSelectSource = { state.selectColorSource(it) },
+                    onSelectPreset = { state.selectPreset(it) },
+                    onSelectBackdrop = { state.selectBackdrop(it) },
                 )
             }
 
-            item { StorageGroup(storage = storage, onClearAll = { state.clearMediaCaches() }, onClearImages = { state.clearImageCache() }) }
-
             item {
-                ListSection("文件位置") {
-                    PathItem(
-                        title = "应用数据目录",
-                        path = storage.rootPath,
-                        icon = Icons.Rounded.Folder,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.rootPath))
-                            copiedPath = storage.rootPath
-                        },
-                    )
-                    ListSectionDivider()
-                    PathItem(
-                        title = "运行日志",
-                        path = storage.logPath,
-                        icon = Icons.Rounded.Description,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.logPath))
-                            copiedPath = storage.logPath
-                        },
-                    )
-                }
-            }
-
-            item {
-                ListSection("运行日志") {
-                    ListSectionItem(
-                        title = "查看日志",
-                        detail = "最近一次运行到最后的关键节点",
-                        icon = Icons.Rounded.Description,
-                        onClick = { logVisible = true },
-                    )
-                    ListSectionDivider()
-                    ListSectionItem(
-                        title = "清空日志",
-                        icon = Icons.Rounded.Build,
-                        onClick = { state.clearLogs() },
-                    )
-                }
+                FloatingLyricsGroup(state = state)
             }
 
             item {
                 ListSection("播放与数据") {
                     ListSectionItem(
                         title = "清空续播位置",
-                        detail = "下次播放每首歌都从头开始",
+                        detail = "清掉所有曲目「继续上次」的暂停点",
                         icon = Icons.Rounded.RestartAlt,
-                        onClick = { state.clearPlaybackProgress() },
-                    )
-                    ListSectionItem(
-                        title = "导出日志到下载目录",
-                        detail = "导出成 follow-log.txt，文件管理器和电脑都能读",
-                        icon = Icons.Rounded.SaveAlt,
                         divider = true,
-                        onClick = {
-                            exportedPath = exportLogToDownloads("follow-log.txt", state.readLog())
-                            exportFailed = exportedPath == null
-                        },
+                        onClick = { state.clearPlaybackProgress() },
                     )
                     ListSectionItem(
                         title = "清空曲库与歌单",
@@ -208,11 +176,10 @@ fun SettingsScreen(
             }
 
             item {
-                AppearanceGroup(
-                    appearance = state.appearance,
-                    onSelectSource = { state.selectColorSource(it) },
-                    onSelectPreset = { state.selectPreset(it) },
-                    onSelectBackdrop = { state.selectBackdrop(it) },
+                StorageGroup(
+                    storage = storage,
+                    onClearAll = { state.clearMediaCaches() },
+                    onClearImages = { state.clearImageCache() },
                 )
             }
 
@@ -223,6 +190,53 @@ fun SettingsScreen(
                     onTest = { state.testWebDavConnection() },
                     onSync = { state.syncWebDav() },
                 )
+            }
+
+            item {
+                ListSection("文件与日志") {
+                    PathItem(
+                        title = "应用数据目录",
+                        path = storage.rootPath,
+                        icon = Icons.Rounded.Folder,
+                        divider = true,
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(storage.rootPath))
+                            copiedPath = storage.rootPath
+                        },
+                    )
+                    PathItem(
+                        title = "运行日志",
+                        path = storage.logPath,
+                        icon = Icons.Rounded.Description,
+                        divider = true,
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(storage.logPath))
+                            copiedPath = storage.logPath
+                        },
+                    )
+                    ListSectionItem(
+                        title = "查看日志",
+                        detail = "最近一次运行到最后的关键节点",
+                        icon = Icons.Rounded.Description,
+                        divider = true,
+                        onClick = { logVisible = true },
+                    )
+                    ListSectionItem(
+                        title = "导出日志到下载目录",
+                        detail = "导出成 follow-log.txt，文件管理器和电脑都能读",
+                        icon = Icons.Rounded.SaveAlt,
+                        divider = true,
+                        onClick = {
+                            exportedPath = exportLogToDownloads("follow-log.txt", state.readLog())
+                            exportFailed = exportedPath == null
+                        },
+                    )
+                    ListSectionItem(
+                        title = "清空日志",
+                        icon = Icons.Rounded.Build,
+                        onClick = { state.clearLogs() },
+                    )
+                }
             }
 
             item {
@@ -277,20 +291,6 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { logVisible = false }) { Text("关闭") }
             },
-        )
-    }
-
-    webDavField?.let { target ->
-        val config = state.sync.config
-        TextPromptDialog(
-            title = target.title,
-            initialValue = target.read(config),
-            label = target.title,
-            placeholder = target.placeholder,
-            keyboardType = if (target == WebDavField.Server) KeyboardType.Uri else KeyboardType.Text,
-            obscure = target == WebDavField.Password,
-            onConfirm = { value ->
-                state.saveWebDavConfig(target.write(config, value))
             dismissButton = {
                 TextButton(
                     onClick = {
@@ -321,6 +321,20 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { exportFailed = false }) { Text("好") }
             },
+        )
+    }
+
+    webDavField?.let { target ->
+        val config = state.sync.config
+        TextPromptDialog(
+            title = target.title,
+            initialValue = target.read(config),
+            label = target.title,
+            placeholder = target.placeholder,
+            keyboardType = if (target == WebDavField.Server) KeyboardType.Uri else KeyboardType.Text,
+            obscure = target == WebDavField.Password,
+            onConfirm = { value ->
+                state.saveWebDavConfig(target.write(config, value))
                 webDavField = null
             },
             onDismiss = { webDavField = null },
@@ -345,6 +359,78 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * 悬浮歌词分组。
+ *
+ * 开与不开只做一个开关；没有授权时先去系统授权页，
+ * 回来再点一次开关即可生效。细节参数放在「样式与位置」里。
+ */
+@Composable
+private fun FloatingLyricsGroup(state: FollowAppState) {
+    // 通知栏里关掉浮层后这里要跟着回到关闭，因此每次进入都重读一次。
+    LaunchedEffect(Unit) { state.refreshFloatingLyrics() }
+
+    val enabled = state.floatingLyrics.enabled
+    val granted = FloatingLyricsHost.overlayPermissionGranted()
+
+    // 开关与服务的状态不是同步的：点完开关后短暂轮询，把「没起来」的原因显示出来。
+    var running by remember { mutableStateOf(FloatingLyricsHost.isRunning()) }
+    var failure by remember { mutableStateOf(FloatingLyricsHost.lastError()) }
+    LaunchedEffect(enabled) {
+        repeat(12) {
+            running = FloatingLyricsHost.isRunning()
+            failure = FloatingLyricsHost.lastError()
+            if (enabled == running) return@LaunchedEffect
+            delay(250)
+        }
+    }
+
+    ListSection("悬浮歌词") {
+        ListSectionItem(
+            title = "悬浮窗歌词",
+            detail = when {
+                !granted -> "需要「显示在其他应用上层」权限，点一下去授权"
+                enabled && running -> "已开启，跟随本应用的播放显示"
+                enabled -> failure ?: "已开启但浮层没在运行，点一下重新拉起，详情见运行日志"
+                else -> "在桌面或其他应用上显示当前歌词"
+            },
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { value ->
+                        if (!value) {
+                            state.setFloatingLyricsEnabled(false)
+                            FloatingLyricsHost.stop()
+                        } else if (FloatingLyricsHost.start()) {
+                            state.setFloatingLyricsEnabled(true)
+                        } else {
+                            FloatingLyricsHost.openOverlayPermissionSettings()
+                        }
+                    },
+                )
+            },
+            onClick = {
+                if (enabled) {
+                    state.setFloatingLyricsEnabled(false)
+                    FloatingLyricsHost.stop()
+                } else if (FloatingLyricsHost.start()) {
+                    state.setFloatingLyricsEnabled(true)
+                } else {
+                    FloatingLyricsHost.openOverlayPermissionSettings()
+                }
+            },
+        )
+        ListSectionItem(
+            title = "样式与位置",
+            detail = "字号、颜色、底板、行数与对齐",
+            icon = Icons.Rounded.Style,
+            trailing = { ListSectionValue("编辑") },
+            onClick = { state.openFloatingLyricsStyle() },
+        )
+    }
+}
+
 /** 存储占用分组：四条数字 + 一行清理动作。 */
 @Composable
 private fun StorageGroup(
@@ -353,14 +439,13 @@ private fun StorageGroup(
     onClearImages: () -> Unit,
 ) {
     ListSection("存储占用") {
-        storage.usages.forEachIndexed { index, usage ->
-            if (index > 0) ListSectionDivider()
-            UsageItem(usage = usage)
+        // 每行的分隔线跟着行自己画：这一组没有图标，线头对齐内边距而不是图标缩进。
+        storage.usages.forEach { usage ->
+            UsageItem(usage = usage, divider = true)
         }
 
         storage.message?.let { message ->
-            ListSectionDivider()
-            ListSectionContent {
+            ListSectionContent(divider = true) {
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
@@ -369,32 +454,28 @@ private fun StorageGroup(
             }
         }
 
-        ListSectionDivider()
-        ListSectionContent {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilledTonalButton(onClick = onClearAll, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("清理歌词与封面", maxLines = 1)
-                }
-                OutlinedButton(onClick = onClearImages, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("只清封面", maxLines = 1)
-                }
-            }
+        ListSectionActions {
+            ListSectionButton(
+                text = "清理歌词与封面",
+                icon = Icons.Rounded.DeleteSweep,
+                onClick = onClearAll,
+            )
+            ListSectionButton(
+                text = "只清封面",
+                icon = Icons.Rounded.Image,
+                tonal = false,
+                onClick = onClearImages,
+            )
         }
     }
 }
 
 @Composable
-private fun UsageItem(usage: StorageUsage) {
+private fun UsageItem(usage: StorageUsage, divider: Boolean) {
     ListSectionItem(
         title = usage.label,
         detail = usage.detail.takeIf { it.isNotBlank() },
+        divider = divider,
         trailing = { ListSectionValue(formatBytes(usage.bytes)) },
     )
 }
@@ -405,6 +486,7 @@ private fun PathItem(
     title: String,
     path: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    divider: Boolean,
     onCopy: () -> Unit,
 ) {
     ListSectionItem(
@@ -412,6 +494,7 @@ private fun PathItem(
         detail = path.ifBlank { "—" },
         monospaceDetail = true,
         icon = icon,
+        divider = divider,
         trailing = {
             IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
                 Icon(
@@ -454,17 +537,13 @@ private fun AppearanceGroup(
                     ColorSource.System -> Icons.Rounded.ColorLens
                     ColorSource.Preset -> Icons.Rounded.Style
                 },
+                divider = true,
                 trailing = { SelectedMark(selected = appearance.colorSource == source) },
                 onClick = { onSelectSource(source) },
             )
-            if (index < ColorSource.entries.lastIndex) {
-                ListSectionDivider()
-            }
         }
 
-        ListSectionDivider()
-
-        ListSectionContent {
+        ListSectionContent(divider = true) {
             Text(
                 text = "预制调色板",
                 style = MaterialTheme.typography.bodyLarge,
@@ -482,19 +561,15 @@ private fun AppearanceGroup(
             }
         }
 
-        ListSectionDivider()
-
         BackdropStyle.entries.forEachIndexed { index, style ->
             ListSectionItem(
                 title = style.label,
                 detail = style.detail,
                 icon = Icons.Rounded.BlurOn,
+                divider = index < BackdropStyle.entries.lastIndex,
                 trailing = { SelectedMark(selected = appearance.backdrop == style) },
                 onClick = { onSelectBackdrop(style) },
             )
-            if (index < BackdropStyle.entries.lastIndex) {
-                ListSectionDivider()
-            }
         }
     }
 }
@@ -589,30 +664,31 @@ private fun WebDavGroup(
             detail = config.normalizedUrl.ifBlank { "未设置" },
             monospaceDetail = true,
             icon = Icons.Rounded.Dns,
+            divider = true,
             trailing = { ListSectionValue("编辑") },
             onClick = { onEdit(WebDavField.Server) },
         )
-        ListSectionDivider()
         ListSectionItem(
             title = "用户名",
             detail = config.userName.ifBlank { "匿名访问" },
             icon = Icons.Rounded.Person,
+            divider = true,
             trailing = { ListSectionValue("编辑") },
             onClick = { onEdit(WebDavField.User) },
         )
-        ListSectionDivider()
         ListSectionItem(
             title = "密码",
             detail = if (config.password.isBlank()) "未设置" else "已保存",
             icon = Icons.Rounded.Lock,
+            divider = true,
             trailing = { ListSectionValue("编辑") },
             onClick = { onEdit(WebDavField.Password) },
         )
-        ListSectionDivider()
         ListSectionItem(
             title = "测试连接",
             detail = "验证地址与凭据是否可用",
             icon = Icons.Rounded.CloudSync,
+            divider = true,
             trailing = {
                 if (sync.testing) {
                     CircularProgressIndicator(
@@ -626,15 +702,6 @@ private fun WebDavGroup(
             },
             onClick = onTest,
         )
-        ListSectionDivider()
-        ListSectionContent {
-            Text(
-                text = "密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        ListSectionDivider()
         ListSectionItem(
             title = "立即同步",
             detail = "歌单与收听统计双向合并，合并结果写回远端",

@@ -3,14 +3,12 @@ package dev.follow.music.ui.player
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
@@ -39,6 +38,7 @@ import dev.follow.music.core.ArtistNames
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 歌词搜索面板。
@@ -54,6 +54,9 @@ fun LyricSearchSheet(state: FollowAppState) {
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    // 面板本身仍铺到底，内容限宽居中
+    val window = LocalWindowSize.current
+
     ModalBottomSheet(
         onDismissRequest = { state.closeLyricSearch() },
         sheetState = sheetState,
@@ -61,11 +64,11 @@ fun LyricSearchSheet(state: FollowAppState) {
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
         ) {
             Text(
                 text = "更换歌词来源",

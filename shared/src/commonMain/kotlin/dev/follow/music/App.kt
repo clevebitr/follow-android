@@ -1,6 +1,5 @@
 package dev.follow.music
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,9 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,15 +30,14 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -63,7 +59,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -89,6 +85,7 @@ import dev.follow.music.ui.components.MiniQueueMaxRows
 import dev.follow.music.ui.components.NoticeBar
 import dev.follow.music.ui.components.QueueList
 import dev.follow.music.ui.components.SheetQueueMaxRows
+import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistNameDialog
@@ -106,8 +103,8 @@ import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
 import dev.follow.music.ui.trends.TrendsScreen
+import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.ui.theme.CapsuleShape
-import dev.follow.music.ui.theme.DefaultSeedColor
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.FollowRadius
@@ -185,6 +182,13 @@ fun App(
         if (state.screen is Screen.Settings) state.refreshStorage()
     }
 
+    // 上次开着悬浮歌词、权限还在，就随应用启动恢复；权限被收回时保持关闭状态。
+    LaunchedEffect(Unit) {
+        if (state.floatingLyrics.enabled && FloatingLyricsHost.overlayPermissionGranted()) {
+            FloatingLyricsHost.start()
+        }
+    }
+
     val overlayVisible = state.search.visible || state.edit.visible ||
         state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
 
@@ -206,59 +210,65 @@ fun App(
             LocalArtworkPalette provides palette,
             LocalWindowSize provides window,
         ) {
-            // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
-            // 动画不会被重新组合的整屏内容吃掉。
-            MainShell(
-                state = state,
-                playback = playback,
-                hasNowPlaying = track != null,
-                onBarsHeightChanged = { height -> bottomBarsHeight = height },
-                title = track?.title ?: playback.title,
-                artist = track?.artist ?: playback.artist,
-                coverUrl = track?.coverUrl ?: playback.coverUrl,
-            ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
-
-            // 播放页从底部长出、整屏缩回底部：位移给满高度，收起动作才看得出来。
-            AnimatedVisibility(
-                visible = state.screen is Screen.Player,
-                enter = slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f),
-                    initialOffsetY = { fullHeight -> fullHeight },
-                ) + fadeIn(tween(durationMillis = 180)),
-                exit = slideOutVertically(
-                    animationSpec = spring(
-                        dampingRatio = 0.92f,
-                        stiffness = 420f,
-                    ),
-                    targetOffsetY = { fullHeight -> fullHeight },
-                ) + fadeOut(tween(durationMillis = 200)),
-                label = "player",
-            ) {
-                PlayerScreen(state = state)
-            }
-
-            QueueSheet(state = state, playback = playback)
-
-            LyricSearchSheet(state = state)
-            MetadataMatchSheet(match = state.match, state = state)
-            TrackEditDialog(edit = state.edit, state = state)
-            LyricOffsetSheet(state = state)
-            PlaylistPickerSheet(dialog = state.playlistDialog, state = state)
-            PlaylistNameDialog(
-                dialog = state.playlistDialog,
-                onNameChange = state::updatePlaylistName,
-                onConfirm = state::savePlaylistName,
-                onDismiss = state::closePlaylistDialog,
-            )
-
-            // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
-            NoticeBar(
-                message = notice,
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
-            )
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
+                // 动画不会被重新组合的整屏内容吃掉。
+                MainShell(
+                    state = state,
+                    playback = playback,
+                    hasNowPlaying = track != null,
+                    onBarsHeightChanged = { height -> bottomBarsHeight = height },
+                    title = track?.title ?: playback.title,
+                    artist = track?.displayArtist ?: playback.artist,
+                    coverUrl = track?.coverUrl ?: playback.coverUrl,
+                ) { screen -> TabContent(state = state, screen = screen, playback = playback) }
+    
+                // 播放页从底部长出、整屏缩回底部：位移给满高度，收起动作才看得出来。
+                AnimatedVisibility(
+                    visible = state.screen is Screen.Player,
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f),
+                        initialOffsetY = { fullHeight -> fullHeight },
+                    ) + fadeIn(tween(durationMillis = 180)),
+                    exit = slideOutVertically(
+                        animationSpec = spring(
+                            dampingRatio = 0.92f,
+                            stiffness = 420f,
+                        ),
+                        targetOffsetY = { fullHeight -> fullHeight },
+                    ) + fadeOut(tween(durationMillis = 200)),
+                    label = "player",
+                ) {
+                    PlayerScreen(state = state)
+                }
+    
+                QueueSheet(state = state, playback = playback)
+    
+                LyricSearchSheet(state = state)
+                MetadataMatchSheet(match = state.match, state = state)
+                TrackEditDialog(edit = state.edit, state = state)
+                LyricOffsetSheet(state = state)
+                PlaylistPickerSheet(dialog = state.playlistDialog, state = state)
+                PlaylistNameDialog(
+                    dialog = state.playlistDialog,
+                    onNameChange = state::updatePlaylistName,
+                    onConfirm = state::savePlaylistName,
+                    onDismiss = state::closePlaylistDialog,
+                )
+    
+                // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
+                NoticeBar(
+                    message = notice,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
+                )
+            }
         }
     }
 }
@@ -275,6 +285,7 @@ private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val current = state.trackById(playback.trackId)
+    val window = LocalWindowSize.current
 
     ModalBottomSheet(
         onDismissRequest = { state.closeQueuePanel() },
@@ -282,10 +293,12 @@ private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
     ) {
+        // 面板本身仍铺到底，内容限宽居中
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
-    val window = LocalWindowSize.current
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
         ) {
@@ -296,15 +309,13 @@ private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
                 TextButton(onClick = { state.closeQueuePanel() }) { Text("完成") }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = window.sheetListMaxHeight)
                     .verticalScroll(rememberScrollState()),
             ) {
                 QueueList(
@@ -365,6 +376,8 @@ private fun TabContent(
 
         Screen.Settings -> SettingsScreen(state = state, storage = state.storage)
 
+        Screen.FloatingLyrics -> FloatingLyricsStyleScreen(state = state)
+
         // 播放页是全屏页，不会走分区容器，这里只是补全穷举。
         Screen.Player -> PlayerScreen(state = state)
     }
@@ -390,6 +403,9 @@ private fun MainShell(
 ) {
     // 播放页是全屏页：过渡期间旧内容要停在原分区，导航高亮也不能跟着跳到播放页。
     val activeScreen = if (state.screen is Screen.Player) state.lastTabScreen else state.screen
+    // 限宽顺序不能反：widthIn 必须在 fillMaxWidth 之前
+    // agents see: .agents/memories/codes/ui-App.md#平板限宽与断点
+    val window = LocalWindowSize.current
 
     // 留白按底部两条控件的实测高度给：迷你播放条收起时不应继续占着它的位置。
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -403,13 +419,14 @@ private fun MainShell(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-    // 限宽顺序不能反：widthIn 必须在 fillMaxWidth 之前
-    // agents see: .agents/memories/codes/ui-App.md#平板限宽与断点
-    val window = LocalWindowSize.current
                 .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
+            // 反过来写时最小约束已被撑满，宽度收不回来。
             Box(
                 modifier = Modifier
+                    .widthIn(max = window.contentMaxWidth)
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
@@ -420,13 +437,9 @@ private fun MainShell(
                 // 禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
                 val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
-            contentAlignment = Alignment.TopCenter,
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
-            // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
-            // 反过来写时最小约束已被撑满，宽度收不回来。
 
                 // 页面已经在组合里，滑动的成本只是平移与缩放，不会重新组合整屏。
-                    .widthIn(max = window.contentMaxWidth)
                 LaunchedEffect(targetIndex) {
                     if (tabPager.currentPage != targetIndex) {
                         tabPager.animateScrollToPage(
@@ -459,6 +472,7 @@ private fun MainShell(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedVisibility(
                     // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
@@ -472,7 +486,6 @@ private fun MainShell(
                         artist = artist,
                         coverUrl = coverUrl,
                         queueOpen = state.queuePanel == QueuePanel.Mini,
-                horizontalAlignment = Alignment.CenterHorizontally,
                         onOpen = { state.navigateTo(Screen.Player) },
                         onToggle = { Playback.controller.togglePlayPause() },
                         onToggleQueue = {
@@ -539,6 +552,8 @@ private fun MiniPlayer(
     onOpenFullQueue: () -> Unit,
     queueContent: @Composable () -> Unit,
 ) {
+    val window = LocalWindowSize.current
+
     // 折叠时是一条胶囊，展开时同一块矩形长高：圆角不变，形状自然从胶囊变成圆角面板。
     val height by animateDpAsState(
         targetValue = if (queueOpen) MiniPlayerExpandedHeight else MiniPlayerCollapsedHeight,
@@ -551,10 +566,12 @@ private fun MiniPlayer(
         onClick = onOpen,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = shape,
+        // 一圈极淡的描边：进度高亮铺满整块时，靠它把胶囊从模糊封面上收出来，
+        // 与导航栏共用同一套 outlineVariant，不做第二套色。
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
         shadowElevation = if (queueOpen) 6.dp else 2.dp,
-    val window = LocalWindowSize.current
-
         modifier = Modifier
+            .widthIn(max = window.barsMaxWidth)
             .fillMaxWidth()
             .height(height)
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
@@ -566,12 +583,8 @@ private fun MiniPlayer(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
                 modifier = Modifier
                     .matchParentSize()
-        // 一圈极淡的描边：进度高亮铺满整块时，靠它把胶囊从模糊封面上收出来，
-        // 与导航栏共用同一套 outlineVariant，不做第二套色。
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
                     .clip(shape),
             )
-            .widthIn(max = window.barsMaxWidth)
 
             Column {
                 // 折叠行：高度固定，展开时上半部分保持原样。
@@ -695,6 +708,9 @@ private val MiniPlayerExpandedHeight: Dp = 320.dp
 /** 胶囊圆角：折叠时自动夹成半圆，展开后就是普通圆角面板。 */
 private val MiniPlayerCorner: Dp = 32.dp
 
+/** 胶囊描边的不透明度：够看出边界，又不至于在封面上画出一条实线。 */
+private const val CapsuleBorderAlpha = 0.38f
+
 /**
  * 悬浮胶囊导航。
  *
@@ -708,20 +724,19 @@ private fun FloatingNavBar(
 ) {
     val items = listOf(
         NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
-/** 胶囊描边的不透明度：够看出边界，又不至于在封面上画出一条实线。 */
-private const val CapsuleBorderAlpha = 0.38f
-
         NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
         NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
         NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
     )
     val currentIndex = tabIndexOf(current)
+    val window = LocalWindowSize.current
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = CapsuleShape,
         shadowElevation = 2.dp,
         modifier = Modifier
+            .widthIn(max = window.barsMaxWidth)
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
@@ -729,14 +744,12 @@ private const val CapsuleBorderAlpha = 0.38f
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-    val window = LocalWindowSize.current
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, entry ->
                 NavItem(
                     entry = entry,
-            .widthIn(max = window.barsMaxWidth)
                     selected = index == currentIndex,
                     onClick = { onSelect(entry.screen) },
                     modifier = Modifier.weight(1f),

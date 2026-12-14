@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16 实时活动：用于把播放进度捉升为状态栏胶囊。旧系统忽略。 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 悬浮歌词：画在其他应用之上，并以前台服务维持窗口。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:name=".FollowApplication"
@@ -50,6 +53,15 @@
                 <data android:host="bili2233.cn" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="dev.follow.music.overlay.FloatingLyricsService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating lyrics overlay" />
+        </service>
 
         <service
             android:name=".playback.FollowPlaybackService"
