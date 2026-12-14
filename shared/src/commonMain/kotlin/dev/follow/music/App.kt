@@ -14,7 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -284,6 +285,7 @@ private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+    val window = LocalWindowSize.current
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
         ) {
@@ -294,6 +296,8 @@ private fun QueueSheet(state: FollowAppState, playback: PlaybackState) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 TextButton(onClick = { state.closeQueuePanel() }) { Text("完成") }
             }
 
@@ -399,6 +403,9 @@ private fun MainShell(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+    // 限宽顺序不能反：widthIn 必须在 fillMaxWidth 之前
+    // agents see: .agents/memories/codes/ui-App.md#平板限宽与断点
+    val window = LocalWindowSize.current
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
@@ -413,9 +420,13 @@ private fun MainShell(
                 // 禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
                 val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
+            contentAlignment = Alignment.TopCenter,
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
+            // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
+            // 反过来写时最小约束已被撑满，宽度收不回来。
 
                 // 页面已经在组合里，滑动的成本只是平移与缩放，不会重新组合整屏。
+                    .widthIn(max = window.contentMaxWidth)
                 LaunchedEffect(targetIndex) {
                     if (tabPager.currentPage != targetIndex) {
                         tabPager.animateScrollToPage(
@@ -461,6 +472,7 @@ private fun MainShell(
                         artist = artist,
                         coverUrl = coverUrl,
                         queueOpen = state.queuePanel == QueuePanel.Mini,
+                horizontalAlignment = Alignment.CenterHorizontally,
                         onOpen = { state.navigateTo(Screen.Player) },
                         onToggle = { Playback.controller.togglePlayPause() },
                         onToggleQueue = {
@@ -540,6 +552,8 @@ private fun MiniPlayer(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = shape,
         shadowElevation = if (queueOpen) 6.dp else 2.dp,
+    val window = LocalWindowSize.current
+
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
@@ -552,8 +566,12 @@ private fun MiniPlayer(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
                 modifier = Modifier
                     .matchParentSize()
+        // 一圈极淡的描边：进度高亮铺满整块时，靠它把胶囊从模糊封面上收出来，
+        // 与导航栏共用同一套 outlineVariant，不做第二套色。
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
                     .clip(shape),
             )
+            .widthIn(max = window.barsMaxWidth)
 
             Column {
                 // 折叠行：高度固定，展开时上半部分保持原样。
@@ -690,6 +708,9 @@ private fun FloatingNavBar(
 ) {
     val items = listOf(
         NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
+/** 胶囊描边的不透明度：够看出边界，又不至于在封面上画出一条实线。 */
+private const val CapsuleBorderAlpha = 0.38f
+
         NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
         NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
         NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
@@ -708,12 +729,14 @@ private fun FloatingNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+    val window = LocalWindowSize.current
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, entry ->
                 NavItem(
                     entry = entry,
+            .widthIn(max = window.barsMaxWidth)
                     selected = index == currentIndex,
                     onClick = { onSelect(entry.screen) },
                     modifier = Modifier.weight(1f),

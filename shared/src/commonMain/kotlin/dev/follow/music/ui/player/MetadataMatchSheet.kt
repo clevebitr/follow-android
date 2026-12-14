@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,6 +79,8 @@ fun MetadataMatchSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
             )
 
             Spacer(Modifier.height(12.dp))
@@ -116,7 +119,7 @@ fun MetadataMatchSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(380.dp),
+                    .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(match.results) { candidate ->

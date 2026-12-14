@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -105,6 +107,7 @@ import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import kotlinx.coroutines.launch
 
@@ -140,6 +143,7 @@ fun PlayerScreen(
     val pagerState = rememberPagerState(pageCount = { PlayerTab.entries.size })
     val scope = rememberCoroutineScope()
     val currentTab = PlayerTab.entries[pagerState.currentPage]
+    val window = LocalWindowSize.current
 
     val durationMs = playback.durationMs
     val lyricOffset = track?.lyricOffsetMs ?: 0L
@@ -155,8 +159,13 @@ fun PlayerScreen(
             coverUrl = track?.coverUrl ?: playback.coverUrl,
             modifier = modifier,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            // 播放页各块都在这一列里限宽居中：手机宽度下上限大于可用宽度，等于没加。
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Row(
+                        .widthIn(max = window.contentMaxWidth)
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
@@ -192,6 +201,7 @@ fun PlayerScreen(
 
                 HorizontalPager(
                     state = pagerState,
+                        .widthIn(max = window.contentMaxWidth)
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -205,6 +215,7 @@ fun PlayerScreen(
                         when (PlayerTab.entries[page]) {
                             PlayerTab.Lyrics -> Box(
                                 modifier = Modifier
+                                    .widthIn(max = window.playerMaxWidth)
                                     .fillMaxSize()
                                     // 上下边缘做 alpha 渐隐：用离屏合成把内容擦到透明，
                                     // 而不是盖一层背景色——盖色在亮色封面上会变成一道深色方框。
@@ -250,7 +261,11 @@ fun PlayerScreen(
                                 )
                             }
 
-                            PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
+                            PlayerTab.Info -> TrackInfoPanel(
+                                state = state,
+                                track = track,
+                                maxWidth = window.playerMaxWidth,
+                            )
                         }
                     }
                 }
@@ -259,10 +274,12 @@ fun PlayerScreen(
                     PlaybackErrorBanner(
                         message = message,
                         onRetry = track?.let { current -> { state.play(current, restart = true) } },
+                        modifier = Modifier.widthIn(max = window.playerMaxWidth),
                     )
                 }
 
                 Controls(
+                    modifier = Modifier.widthIn(max = window.playerMaxWidth),
                     track = track,
                     isPlaying = playback.isPlaying,
                     isBuffering = playback.isBuffering,
@@ -392,21 +409,25 @@ private fun TrackInfoPanel(
     state: FollowAppState,
     track: Track?,
 ) {
+    maxWidth: Dp,
     val cardColors = Color.White.copy(alpha = 0.10f)
     val cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .widthIn(max = maxWidth)
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
 
         CoverArt(
+        // 封面按比例取宽，但给一个绝对上限：宽屏上封面不该跟着列宽长成半屏。
             url = track?.coverUrl,
             modifier = Modifier
                 .fillMaxWidth(0.82f)
+                .widthIn(max = 400.dp)
                 .aspectRatio(1f),
             cornerRadius = FollowRadius.largeIncreased,
         )

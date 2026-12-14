@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -63,6 +64,8 @@ fun LyricSearchSheet(state: FollowAppState) {
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
         ) {
             Text(
                 text = "更换歌词来源",
@@ -106,7 +109,8 @@ fun LyricSearchSheet(state: FollowAppState) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(360.dp),
+                    // 结果列表高度跟着窗口走：矮窗口不顶破面板，高窗口不空出一截。
+                    .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(search.results) { candidate ->

@@ -95,7 +95,6 @@ import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowTopBarState
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.formatDuration
-import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.rememberFollowTopBarState
@@ -252,7 +251,7 @@ private fun TracksPage(
 
         if (gridMode) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
+                columns = GridCells.Adaptive(minSize = window.libraryTileMinSize),
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(topBar.nestedScrollConnection),
@@ -359,11 +358,6 @@ private fun LibraryHeaderBlock(
     tracks: List<Track>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FollowSectionCaption(
-            text = "把正在听什么摆到屏幕上",
-            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-        )
-
         ImportPanel(
             value = state.input,
             onValueChange = { state.input = it },

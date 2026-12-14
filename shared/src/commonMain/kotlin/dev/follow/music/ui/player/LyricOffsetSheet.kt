@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
@@ -91,6 +92,8 @@ fun LyricOffsetSheet(state: FollowAppState) {
                 .imePadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
         ) {
             Text(
                 text = "歌词偏移",

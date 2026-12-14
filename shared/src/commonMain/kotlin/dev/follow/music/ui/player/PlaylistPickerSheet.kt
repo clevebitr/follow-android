@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +62,8 @@ fun PlaylistPickerSheet(
                 .padding(bottom = 24.dp),
         ) {
             Text(
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 text = "加入歌单",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -86,7 +89,7 @@ fun PlaylistPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp),
+                    .heightIn(min = 200.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(playlists, key = { it.id }) { playlist ->
