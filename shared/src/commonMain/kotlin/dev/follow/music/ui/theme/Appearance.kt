@@ -50,7 +50,7 @@ enum class PresetPalette(val label: String, val seedArgb: Long) {
 @Serializable
 enum class BackdropStyle(val label: String, val detail: String) {
     Static("静态模糊", "封面放大模糊后铺满整页"),
-    Fluid("动态流体", "封面取色的流动模糊背景，开启后更吃 GPU"),
+    Fluid("动态流体", "不用封面图，直接铺一层封面取色的流动色场"),
     ;
 
     companion object {
