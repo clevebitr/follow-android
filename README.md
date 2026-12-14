@@ -22,7 +22,7 @@ Kotlin Multiplatform + Compose Multiplatform。业务与界面全部位于 `comm
 Android 能力（Media3 播放、文件、取色、HTTP 引擎）在 `androidMain` 以 expect/actual 实现，
 当前只启用 Android 目标。
 
-工具链：Gradle 9.9.4 / AGP 9.5.3 / Kotlin 2.4.21 / Compose Multiplatform 1.13.0，
+工具链：Gradle 9.9.4 / AGP 9.4.0 / Kotlin 2.4.21 / Compose Multiplatform 1.13.0，
 compileSdk 37.2、minSdk 26、targetSdk 37，JDK 17 以上。
 
 ## 构建

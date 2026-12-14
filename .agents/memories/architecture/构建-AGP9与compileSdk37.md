@@ -13,4 +13,6 @@
   `MaterialTheme(motionScheme = ...)` 不可用，弹簧令牌只能自行持有。
 - 本机原本没有 JDK 与 Android SDK，且 github.com 直连不通：
   JDK 取自 tuna 的 Adoptium 镜像，Gradle 取自腾讯镜像，Android SDK 与 platform 37.2 走 dl.google.com。
-- 版本矩阵：Gradle 9.9.4 / AGP 9.5.3 / Kotlin 2.4.21 / CMP 1.13.0 / compileSdk 37.2 / minSdk 26。
+- 版本矩阵：Gradle 9.9.4 / AGP 9.4.0 / Kotlin 2.4.21 / CMP 1.13.0 / compileSdk 37.2 / minSdk 26。
+- AGP 版本的上限由 Android Studio 决定：Studio 最高只接受 9.4.0，升到 9.5.3 时同步直接报错。
+  实测 9.4.0 能正常编译 compileSdk 37.2 的工程，升级前先确认 Studio 支持。
