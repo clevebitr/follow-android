@@ -143,7 +143,11 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 类型：M3 的 15 个基线角色与 15 个 emphasized 角色，emphasized 只改字重与字距。
 - 圆角：十档标度，嵌套容器的内圆角等于外圆角减内边距。
 - 动效：expressive 弹簧令牌（spatial 允许回弹，effects 阻尼恒为 1）。
-- 配色：封面取色作为种子，经 Material Color Utilities 的 TonalSpot 生成整套深色板。
+- 配色：三套来源可选——封面取色（Material Color Utilities 的 TonalSpot 现算）、
+  系统取色（Android 12 起的 `dynamicDarkColorScheme`）、五组预制调色板；
+  低版本没有系统取色时自动回落到封面取色，设置存 `appearance.json`。
+- 背景：`FollowBackdrop` 统一出图，静态模糊已实现，`BackdropStyle.Fluid`
+  是给封面取色的流动模糊留的位置；取样压到 480px、模糊走 GPU 的 RenderEffect。
 
 ### 关键约定
 
