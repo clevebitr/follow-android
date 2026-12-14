@@ -34,6 +34,7 @@ shared/src/commonMain/kotlin/dev/follow/music/
   ui/home                       导入与曲库
   ui/player                     播放页与歌词搜索面板
   ui/lyrics                     逐字歌词排版与绘制
+  ui/preview                    @Preview 样本：歌词三种行型、通用组件、设计令牌
   ui/stats                      统计组件墙
   ui/state                      FollowAppState：界面状态中枢
 shared/src/androidMain/kotlin/dev/follow/music/
@@ -77,6 +78,15 @@ shared/src/androidMain/kotlin/dev/follow/music/
 
 视觉规则见 `ui/lyrics/LyricStyle.kt`：当前行不透明、非当前行按距离衰减到 0.44/0.24 并轻微模糊、
 非当前行缩小到 0.965、换行时整体弹簧上移，当前行稳定停在视口上部约三分之一处。
+
+### 预览
+
+- `ui/preview` 下的组合只用于 Android Studio 的 Compose 预览，运行时不引用：
+  歌词三种行型（逐字、折行、行级）、通用组件样本与类型/配色令牌各一屏。
+- 预览组合不得触碰 `Playback.controller`、`AppContextHolder` 这类平台单例：
+  预览渲染不创建 Application，走到那些单例会直接失败。
+- `@Preview` 注解来自 `compose.components.uiToolingPreview`，渲染工具由 app 模块的
+  debug 依赖提供；预览入口写成公开无参函数，与 Studio 模板一致。
 
 ### 设计系统
 

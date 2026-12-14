@@ -42,6 +42,9 @@ FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.mus
 
 `local.properties` 中的 `sdk.dir` 需指向本机 SDK。
 
+调整界面对可打开 `shared/.../ui/preview` 下的 Compose 预览，
+其中备有歌词三种行型、通用组件与类型/配色令牌的样本。
+
 ## 代码结构
 
 - `androidApp/`：Activity、清单、图标与主题资源

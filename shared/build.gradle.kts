@@ -31,6 +31,8 @@ kotlin {
             implementation(compose.materialIconsExtended)
             implementation(compose.ui)
             implementation(compose.components.resources)
+            // 仅提供 @Preview 注解，渲染工具由 app 模块的 debug 依赖提供。
+            implementation(compose.components.uiToolingPreview)
 
             implementation(libs.androidx.lifecycle.runtime.compose)
             implementation(libs.androidx.lifecycle.viewmodel.compose)

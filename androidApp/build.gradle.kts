@@ -57,4 +57,7 @@ dependencies {
 
     implementation(compose.runtime)
     implementation(compose.ui)
+
+    // Android Studio 的 Compose 预览渲染倚赖这部分工具，只在 debug 变体引入。
+    debugImplementation(compose.uiTooling)
 }
