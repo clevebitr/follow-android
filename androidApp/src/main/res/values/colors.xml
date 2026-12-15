@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#101014</color>
+    <!-- 自适应图标背景的中间灰；不随主题走的兜底常量。 -->
+    <color name="ic_launcher_background">#151518</color>
 </resources>
