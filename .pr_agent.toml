@@ -1,0 +1,22 @@
+# PR-Agent 评审配置：使用 OpenRouter 免费模型路由，按项目约定输出中文评审。
+[config]
+model = "openrouter/free"
+fallback_models = []
+response_language = "zh-CN"
+
+[pr_reviewer]
+num_max_findings = 5
+require_tests_review = true
+require_security_review = true
+extra_instructions = """
+项目是 Kotlin Multiplatform + Compose Multiplatform 的 Android 音乐播放器，
+业务与界面大多在 shared/src/commonMain，Android 能力在 androidMain。
+评审要求：
+- 优先报告可复现的行为缺陷、生命周期与并发问题、性能回退、数据丢失和权限安全问题。
+- 关注 commonMain 变更对 Android 目标的兼容性，注意播放状态、曲库落盘与同步逻辑的一致性。
+- 检查新增行为是否附带或更新单元测试，指出缺失的边界用例。
+- 用中文输出；只保留确定性高、可操作的问题，合并重复项，不报纯风格偏好。
+"""
+
+[ignore]
+glob = ["**/build/**", "**/.gradle/**", "**/.kotlin/**", "docs/screenshots/**"]

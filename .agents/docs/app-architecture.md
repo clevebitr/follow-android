@@ -261,9 +261,13 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 ### 构建与发布
 
-- CI 在推 `v*` 标签时用标签里的版本号构建：`-PfollowVersionName` / `-PfollowVersionCode`
-  覆盖 Gradle 默认值，versionCode 按 `major*10000 + minor*100 + patch` 换算。
-- 推到 main 只跑测试与 debug 打包，不打标签；发布只走标签，历史里不会堆满自动标签。
+- CI 发布只由标签触发，并用标签里的版本号覆盖 Gradle 默认值：
+  `-PfollowVersionName` / `-PfollowVersionCode`，versionCode 按
+  `major*10000 + minor*100 + patch` 换算。
+- `vX.Y.Z` 与 `vX.Y.Z-r` 走正式版流程，只出 release 签名包；`vX.Y.Z-d` 走调试版流程，
+  只出 debug 包并发布为 prerelease；已存在 Release 的标签跳过构建。
+- 单元测试拆在独立流程，只在 PR、main 与手动触发时运行；完整流程与缓存策略见
+  [ci-pipeline.md](ci-pipeline.md)。
 - 发布签名从仓库 Secrets 还原（`FOLLOW_KEYSTORE_BASE64` / `FOLLOW_KEYSTORE_PASSWORD`），
   缺任一项时产物退化为未签名并在日志里给出告警。
 

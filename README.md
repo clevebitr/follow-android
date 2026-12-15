@@ -113,8 +113,15 @@ FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.mus
 
 `local.properties` 中的 `sdk.dir` 需指向本机 SDK。
 
-发布走标签：推送形如 `v1.1.0` 的标签后，CI 用标签里的版本号（`-PfollowVersionName` 注入）
-构建签名包并发布到该标签的 Release；推到 main 只跑测试与 debug 打包。
+发布走标签：`vX.Y.Z` 或 `vX.Y.Z-r` 触发正式版流程，只构建签名包；`vX.Y.Z-d`
+触发调试版流程，只构建 debug 包并发布为 prerelease。已存在 Release 的标签不会重复构建。
+标签里的版本号由 CI 注入（`-PfollowVersionName` / `-PfollowVersionCode`），
+Release 说明由提交记录自动生成，并附带按开发者汇总的贡献度与变更清单。
+
+单元测试独立在 `test` 流程中运行（PR、main 与手动触发），不随标签发布重复执行。
+AI 代码评审使用 PR-Agent + OpenRouter 免费模型，需要在仓库 Secrets 中配置
+`OPENROUTER_API_KEY`，未配置时自动跳过。完整流程、缓存滚动清理与所需 Secrets 见
+[.agents/docs/ci-pipeline.md](.agents/docs/ci-pipeline.md)。
 
 调整界面时可打开 `androidApp/src/debug/.../ui/preview` 下的 Compose 预览，
 其中备有歌词三种行型、通用组件与类型/配色令牌的样本。

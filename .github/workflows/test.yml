@@ -1,0 +1,41 @@
+name: test
+
+# 单元测试独立成流程：只在 PR、main 分支与手动触发时运行，标签发布流程不再重复跑测试。
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # 只有 main 分支负责写入缓存，PR 只读复用，避免并发写入产生重复缓存条目。
+      # cache-cleanup 在保存前清理 Gradle User Home 中的陈旧文件，控制单个缓存条目体积。
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-cleanup: on-success
+
+      - name: 接受 Android SDK 许可
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: 运行单元测试
+        run: ./gradlew :shared:testAndroidHostTest --console=plain
