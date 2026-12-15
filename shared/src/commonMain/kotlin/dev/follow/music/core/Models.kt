@@ -131,3 +131,18 @@ data class LyricQuery(
     val artist: String,
     val durationMs: Long,
 )
+
+/**
+ * 按艺人聚合的收听统计。
+ *
+ * 以归一化名字为键单独保存，不依赖曲目记录：删掉某首歌后累计时长与首次收听仍保留。
+ * 随曲库落盘，并进入 WebDAV 同步载荷。
+ */
+@Serializable
+data class ArtistStat(
+    val name: String,
+    val listenedMs: Long = 0L,
+    val playCount: Int = 0,
+    val firstListenedAtMs: Long = 0L,
+    val lastListenedAtMs: Long = 0L,
+)

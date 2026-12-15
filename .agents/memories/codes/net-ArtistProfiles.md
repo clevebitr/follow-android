@@ -1,10 +1,13 @@
 # 歌手资料的取用
 
-- 只有歌手名可用，没有网易云的歌手 id：先 `api/search/get/web?type=100` 拿候选，
+- 搜索结果里带着歌手 id，资料对象一并返回 `artistId`：艺术家详情页拿 id 直接拉专辑与歌曲，
+  已有 id 时走 `fetchById`（详情失败再退回按名字搜）。
+- 只有歌手名可用时（本地曲目）先 `api/search/get/web?type=100` 拿候选，
   按里名归一后相等优先，其次比别名，最后退回第一条（接口按相关度排序）。
 - 详情 `api/artist/head/info/get?id=` 给头像、别名、简介与作品数；
   详情失败不算整体失败，用搜索结果的 `picUrl` 与作品数顶替。
-- 简介是长文本，只在会话内按歌手名缓存，不落盘、不进同步载荷。
+- 简介是长文本，会话内按歌手名缓存；同时由 `RemoteCatalogStore` 落盘（`remote/artists/`
+  按 id、`remote/artist-names/` 按名字），七天过期，先用旧数据再后台刷新。
 
 # QQ 音乐只补头像
 

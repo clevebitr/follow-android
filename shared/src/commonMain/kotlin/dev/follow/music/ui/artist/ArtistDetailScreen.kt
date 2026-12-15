@@ -1,0 +1,531 @@
+package dev.follow.music.ui.artist
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.follow.music.core.ArtistAlbum
+import dev.follow.music.core.ArtistProfile
+import dev.follow.music.core.ArtistStat
+import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.RemoteSong
+import dev.follow.music.core.Track
+import dev.follow.music.core.formatDate
+import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.formatYear
+import dev.follow.music.core.imageUrlFor
+import dev.follow.music.core.matchLocalTrack
+import dev.follow.music.core.statFor
+import dev.follow.music.core.topListenTrackForArtist
+import dev.follow.music.platform.openBilibiliSearch
+import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.DetailEmptyCaption
+import dev.follow.music.ui.components.DetailFailureRow
+import dev.follow.music.ui.components.DetailLoadingRow
+import dev.follow.music.ui.components.DetailSectionTitle
+import dev.follow.music.ui.components.ExpandableDescription
+import dev.follow.music.ui.components.InfoCard
+import dev.follow.music.ui.components.MediaSheetAction
+import dev.follow.music.ui.components.MetricCell
+import dev.follow.music.ui.components.MetricRow
+import dev.follow.music.ui.components.RemoteMediaSheet
+import dev.follow.music.ui.components.RemoteSongRow
+import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
+
+// 详情页滚到底自动翻页、返回只收详情层
+// agents see: .agents/memories/codes/ui-ArtistDetail.md#详情层与分页
+/**
+ * 艺术家详情页：简介、专辑与歌曲。
+ *
+ * 以全屏模态层盖在当前界面之上，底部分区与播放页状态原样保留；
+ * 专辑横排滚到底自动翻页，歌曲列表滚动接近末尾时加载下一页。
+ */
+@Composable
+fun ArtistDetailScreen(
+    state: FollowAppState,
+    modifier: Modifier = Modifier,
+) {
+    val detail = state.artistDetail
+    val window = LocalWindowSize.current
+    val clipboard = LocalClipboardManager.current
+    var selectedSong by remember { mutableStateOf<RemoteSong?>(null) }
+
+    val localMatches = remember(detail.songs, state.library.tracks) {
+        detail.songs.associateWith { song -> matchLocalTrack(state.library.tracks, song) }
+    }
+    val artistName = detail.profile?.name?.takeIf { it.isNotBlank() } ?: detail.name
+    val artistStat = remember(state.library.artistStats, artistName) {
+        state.library.artistStats.statFor(artistName)
+    }
+    val topTrack = remember(state.library.tracks, artistName) {
+        topListenTrackForArtist(state.library.tracks, artistName)
+    }
+
+    val listState = rememberLazyListState()
+    val albumRowState = rememberLazyListState()
+
+    val nearSongEnd by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(nearSongEnd, detail.songsHasMore, detail.loadingMoreSongs, detail.songsFailure) {
+        if (nearSongEnd && detail.songsHasMore && !detail.loadingMoreSongs && detail.songsFailure == null) {
+            state.loadMoreArtistSongs()
+        }
+    }
+
+    val nearAlbumEnd by remember {
+        derivedStateOf {
+            val info = albumRowState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 2
+        }
+    }
+    LaunchedEffect(nearAlbumEnd, detail.albumsHasMore, detail.loadingMoreAlbums, detail.albumsFailure) {
+        if (nearAlbumEnd && detail.albumsHasMore && !detail.loadingMoreAlbums && detail.albumsFailure == null) {
+            state.loadMoreArtistAlbums()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        // 顶栏图标需要跟随主题前景色，不指定时在无外层 Surface 时会退成黑色。
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = window.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { state.popDetail() }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                }
+                Text(
+                    text = detail.name.ifBlank { "艺术家" },
+                    style = FollowTypeEmphasized.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+                IconButton(onClick = { state.refreshTopDetail() }, enabled = !detail.refreshing) {
+                    if (detail.refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                    }
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .widthIn(max = window.contentMaxWidth)
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "header") {
+                    ArtistHeader(detail.profile, detail.name, detail.profileLoading, detail.profileFailure) {
+                        state.refreshTopDetail()
+                    }
+                }
+
+                item(key = "stats") {
+                    ArtistStatsCard(artistStat = artistStat, topTrack = topTrack)
+                }
+
+                item(key = "albums") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        DetailSectionTitle("专辑")
+                        when {
+                            detail.albums.isNotEmpty() -> {
+                                LazyRow(
+                                    state = albumRowState,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(detail.albums, key = { it.id }) { album ->
+                                        AlbumCard(
+                                            album = album,
+                                            onClick = {
+                                                state.openAlbum(
+                                                    albumId = album.id,
+                                                    name = album.name,
+                                                    artist = album.artists.firstOrNull()?.name.orEmpty(),
+                                                )
+                                            },
+                                        )
+                                    }
+                                    if (detail.albumsHasMore || detail.albumsFailure != null) {
+                                        item(key = "albums-more") {
+                                            AlbumLoadMore(
+                                                loading = detail.loadingMoreAlbums,
+                                                label = if (detail.albumsFailure != null) "重试" else "加载更多",
+                                                onClick = { state.loadMoreArtistAlbums() },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            detail.albumsLoading -> DetailLoadingRow("正在拉取专辑")
+                            detail.albumsFailure != null -> DetailFailureRow(
+                                message = detail.albumsFailure,
+                                title = "专辑列表拉取失败",
+                                onRetry = { state.refreshTopDetail() },
+                            )
+
+                            else -> DetailEmptyCaption("暂无专辑")
+                        }
+                    }
+                }
+
+                item(key = "songs-title") {
+                    DetailSectionTitle(
+                        if (detail.songsTotal > 0) "歌曲 · ${detail.songsTotal} 首" else "歌曲",
+                    )
+                }
+
+                when {
+                    detail.songsLoading && detail.songs.isEmpty() -> item(key = "songs-loading") {
+                        DetailLoadingRow("正在拉取歌曲")
+                    }
+
+                    detail.songsFailure != null && detail.songs.isEmpty() -> item(key = "songs-failure") {
+                        DetailFailureRow(
+                            message = detail.songsFailure,
+                            title = "歌曲列表拉取失败",
+                            onRetry = { state.refreshTopDetail() },
+                        )
+                    }
+
+                    detail.songs.isEmpty() -> item(key = "songs-empty") {
+                        DetailEmptyCaption("暂无歌曲")
+                    }
+
+                    else -> {
+                        items(detail.songs, key = { it.id }) { song ->
+                            RemoteSongRow(
+                                song = song,
+                                localMatched = localMatches[song] != null,
+                                onClick = { selectedSong = song },
+                            )
+                        }
+                        if (detail.loadingMoreSongs) {
+                            item(key = "songs-more") { DetailLoadingRow("正在加载更多歌曲") }
+                        } else if (detail.songsFailure != null) {
+                            item(key = "songs-more-failure") {
+                                DetailFailureRow(
+                                    message = detail.songsFailure,
+                                    title = "加载更多失败",
+                                    onRetry = { state.loadMoreArtistSongs() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        selectedSong?.let { song ->
+            val matched = localMatches[song]
+            RemoteMediaSheet(
+                title = song.title,
+                subtitle = listOf(song.displayArtist, song.albumName)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
+                coverUrl = song.coverUrl,
+                localMatched = matched != null,
+                onPlayLocal = {
+                    state.playRemoteSong(song)
+                    selectedSong = null
+                },
+                onSearchOnBilibili = {
+                    openBilibiliSearch("${song.title} ${song.displayArtist}".trim())
+                    selectedSong = null
+                },
+                onCopyKeyword = {
+                    clipboard.setText(AnnotatedString("${song.title} ${song.displayArtist}".trim()))
+                    state.showNotice("已复制歌名与艺人")
+                    selectedSong = null
+                },
+                extraActions = listOfNotNull(
+                    song.albumName.takeIf { it.isNotBlank() }?.let { albumName ->
+                        MediaSheetAction(
+                            label = "查看专辑",
+                            icon = Icons.Rounded.Album,
+                            onClick = {
+                                selectedSong = null
+                                state.openAlbum(
+                                    albumId = song.albumId,
+                                    name = albumName,
+                                    artist = song.artists.firstOrNull()?.name.orEmpty(),
+                                )
+                            },
+                        )
+                    },
+                ),
+                onDismiss = { selectedSong = null },
+            )
+        }
+    }
+}
+
+/** 头部卡片：头像、名字、别名、作品数与可展开的简介。 */
+@Composable
+private fun ArtistHeader(
+    profile: ArtistProfile?,
+    fallbackName: String,
+    loading: Boolean,
+    failure: String?,
+    onRetry: () -> Unit,
+) {
+    when {
+        profile != null -> InfoCard(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtistAvatar(avatarUrl = profile.avatarUrl, name = profile.name.ifBlank { fallbackName })
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = profile.name.ifBlank { fallbackName },
+                        style = FollowTypeEmphasized.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (profile.alias.isNotBlank()) {
+                        Spacer(Modifier.size(2.dp))
+                        Text(
+                            text = profile.alias,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val counts = buildList {
+                        if (profile.albumCount > 0) add("${profile.albumCount} 张专辑")
+                        if (profile.musicCount > 0) add("${profile.musicCount} 首单曲")
+                    }
+                    if (counts.isNotEmpty()) {
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = counts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (profile.hasBrief) {
+                Spacer(Modifier.size(12.dp))
+                ExpandableDescription(text = profile.brief, collapsedLines = 6)
+            }
+        }
+
+        loading -> DetailLoadingRow("正在获取歌手资料")
+
+        failure != null -> DetailFailureRow(
+            message = failure,
+            title = "歌手资料拉取失败",
+            onRetry = onRetry,
+        )
+
+        else -> InfoCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = fallbackName,
+                style = FollowTypeEmphasized.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** 收听统计卡片：总时长、第一次收听日期与最常听的曲目。 */
+@Composable
+private fun ArtistStatsCard(artistStat: ArtistStat?, topTrack: Track?) {
+    InfoCard(title = "收听统计", modifier = Modifier.fillMaxWidth()) {
+        val listenedMs = artistStat?.listenedMs ?: 0L
+        val firstAt = artistStat?.firstListenedAtMs ?: 0L
+        MetricRow {
+            MetricCell(
+                value = formatListenDuration(listenedMs),
+                label = "收听总时长",
+                modifier = Modifier.weight(1f),
+            )
+            MetricCell(
+                value = "${artistStat?.playCount ?: 0} 次",
+                label = "播放次数",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.size(14.dp))
+        // 日期占满一行，避免在两个窄格里被截断年份或月份。
+        MetricCell(
+            value = if (firstAt > 0L) formatDate(firstAt) else "—",
+            label = if (firstAt > 0L) "第一次收听" else "还没有收听记录",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.size(10.dp))
+        MetricCell(
+            value = topTrack?.title ?: "—",
+            label = if (topTrack != null) "最常听的曲目 · 播放 ${topTrack.playCount} 次" else "最常听的曲目",
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ArtistAvatar(avatarUrl: String?, name: String) {
+    Box(
+        modifier = Modifier
+            .size(84.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (avatarUrl != null) {
+            AsyncImage(
+                model = imageUrlFor(avatarUrl, ImageThumbMedium),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = name.take(1).ifBlank { "—" },
+                style = FollowTypeEmphasized.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 横向专辑卡片：方形封面加名称、年份与曲目数。 */
+@Composable
+private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
+    // 圆角裁剪加在整列会切掉底部说明文字的左下角
+    // agents see: .agents/memories/codes/ui-ArtistDetail.md#组件排版与细节
+    // 不给整列加圆角裁剪：那会把底部说明文字的左下角一起切掉，年份显示不完整。
+    Column(
+        modifier = Modifier
+            .width(132.dp)
+            .clickable(onClick = onClick),
+    ) {
+        CoverArt(
+            url = album.coverUrl,
+            modifier = Modifier.size(132.dp),
+            cornerRadius = FollowRadius.large,
+            thumbnailSizePx = ImageThumbMedium,
+        )
+        Spacer(Modifier.size(6.dp))
+        Text(
+            text = album.name,
+            style = FollowTypeEmphasized.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val meta = buildList {
+            formatYear(album.publishTimeMs).takeIf { it.isNotBlank() }?.let(::add)
+            if (album.songCount > 0) add("${album.songCount} 首")
+        }
+        if (meta.isNotEmpty()) {
+            Spacer(Modifier.size(2.dp))
+            Text(
+                text = meta.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 专辑横排尾部的加载占位与手动加载/重试入口。 */
+@Composable
+private fun AlbumLoadMore(loading: Boolean, label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(width = 96.dp, height = 132.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            TextButton(onClick = onClick) { Text(label) }
+        }
+    }
+}

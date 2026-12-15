@@ -4,9 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.AlbumDetail
+import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistNames
 import dev.follow.music.core.ArtistProfile
+import dev.follow.music.core.ArtistRef
+import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.ChartEntry
+import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.BilibiliLinks
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.LyricDocument
@@ -17,6 +22,7 @@ import dev.follow.music.core.SyncPayload
 import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.matchLocalTrack
+import dev.follow.music.core.artistKey
 import dev.follow.music.core.mergeSyncPayload
 import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.core.withParsedArtists
@@ -32,6 +38,7 @@ import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.data.OnboardingState
 import dev.follow.music.data.OnboardingStore
+import dev.follow.music.data.RemoteCatalogStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
@@ -39,6 +46,7 @@ import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.net.ArtistProfiles
 import dev.follow.music.net.FollowJson
+import dev.follow.music.net.NeteaseCatalog
 import dev.follow.music.net.NeteaseCharts
 import dev.follow.music.net.WebDavClient
 import dev.follow.music.player.Playback
@@ -159,6 +167,52 @@ data class ArtistProfileState(
     val profile: ArtistProfile? = null,
     val loading: Boolean = false,
     val failure: String? = null,
+)
+
+/** 全屏详情层的页面：艺术家与专辑，可层层进入。 */
+sealed interface DetailPage {
+    data class Artist(val name: String, val artistId: Long? = null) : DetailPage
+    data class Album(val name: String, val artist: String = "", val albumId: Long? = null) : DetailPage
+}
+
+/** 艺术家详情页状态：资料、专辑分页与歌曲分页分开记录加载与失败。 */
+data class ArtistDetailState(
+    val name: String = "",
+    val artistId: Long? = null,
+    val profile: ArtistProfile? = null,
+    val profileLoading: Boolean = false,
+    val profileFailure: String? = null,
+    val albums: List<ArtistAlbum> = emptyList(),
+    val albumsHasMore: Boolean = false,
+    val albumsLoading: Boolean = false,
+    val albumsFailure: String? = null,
+    val songs: List<RemoteSong> = emptyList(),
+    val songsTotal: Int = 0,
+    val songsHasMore: Boolean = false,
+    val songsLoading: Boolean = false,
+    val songsFailure: String? = null,
+    val loadingMoreAlbums: Boolean = false,
+    val loadingMoreSongs: Boolean = false,
+    val refreshing: Boolean = false,
+) {
+    val hasAnyData: Boolean get() = profile != null || albums.isNotEmpty() || songs.isNotEmpty()
+}
+
+/** 专辑详情页状态；本地曲目只有专辑名时 [albumId] 先为空，解析后再回填。 */
+data class AlbumDetailState(
+    val name: String = "",
+    val artist: String = "",
+    val albumId: Long? = null,
+    val detail: AlbumDetail? = null,
+    val loading: Boolean = false,
+    val failure: String? = null,
+    val refreshing: Boolean = false,
+)
+
+/** 多艺人选择面板：整块入口点击时列出全部艺人供选择。 */
+data class ArtistPickerState(
+    val visible: Boolean = false,
+    val artists: List<ArtistRef> = emptyList(),
 )
 
 /** 播放队列面板的三种状态：收起、从胶囊上弹、整屏标签页。 */
@@ -336,6 +390,22 @@ class FollowAppState(
 
     /** 歌手资料的会话内缓存：简介是长文本，来回切曲目不必重复请求。 */
     private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
+
+    /** 详情层返回栈：艺术家与专辑可层层进入，系统返回键逐层退回。 */
+    var detailStack by mutableStateOf<List<DetailPage>>(emptyList())
+        private set
+
+    /** 详情加载的世代号：每次切页、返回与刷新递增，旧协程的结果一律丢弃。 */
+    private var detailToken: Long = 0L
+
+    var artistDetail by mutableStateOf(ArtistDetailState())
+        private set
+
+    var albumDetail by mutableStateOf(AlbumDetailState())
+        private set
+
+    var artistPicker by mutableStateOf(ArtistPickerState())
+        private set
 
     private var batchJob: Job? = null
 
@@ -670,26 +740,34 @@ class FollowAppState(
     }
 
     /** 返回上一级；返回 false 表示交给系统处理。 */
-    fun back(): Boolean = when (screen) {
-        is Screen.Player -> {
-            screen = lastTab
-            true
+    fun back(): Boolean {
+        if (artistPicker.visible) {
+            dismissArtistPicker()
+            return true
         }
+        if (popDetail()) return true
 
-        // 悬浮歌词样式是设置的下级页面。
-        is Screen.FloatingLyrics -> {
-            screen = Screen.Settings
-            true
+        return when (screen) {
+            is Screen.Player -> {
+                screen = lastTab
+                true
+            }
+
+            // 悬浮歌词样式是设置的下级页面。
+            is Screen.FloatingLyrics -> {
+                screen = Screen.Settings
+                true
+            }
+
+            // 歌单详情是曲库的下级页面，返回时回到曲库并停在歌单页。
+            is Screen.PlaylistDetail -> {
+                screen = Screen.Library
+                libraryPage = LibraryPage.Playlists
+                true
+            }
+
+            else -> false
         }
-
-        // 歌单详情是曲库的下级页面，返回时回到曲库并停在歌单页。
-        is Screen.PlaylistDetail -> {
-            screen = Screen.Library
-            libraryPage = LibraryPage.Playlists
-            true
-        }
-
-        else -> false
     }
 
     // ---------------------------------------------------------------- 新手引导
@@ -840,7 +918,7 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 歌手资料
 
-    /** 取当前曲目所属歌手的头像与简介；已缓存或正在加载时直接复用。 */
+    /** 取当前曲目所属歌手的头像与简介；会话内与磁盘缓存均可复用。 */
     fun loadArtistProfile(artistName: String) {
         // 接口按单个艺人检索，「A/B/C」这种整串一定搜不到，取首位作者。
         val name = ArtistNames.primary(artistName)
@@ -852,25 +930,382 @@ class FollowAppState(
             return
         }
 
-        artistProfile = ArtistProfileState(artistName = name, loading = true)
+        val cached = RemoteCatalogStore.loadArtistProfileByName(name)
+        if (cached != null) {
+            artistProfileCache[name] = cached.profile
+            artistProfile = ArtistProfileState(artistName = name, profile = cached.profile)
+            if (RemoteCatalogStore.isFresh(cached.fetchedAtMs)) return
+        } else {
+            artistProfile = ArtistProfileState(artistName = name, loading = true)
+        }
+
+        val hadCache = cached != null
         scope.launch {
             runCatching { ArtistProfiles.fetch(name) }
                 .onSuccess { profile ->
                     if (profile == null) {
-                        artistProfile = ArtistProfileState(artistName = name, failure = "没有找到这位歌手的资料")
+                        if (!hadCache) {
+                            artistProfile = ArtistProfileState(artistName = name, failure = "没有找到这位歌手的资料")
+                        }
                         return@onSuccess
                     }
                     artistProfileCache[name] = profile
+                    RemoteCatalogStore.saveArtistProfile(profile)
+                    RemoteCatalogStore.saveArtistProfileByName(profile)
                     artistProfile = ArtistProfileState(artistName = name, profile = profile)
                 }
                 .onFailure { error ->
                     AppLog.warn("artist", "歌手资料获取失败：$name / ${error.message}")
-                    artistProfile = ArtistProfileState(
-                        artistName = name,
-                        failure = error.message?.takeIf { it.isNotBlank() } ?: "歌手资料获取失败",
-                    )
+                    if (!hadCache) {
+                        artistProfile = ArtistProfileState(
+                            artistName = name,
+                            failure = error.message?.takeIf { it.isNotBlank() } ?: "歌手资料获取失败",
+                        )
+                    }
                 }
         }
+    }
+
+    // ---------------------------------------------------------------- 艺术家与专辑详情
+
+    /** 打开艺术家详情层；已有 id 时直接用它，否则按名字解析。 */
+    fun openArtist(name: String, artistId: Long? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        pushDetail(DetailPage.Artist(clean, artistId))
+    }
+
+    /** 打开专辑详情层；本地曲目只有专辑名时传空 id，进页后再按名字解析。 */
+    fun openAlbum(albumId: Long? = null, name: String, artist: String = "") {
+        if (albumId == null && name.isBlank()) return
+        pushDetail(DetailPage.Album(name = name.trim(), artist = artist.trim(), albumId = albumId))
+    }
+
+    /** 整块入口遇到多艺人时先弹选择面板；只有一位时直接打开。 */
+    fun openArtistPicker(artists: List<ArtistRef>) {
+        val cleaned = artists.filter { it.name.isNotBlank() }
+        when (cleaned.size) {
+            0 -> return
+            1 -> {
+                openArtist(cleaned[0].name, cleaned[0].id)
+                return
+            }
+        }
+        artistPicker = ArtistPickerState(visible = true, artists = cleaned)
+    }
+
+    fun dismissArtistPicker() {
+        artistPicker = ArtistPickerState()
+    }
+
+    fun pickArtist(artist: ArtistRef) {
+        artistPicker = ArtistPickerState()
+        openArtist(artist.name, artist.id)
+    }
+
+    /** 关闭最上层的详情页；返回 false 表示详情层已空。 */
+    fun popDetail(): Boolean {
+        if (detailStack.isEmpty()) return false
+        detailToken += 1
+        detailStack = detailStack.dropLast(1)
+        // 栈空时不清详情数据：滑出动画期间要接着画上一页，下次打开会重新覆盖。
+        when (val top = detailStack.lastOrNull()) {
+            null -> Unit
+            is DetailPage.Artist -> loadArtistDetail(top)
+            is DetailPage.Album -> loadAlbumDetail(top)
+        }
+        return true
+    }
+
+    /** 刷新最上层详情页：强制绕过缓存有效期重拉。 */
+    fun refreshTopDetail() {
+        when (val top = detailStack.lastOrNull()) {
+            is DetailPage.Artist -> loadArtistDetail(top, forceRefresh = true)
+            is DetailPage.Album -> loadAlbumDetail(top, forceRefresh = true)
+            null -> Unit
+        }
+    }
+
+    fun loadMoreArtistAlbums() {
+        val state = artistDetail
+        val artistId = state.artistId ?: return
+        if (state.loadingMoreAlbums || !state.albumsHasMore) return
+        val token = detailToken
+        scope.launch { fetchArtistAlbums(artistId, offset = state.albums.size, replace = false, token = token) }
+    }
+
+    fun loadMoreArtistSongs() {
+        val state = artistDetail
+        val artistId = state.artistId ?: return
+        if (state.loadingMoreSongs || !state.songsHasMore) return
+        val token = detailToken
+        scope.launch { fetchArtistSongs(artistId, offset = state.songs.size, replace = false, token = token) }
+    }
+
+    /** 远程歌曲落到本地曲库播放；找不到时提示需要数据来源，不自动抓取音频。 */
+    fun playRemoteSong(song: RemoteSong) {
+        val matched = matchLocalTrack(library.tracks, song)
+        if (matched == null) {
+            notify("需要数据来源：先在曲库导入《${song.title}》的链接")
+            return
+        }
+        play(matched)
+    }
+
+    private fun pushDetail(page: DetailPage) {
+        detailStack = detailStack + page
+        when (page) {
+            is DetailPage.Artist -> loadArtistDetail(page)
+            is DetailPage.Album -> loadAlbumDetail(page)
+        }
+    }
+
+    private fun isCurrentDetail(page: DetailPage, token: Long): Boolean =
+        token == detailToken && detailStack.lastOrNull() == page
+
+    private fun loadArtistDetail(page: DetailPage.Artist, forceRefresh: Boolean = false) {
+        detailToken += 1
+        val token = detailToken
+        artistDetail = if (forceRefresh) {
+            artistDetail.copy(refreshing = true)
+        } else {
+            ArtistDetailState(name = page.name, artistId = page.artistId)
+        }
+        scope.launch { runArtistDetailLoad(page, forceRefresh, token) }
+    }
+
+    private suspend fun runArtistDetailLoad(page: DetailPage.Artist, forceRefresh: Boolean, token: Long) {
+        if (!isCurrentDetail(page, token)) return
+        val name = page.name
+        var id = page.artistId
+        val cachedByName = if (id == null) RemoteCatalogStore.loadArtistProfileByName(name) else null
+        if (id == null) id = cachedByName?.profile?.artistId
+
+        val cachedProfile = (id?.let { RemoteCatalogStore.loadArtistProfile(it) }) ?: cachedByName
+        val cachedAlbums = id?.let { RemoteCatalogStore.loadArtistAlbums(it) }
+        val cachedSongs = id?.let { RemoteCatalogStore.loadArtistSongs(it) }
+        if (cachedProfile != null || cachedAlbums != null || cachedSongs != null) {
+            artistDetail = artistDetail.copy(
+                artistId = id ?: artistDetail.artistId,
+                profile = cachedProfile?.profile ?: artistDetail.profile,
+                albums = cachedAlbums?.albums ?: artistDetail.albums,
+                albumsHasMore = cachedAlbums?.hasMore ?: artistDetail.albumsHasMore,
+                songs = cachedSongs?.songs ?: artistDetail.songs,
+                songsTotal = cachedSongs?.total ?: artistDetail.songsTotal,
+                songsHasMore = cachedSongs?.hasMore ?: artistDetail.songsHasMore,
+            )
+        }
+
+        val profileFresh = !forceRefresh && cachedProfile?.let { RemoteCatalogStore.isFresh(it.fetchedAtMs) } == true
+        val albumsFresh = !forceRefresh && cachedAlbums?.let { RemoteCatalogStore.isFresh(it.fetchedAtMs) } == true
+        val songsFresh = !forceRefresh && cachedSongs?.let { RemoteCatalogStore.isFresh(it.fetchedAtMs) } == true
+        if (id != null && profileFresh && albumsFresh && songsFresh) {
+            if (isCurrentDetail(page, token)) artistDetail = artistDetail.copy(refreshing = false)
+            return
+        }
+
+        if (id == null || !profileFresh) {
+            if (isCurrentDetail(page, token)) {
+                artistDetail = artistDetail.copy(profileLoading = true, profileFailure = null)
+            }
+            val fetched = runCatching {
+                if (id != null) ArtistProfiles.fetchById(id, name) else ArtistProfiles.fetch(name)
+            }
+            val profile = fetched.getOrNull()
+            if (!isCurrentDetail(page, token)) return
+            if (profile != null) {
+                id = profile.artistId ?: id
+                artistProfileCache[profile.name] = profile
+                RemoteCatalogStore.saveArtistProfile(profile)
+                RemoteCatalogStore.saveArtistProfileByName(profile)
+                artistDetail = artistDetail.copy(
+                    artistId = id,
+                    profile = profile,
+                    profileLoading = false,
+                    profileFailure = null,
+                )
+            } else {
+                val message = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "没有找到这位歌手的资料"
+                AppLog.warn("artist", "艺术家详情拉取失败：$name / $message")
+                artistDetail = artistDetail.copy(
+                    artistId = id,
+                    profileLoading = false,
+                    profileFailure = if (artistDetail.profile != null) null else message,
+                )
+                if (id == null) {
+                    artistDetail = artistDetail.copy(refreshing = false)
+                    return
+                }
+            }
+        }
+
+        val artistId = id ?: run {
+            if (isCurrentDetail(page, token)) {
+                artistDetail = artistDetail.copy(refreshing = false, profileLoading = false)
+            }
+            return
+        }
+        if (!albumsFresh) fetchArtistAlbums(artistId, offset = 0, replace = true, token = token)
+        if (!songsFresh) fetchArtistSongs(artistId, offset = 0, replace = true, token = token)
+        if (isCurrentDetail(page, token)) artistDetail = artistDetail.copy(refreshing = false)
+    }
+
+    private suspend fun fetchArtistAlbums(artistId: Long, offset: Int, replace: Boolean, token: Long) {
+        if (!isCurrentArtistLoad(artistId, token)) return
+        if (replace) {
+            artistDetail = artistDetail.copy(albumsLoading = true, albumsFailure = null, loadingMoreAlbums = false)
+        } else {
+            if (artistDetail.loadingMoreAlbums) return
+            artistDetail = artistDetail.copy(loadingMoreAlbums = true, albumsFailure = null)
+        }
+
+        runCatching { NeteaseCatalog.albums(artistId, offset) }
+            .onSuccess { page ->
+                if (!isCurrentArtistLoad(artistId, token)) return
+                val merged = ((if (replace) emptyList() else artistDetail.albums) + page.items)
+                    .distinctBy { it.id }
+                RemoteCatalogStore.saveArtistAlbums(artistId, merged, page.hasMore)
+                artistDetail = artistDetail.copy(
+                    albums = merged,
+                    albumsHasMore = page.hasMore,
+                    albumsLoading = false,
+                    loadingMoreAlbums = false,
+                    albumsFailure = null,
+                )
+            }
+            .onFailure { error ->
+                if (!isCurrentArtistLoad(artistId, token)) return
+                val message = error.message?.takeIf { it.isNotBlank() } ?: "专辑列表拉取失败"
+                AppLog.warn("artist", "歌手专辑拉取失败：$artistId / $message")
+                // 首次拉取有旧缓存时静默保留；翻页失败要留错误，避免滚到底自动重试成死循环。
+                val keepStaleSilently = replace && artistDetail.albums.isNotEmpty()
+                artistDetail = artistDetail.copy(
+                    albumsLoading = false,
+                    loadingMoreAlbums = false,
+                    albumsFailure = if (keepStaleSilently) null else message,
+                )
+            }
+    }
+
+    private suspend fun fetchArtistSongs(artistId: Long, offset: Int, replace: Boolean, token: Long) {
+        if (!isCurrentArtistLoad(artistId, token)) return
+        if (replace) {
+            artistDetail = artistDetail.copy(songsLoading = true, songsFailure = null, loadingMoreSongs = false)
+        } else {
+            if (artistDetail.loadingMoreSongs) return
+            artistDetail = artistDetail.copy(loadingMoreSongs = true, songsFailure = null)
+        }
+
+        runCatching { NeteaseCatalog.songs(artistId, offset) }
+            .onSuccess { page ->
+                if (!isCurrentArtistLoad(artistId, token)) return
+                val merged = ((if (replace) emptyList() else artistDetail.songs) + page.items)
+                    .distinctBy { it.id }
+                RemoteCatalogStore.saveArtistSongs(artistId, merged, page.total, page.hasMore)
+                artistDetail = artistDetail.copy(
+                    songs = merged,
+                    songsTotal = page.total,
+                    songsHasMore = page.hasMore,
+                    songsLoading = false,
+                    loadingMoreSongs = false,
+                    songsFailure = null,
+                )
+            }
+            .onFailure { error ->
+                if (!isCurrentArtistLoad(artistId, token)) return
+                val message = error.message?.takeIf { it.isNotBlank() } ?: "歌曲列表拉取失败"
+                AppLog.warn("artist", "歌手歌曲拉取失败：$artistId / $message")
+                val keepStaleSilently = replace && artistDetail.songs.isNotEmpty()
+                artistDetail = artistDetail.copy(
+                    songsLoading = false,
+                    loadingMoreSongs = false,
+                    songsFailure = if (keepStaleSilently) null else message,
+                )
+            }
+    }
+
+    private fun isCurrentArtistLoad(artistId: Long, token: Long): Boolean =
+        token == detailToken && artistDetail.artistId == artistId
+
+    private fun loadAlbumDetail(page: DetailPage.Album, forceRefresh: Boolean = false) {
+        detailToken += 1
+        val token = detailToken
+        albumDetail = if (forceRefresh) {
+            albumDetail.copy(refreshing = true)
+        } else {
+            AlbumDetailState(name = page.name, artist = page.artist, albumId = page.albumId)
+        }
+        scope.launch { runAlbumDetailLoad(page, forceRefresh, token) }
+    }
+
+    private suspend fun runAlbumDetailLoad(page: DetailPage.Album, forceRefresh: Boolean, token: Long) {
+        if (!isCurrentDetail(page, token)) return
+        var id = page.albumId
+        if (id == null) {
+            id = RemoteCatalogStore.loadAlbumId(page.artist, page.name)?.id
+            if (id == null) {
+                if (isCurrentDetail(page, token)) {
+                    albumDetail = albumDetail.copy(loading = true, failure = null)
+                }
+                val resolvedResult = runCatching {
+                    NeteaseCatalog.resolveAlbumId(page.artist, page.name)
+                }
+                val resolved = resolvedResult.getOrNull()
+                if (!isCurrentDetail(page, token)) return
+                if (resolved == null) {
+                    val message = resolvedResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "没有找到这张专辑"
+                    albumDetail = albumDetail.copy(loading = false, refreshing = false, failure = message)
+                    return
+                }
+                RemoteCatalogStore.saveAlbumId(page.artist, page.name, resolved)
+                id = resolved
+            }
+        }
+        val albumId = id
+
+        val cached = RemoteCatalogStore.loadAlbum(albumId)
+        if (cached != null) {
+            if (isCurrentDetail(page, token)) {
+                albumDetail = albumDetail.copy(
+                    albumId = albumId,
+                    detail = cached.album,
+                    loading = false,
+                    failure = null,
+                )
+            }
+            if (!forceRefresh && RemoteCatalogStore.isFresh(cached.fetchedAtMs)) {
+                if (isCurrentDetail(page, token)) albumDetail = albumDetail.copy(refreshing = false)
+                return
+            }
+        } else if (isCurrentDetail(page, token)) {
+            albumDetail = albumDetail.copy(albumId = albumId, loading = true, failure = null)
+        }
+
+        runCatching { NeteaseCatalog.album(albumId) }
+            .onSuccess { detail ->
+                if (!isCurrentDetail(page, token)) return
+                RemoteCatalogStore.saveAlbum(detail)
+                albumDetail = albumDetail.copy(
+                    albumId = albumId,
+                    detail = detail,
+                    loading = false,
+                    refreshing = false,
+                    failure = null,
+                )
+            }
+            .onFailure { error ->
+                if (!isCurrentDetail(page, token)) return
+                val message = error.message?.takeIf { it.isNotBlank() } ?: "专辑详情拉取失败"
+                AppLog.warn("album", "专辑详情拉取失败：$albumId / $message")
+                albumDetail = albumDetail.copy(
+                    albumId = albumId,
+                    loading = false,
+                    refreshing = false,
+                    failure = if (albumDetail.detail != null) null else message,
+                )
+            }
     }
 
     // ---------------------------------------------------------------- 趋势页
@@ -1364,8 +1799,11 @@ class FollowAppState(
 
     fun clearMediaCaches() {
         val freed = StorageAdmin.clearMediaCaches()
+        // 磁盘上的目录缓存已删，内存里的歌手资料缓存也一并作废，下次重新拉。
+        artistProfileCache.clear()
+        artistProfile = ArtistProfileState()
         refreshStorage()
-        storage = storage.copy(message = "已清理歌词与封面缓存，释放 ${formatBytes(freed)}")
+        storage = storage.copy(message = "已清理歌词、封面与音乐资料缓存，释放 ${formatBytes(freed)}")
         AppLog.info("storage", "清理媒体缓存，释放 $freed 字节")
     }
 
@@ -1399,6 +1837,11 @@ class FollowAppState(
         lyrics = null
         lyricsTrackId = null
         lyricState = LyricLoadState.Idle
+        detailToken += 1
+        detailStack = emptyList()
+        artistDetail = ArtistDetailState()
+        albumDetail = AlbumDetailState()
+        artistPicker = ArtistPickerState()
         Playback.controller.stop()
         persistLibrary()
         storage = storage.copy(message = "曲库与歌单已清空")
@@ -1468,11 +1911,13 @@ class FollowAppState(
                         localHistory = library.history,
                         remote = remote,
                         historyLimit = HISTORY_LIMIT,
+                        localArtists = library.artistStats,
                     )
                     library = library.copy(
                         tracks = merged.tracks,
                         playlists = merged.playlists,
                         history = merged.history,
+                        artistStats = merged.artists,
                     )
                 }
 
@@ -1481,6 +1926,7 @@ class FollowAppState(
                     playlists = library.playlists,
                     history = library.history,
                     nowMs = nowMs(),
+                    artistStats = library.artistStats,
                 )
                 client.write(SYNC_PATH, FollowJson.encodeToString(SyncPayload.serializer(), payload))
                 payload.updatedAtMs
@@ -1567,6 +2013,7 @@ class FollowAppState(
                     it
                 }
             },
+            artistStats = recordArtistPlay(track, now),
             history = (library.history + record).takeLast(HISTORY_LIMIT),
         )
 
@@ -1653,6 +2100,7 @@ class FollowAppState(
                     }
                 }
             },
+            artistStats = recordArtistListening(track, listened, nowMs()),
         )
 
         listenAccumMs = 0L
@@ -1698,6 +2146,49 @@ class FollowAppState(
                 prepared.remove(nextId)
             }
         }
+    }
+
+    // 艺人统计按归一化名字累计，随曲库落盘并进 WebDAV 同步
+    // agents see: .agents/memories/codes/core-ArtistStats.md#累计口径与补齐
+    /** 把一次播放记到曲目涉及的全部艺人上。 */
+    private fun recordArtistPlay(track: Track, now: Long): List<ArtistStat> {
+        val names = track.artists
+        if (names.isEmpty()) return library.artistStats
+        val byKey = library.artistStats.associateBy { artistKey(it.name) }.toMutableMap()
+        for (name in names) {
+            val key = artistKey(name)
+            if (key.isEmpty()) continue
+            val previous = byKey[key]
+            byKey[key] = ArtistStat(
+                name = previous?.name?.takeIf { it.isNotBlank() } ?: name,
+                listenedMs = previous?.listenedMs ?: 0L,
+                playCount = (previous?.playCount ?: 0) + 1,
+                firstListenedAtMs = previous?.firstListenedAtMs?.takeIf { it > 0L } ?: now,
+                lastListenedAtMs = now,
+            )
+        }
+        return byKey.values.toList()
+    }
+
+    /** 把一段真实收听时长加到曲目涉及的全部艺人上。 */
+    private fun recordArtistListening(track: Track, listenedMs: Long, now: Long): List<ArtistStat> {
+        if (listenedMs <= 0L) return library.artistStats
+        val names = track.artists
+        if (names.isEmpty()) return library.artistStats
+        val byKey = library.artistStats.associateBy { artistKey(it.name) }.toMutableMap()
+        for (name in names) {
+            val key = artistKey(name)
+            if (key.isEmpty()) continue
+            val previous = byKey[key]
+            byKey[key] = ArtistStat(
+                name = previous?.name?.takeIf { it.isNotBlank() } ?: name,
+                listenedMs = (previous?.listenedMs ?: 0L) + listenedMs,
+                playCount = previous?.playCount ?: 0,
+                firstListenedAtMs = previous?.firstListenedAtMs?.takeIf { it > 0L } ?: now,
+                lastListenedAtMs = previous?.lastListenedAtMs ?: now,
+            )
+        }
+        return byKey.values.toList()
     }
 
     /** 用曲库里用户确认过的信息覆盖接口返回值，避免编辑被覆盖。 */

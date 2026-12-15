@@ -25,11 +25,12 @@ data class SyncPayload(
     val updatedAtMs: Long = 0L,
     val playlists: List<Playlist> = emptyList(),
     val tracks: List<SyncedTrackStats> = emptyList(),
+    val artists: List<ArtistStat> = emptyList(),
     val history: List<PlayRecord> = emptyList(),
 ) {
     companion object {
         /** 载荷版本；字段含义变化时必须递增，避免新旧客户端互相覆盖。 */
-        const val SYNC_VERSION = 1
+        const val SYNC_VERSION = 2
     }
 }
 
@@ -46,6 +47,7 @@ fun syncPayloadOf(
     playlists: List<Playlist>,
     history: List<PlayRecord>,
     nowMs: Long,
+    artistStats: List<ArtistStat> = emptyList(),
 ): SyncPayload = SyncPayload(
     updatedAtMs = nowMs,
     playlists = playlists,
@@ -59,6 +61,7 @@ fun syncPayloadOf(
             lyricOffsetMs = track.lyricOffsetMs,
         )
     },
+    artists = artistStats,
     history = history,
 )
 
@@ -77,6 +80,7 @@ fun mergeSyncPayload(
     localHistory: List<PlayRecord>,
     remote: SyncPayload,
     historyLimit: Int,
+    localArtists: List<ArtistStat> = emptyList(),
 ): MergeResult {
     val remoteStats = remote.tracks.associateBy { it.id }
 
@@ -93,6 +97,7 @@ fun mergeSyncPayload(
     }
 
     val mergedPlaylists = mergePlaylists(localPlaylists, remote.playlists)
+    val mergedArtists = mergeArtistStats(localArtists, remote.artists)
     val mergedHistory = (localHistory + remote.history)
         .associateBy { PlayKey(it.trackId, it.startedAtMs) }
         .values
@@ -102,6 +107,7 @@ fun mergeSyncPayload(
     return MergeResult(
         tracks = mergedTracks,
         playlists = mergedPlaylists,
+        artists = mergedArtists,
         history = mergedHistory,
     )
 }
@@ -111,6 +117,7 @@ data class MergeResult(
     val tracks: List<Track>,
     val playlists: List<Playlist>,
     val history: List<PlayRecord>,
+    val artists: List<ArtistStat> = emptyList(),
 )
 
 /** 曲目按 id 对齐：本机没有的远端歌单直接并入，同名歌单以本机名称为准。 */
@@ -134,4 +141,32 @@ private fun earlierTimestamp(left: Long, right: Long): Long = when {
     left <= 0L -> right
     right <= 0L -> left
     else -> minOf(left, right)
+}
+
+/**
+ * 艺人统计按归一化名字对齐，规则与曲目统计一致：累计量取大、首次取早、最近取晚。
+ * 远端独有的艺人直接并入，不要求本机曲库里还有这位艺人的歌。
+ */
+private fun mergeArtistStats(local: List<ArtistStat>, remote: List<ArtistStat>): List<ArtistStat> {
+    if (remote.isEmpty()) return local
+    val merged = local.associateBy { artistKey(it.name) }.toMutableMap()
+
+    for (stat in remote) {
+        val key = artistKey(stat.name)
+        if (key.isEmpty()) continue
+        val existing = merged[key]
+        merged[key] = if (existing == null) {
+            stat
+        } else {
+            existing.copy(
+                name = existing.name.ifBlank { stat.name },
+                listenedMs = maxOf(existing.listenedMs, stat.listenedMs),
+                playCount = maxOf(existing.playCount, stat.playCount),
+                firstListenedAtMs = earlierTimestamp(existing.firstListenedAtMs, stat.firstListenedAtMs),
+                lastListenedAtMs = maxOf(existing.lastListenedAtMs, stat.lastListenedAtMs),
+            )
+        }
+    }
+
+    return merged.values.toList()
 }

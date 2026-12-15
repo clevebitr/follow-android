@@ -6,13 +6,24 @@ import dev.follow.music.core.Track
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
+import kotlin.time.Clock
 
-/** 歌词缓存条目：记住用了哪个候选，便于界面显示来源并支持换源。 */
+// 歌词缓存七天过期，过期先重试再退回旧缓存
+// agents see: .agents/memories/codes/lyrics-LyricsRepository.md#七天缓存与过期回退
+/** 歌词缓存有效期：超过七天后重新匹配，匹配不到再退回旧缓存。 */
+const val LYRIC_CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+/** 歌词缓存条目：记住用了哪个候选与写入时间，便于界面显示来源并支持换源。 */
 @Serializable
 data class CachedLyric(
     val candidate: LyricCandidate? = null,
     val document: LyricDocument,
+    val savedAtMs: Long = 0L,
 )
+
+/** 缓存写入时间是否仍在有效期内；未记录写入时间的旧缓存视作已过期。 */
+internal fun isLyricCacheFresh(savedAtMs: Long, nowMs: Long): Boolean =
+    savedAtMs > 0L && nowMs - savedAtMs <= LYRIC_CACHE_TTL_MS
 
 /**
  * 歌词取用流程。
@@ -25,7 +36,10 @@ class LyricsRepository(
 ) {
 
     suspend fun autoMatch(track: Track, subtitleUrl: String?): Result<LyricDocument> {
-        cached(track)?.let { return Result.success(it.document) }
+        val previous = readCache(track)
+        if (previous != null && isLyricCacheFresh(previous.savedAtMs, nowMs())) {
+            return Result.success(previous.document)
+        }
 
         val errors = mutableListOf<String>()
 
@@ -53,14 +67,25 @@ class LyricsRepository(
             return Result.success(subtitle)
         }
 
+        // 网络取不到新词时退回已过期的旧缓存，总比没有歌词可用。
+        if (previous != null) return Result.success(previous.document)
+
         val reason = errors.firstOrNull() ?: "没有找到时间轴匹配的歌词"
         return Result.failure(IllegalStateException(reason))
     }
 
+    /** 取仍在有效期内的歌词缓存；过期缓存由 [autoMatch] 内部退回使用。 */
     fun cached(track: Track): CachedLyric? {
+        val record = readCache(track) ?: return null
+        return record.takeIf { isLyricCacheFresh(it.savedAtMs, nowMs()) }
+    }
+
+    private fun readCache(track: Track): CachedLyric? {
         val text = LocalFiles.read(cacheName(track.id)) ?: return null
         return runCatching { FollowJson.decodeFromString<CachedLyric>(text) }.getOrNull()
     }
+
+    private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
     suspend fun search(term: String): List<LyricCandidate> {
         if (term.isBlank()) return emptyList()
@@ -99,7 +124,8 @@ class LyricsRepository(
     }
 
     private fun save(track: Track, cached: CachedLyric) {
-        LocalFiles.write(cacheName(track.id), FollowJson.encodeToString(CachedLyric.serializer(), cached))
+        val stamped = cached.copy(savedAtMs = nowMs())
+        LocalFiles.write(cacheName(track.id), FollowJson.encodeToString(CachedLyric.serializer(), stamped))
     }
 
     private fun cacheName(trackId: String): String = "lyrics/$trackId.json"

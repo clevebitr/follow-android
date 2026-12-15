@@ -16,6 +16,8 @@ import coil3.request.SuccessResult
 import coil3.request.bitmapConfig
 import coil3.toBitmap
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.imageUrlFor
 import dev.follow.music.platform.AppContextHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,7 +66,8 @@ actual fun rememberArtworkPalette(url: String?, fallbackSeed: Color): ArtworkPal
 private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): ArtworkPalette {
     val context = AppContextHolder.context
     val request = ImageRequest.Builder(context)
-        .data(url)
+        // 取色只要百来像素，请求缩略图即可，不下载原图。
+        .data(imageUrlFor(url, ImageThumbMedium))
         .size(PaletteDecodeSize)
         .bitmapConfig(Bitmap.Config.ARGB_8888)
         .build()

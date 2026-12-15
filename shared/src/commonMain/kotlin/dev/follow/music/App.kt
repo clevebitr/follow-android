@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -122,6 +123,11 @@ import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
+import dev.follow.music.ui.artist.AlbumDetailScreen
+import dev.follow.music.ui.artist.ArtistDetailScreen
+import dev.follow.music.ui.components.MediaActionSheet
+import dev.follow.music.ui.components.MediaSheetAction
+import dev.follow.music.ui.state.DetailPage
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
@@ -217,10 +223,20 @@ fun App(
     val overlayVisible = state.search.visible || state.edit.visible ||
         state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
 
+    val detailTop = state.detailStack.lastOrNull()
+    // 退出动画期间仍要画上一页，否则滑出过程会变成空白页。
+    val lastDetail = remember { mutableStateOf<DetailPage?>(null) }
+    LaunchedEffect(detailTop) { if (detailTop != null) lastDetail.value = detailTop }
+    val detailToShow = detailTop ?: lastDetail.value
+
     PlatformBackHandler(
-        enabled = !state.onboardingVisible && (state.screen !is Screen.Library || overlayVisible),
+        enabled = !state.onboardingVisible && (
+            state.screen !is Screen.Library || overlayVisible ||
+                state.detailStack.isNotEmpty() || state.artistPicker.visible
+            ),
     ) {
         when {
+            state.artistPicker.visible -> state.dismissArtistPicker()
             state.search.visible -> state.closeLyricSearch()
             state.match.visible -> state.closeMatch()
             state.offsetPanel.visible -> state.closeLyricOffsetPanel()
@@ -268,8 +284,33 @@ fun App(
                     ) + fadeOut(tween(durationMillis = 200)),
                     label = "player",
                 ) {
-                    CompositionLocalProvider(LocalTabContentVisible provides true) {
+                    CompositionLocalProvider(LocalTabContentVisible provides state.detailStack.isEmpty()) {
                         PlayerScreen(state = state)
+                    }
+                }
+
+                // 详情层（艺术家 / 专辑）盖在播放页之上：返回只收详情，不打断播放。
+                // 详情层是模态层而不是底部导航分区，入口见 ui-ArtistDetail.md
+                // agents see: .agents/memories/codes/ui-App.md#详情层盖在播放页之上
+                AnimatedVisibility(
+                    visible = detailTop != null,
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f),
+                        initialOffsetY = { fullHeight -> fullHeight },
+                    ) + fadeIn(tween(durationMillis = 180)),
+                    exit = slideOutVertically(
+                        animationSpec = spring(
+                            dampingRatio = 0.92f,
+                            stiffness = 420f,
+                        ),
+                        targetOffsetY = { fullHeight -> fullHeight },
+                    ) + fadeOut(tween(durationMillis = 200)),
+                    label = "detail",
+                ) {
+                    when (detailToShow) {
+                        is DetailPage.Artist -> ArtistDetailScreen(state = state)
+                        is DetailPage.Album -> AlbumDetailScreen(state = state)
+                        null -> Unit
                     }
                 }
     
@@ -286,6 +327,22 @@ fun App(
                     onConfirm = state::savePlaylistName,
                     onDismiss = state::closePlaylistDialog,
                 )
+
+                if (state.artistPicker.visible) {
+                    MediaActionSheet(
+                        title = "选择艺术家",
+                        subtitle = "这首歌有多位艺人",
+                        coverUrl = track?.coverUrl ?: playback.coverUrl,
+                        onDismiss = { state.dismissArtistPicker() },
+                        actions = state.artistPicker.artists.map { artist ->
+                            MediaSheetAction(
+                                label = artist.name,
+                                icon = Icons.Rounded.Person,
+                                onClick = { state.pickArtist(artist) },
+                            )
+                        },
+                    )
+                }
     
                 // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
                 NoticeBar(
@@ -457,7 +514,7 @@ private fun MainShell(
 
     CompositionLocalProvider(
         LocalBottomBarsInset provides barsHeight,
-        LocalTabContentVisible provides (state.screen !is Screen.Player),
+        LocalTabContentVisible provides (state.screen !is Screen.Player && state.detailStack.isEmpty()),
     ) {
         Box(
             modifier = Modifier
@@ -503,7 +560,11 @@ private fun MainShell(
                     // 每帧多一次 1440×3216 的纹理拷贝，动画反而掉帧。
                     // 被播放页盖住或不在当前分区的页面停掉可见性驱动的动画与进度重绘。
                     CompositionLocalProvider(
-                        LocalTabContentVisible provides (state.screen !is Screen.Player && tabs[index] == activeScreen),
+                        LocalTabContentVisible provides (
+                            state.screen !is Screen.Player &&
+                                state.detailStack.isEmpty() &&
+                                tabs[index] == activeScreen
+                            ),
                     ) {
                         content(tabs[index])
                     }

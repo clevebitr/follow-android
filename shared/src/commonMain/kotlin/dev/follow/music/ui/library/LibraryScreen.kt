@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.ImageThumbMedium
 import dev.follow.music.core.Track
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
@@ -475,6 +476,8 @@ private fun LibraryGridCell(
                     .fillMaxWidth()
                     .aspectRatio(1f),
                 cornerRadius = FollowRadius.large,
+                // 网格格子在宽屏上会放大，用中等边长而不是列表小缩略图。
+                thumbnailSizePx = ImageThumbMedium,
             )
 
             if (active) {

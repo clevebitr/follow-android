@@ -16,10 +16,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -41,17 +41,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.Track
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.platform.openBilibiliSearch
+import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.InfoCard
-import dev.follow.music.ui.components.MediaActionSheet
 import dev.follow.music.ui.components.MediaSheetAction
+import dev.follow.music.ui.components.RemoteMediaSheet
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -150,6 +152,7 @@ fun TrendsScreen(
                         entry = entry,
                         localMatch = localMatches[entry],
                         onClick = { selected = entry },
+                        onArtistClick = { artist -> state.openArtist(artist.name, artist.id) },
                     )
                 }
             }
@@ -157,9 +160,12 @@ fun TrendsScreen(
     }
 
     selected?.let { entry ->
-        ChartEntrySheet(
-            entry = entry,
-            localMatch = localMatches[entry],
+        RemoteMediaSheet(
+            title = entry.title,
+            subtitle = listOf(entry.artist, entry.album).filter { it.isNotBlank() }.joinToString(" · "),
+            coverUrl = entry.coverUrl,
+            badge = "第 ${entry.rank} 位",
+            localMatched = localMatches[entry] != null,
             onPlayLocal = {
                 state.playChartEntry(entry)
                 selected = null
@@ -173,6 +179,36 @@ fun TrendsScreen(
                 state.showNotice("已复制歌名与艺人")
                 selected = null
             },
+            extraActions = buildList {
+                if (entry.artistRefs.isNotEmpty()) {
+                    add(
+                        MediaSheetAction(
+                            label = "查看艺术家",
+                            icon = Icons.Rounded.Person,
+                            onClick = {
+                                selected = null
+                                state.openArtistPicker(entry.artistRefs)
+                            },
+                        ),
+                    )
+                }
+                if (entry.album.isNotBlank()) {
+                    add(
+                        MediaSheetAction(
+                            label = "查看专辑",
+                            icon = Icons.Rounded.Album,
+                            onClick = {
+                                selected = null
+                                state.openAlbum(
+                                    albumId = entry.albumId,
+                                    name = entry.album,
+                                    artist = entry.artists.firstOrNull()?.name.orEmpty(),
+                                )
+                            },
+                        ),
+                    )
+                }
+            },
             onDismiss = { selected = null },
         )
     }
@@ -184,6 +220,7 @@ private fun ChartRow(
     entry: ChartEntry,
     localMatch: Track?,
     onClick: () -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
 ) {
     Surface(
         onClick = onClick,
@@ -222,12 +259,13 @@ private fun ChartRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = listOf(entry.artist, entry.album).filter { it.isNotBlank() }.joinToString(" · "),
+                ClickableArtistNames(
+                    artists = entry.artistRefs,
+                    onSelect = onArtistClick,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.primary,
+                    separatorColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    suffix = entry.album.takeIf { it.isNotBlank() },
                 )
             }
 
@@ -306,38 +344,3 @@ private fun FailureCard(message: String, onRetry: () -> Unit) {
 }
 
 /** 榜单条目的操作面板：能听就听，不能听就把关键词交给哔哩哔哩自己去搜。 */
-@Composable
-private fun ChartEntrySheet(
-    entry: ChartEntry,
-    localMatch: Track?,
-    onPlayLocal: () -> Unit,
-    onSearchOnBilibili: () -> Unit,
-    onCopyKeyword: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    MediaActionSheet(
-        title = entry.title,
-        subtitle = listOf(entry.artist, entry.album).filter { it.isNotBlank() }.joinToString(" · "),
-        coverUrl = entry.coverUrl,
-        badge = "第 ${entry.rank} 位",
-        onDismiss = onDismiss,
-        actions = listOf(
-            MediaSheetAction(
-                label = "在哔哩哔哩上搜索",
-                icon = Icons.Rounded.OpenInNew,
-                onClick = onSearchOnBilibili,
-            ),
-            MediaSheetAction(
-                label = "复制歌名与艺人",
-                icon = Icons.Rounded.ContentCopy,
-                onClick = onCopyKeyword,
-            ),
-            MediaSheetAction(
-                label = "播放曲库里的这首",
-                icon = Icons.Rounded.PlayArrow,
-                enabled = localMatch != null,
-                onClick = onPlayLocal,
-            ),
-        ),
-    )
-}

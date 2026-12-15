@@ -1,8 +1,10 @@
 package dev.follow.music.data
 
+import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
+import dev.follow.music.core.artistKey
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
@@ -22,6 +24,8 @@ data class LibraryState(
     val history: List<PlayRecord> = emptyList(),
     /** 曲库页用网格还是列表；随曲库一起落盘，进播放页或重启都保持。 */
     val libraryGrid: Boolean = false,
+    /** 按艺人聚合的收听统计；随曲库落盘并进入 WebDAV 同步。 */
+    val artistStats: List<ArtistStat> = emptyList(),
 )
 
 private const val LIBRARY_FILE = "library.json"
@@ -32,7 +36,7 @@ object LibraryStore {
         val text = LocalFiles.read(LIBRARY_FILE) ?: return LibraryState()
         val state = runCatching { FollowJson.decodeFromString<LibraryState>(text) }
             .getOrDefault(LibraryState())
-        return state.withFirstPlayedBackfill().withParsedArtists()
+        return state.withFirstPlayedBackfill().withParsedArtists().withArtistStatsBackfill()
     }
 
     fun save(state: LibraryState) {
@@ -52,6 +56,41 @@ object LibraryStore {
                 if (track.artistNames.isEmpty()) track.withParsedArtists() else track
             },
         )
+    }
+
+    /**
+     * 补齐缺失的艺人统计。
+     *
+     * 老版本只有每首歌的统计，首次读到新版本时按曲库里的名字与统计推一份出来；
+     * 已经在库里的艺人键不再重算，后续增量由播放流程维护。
+     */
+    private fun LibraryState.withArtistStatsBackfill(): LibraryState {
+        val existingKeys = artistStats.map { artistKey(it.name) }.toSet()
+        val derived = mutableMapOf<String, ArtistStat>()
+
+        for (track in tracks) {
+            if (track.listenedMs <= 0L && track.playCount <= 0 && track.firstPlayedAtMs <= 0L) continue
+            for (raw in track.artists) {
+                val key = artistKey(raw)
+                if (key.isEmpty() || key in existingKeys) continue
+                val previous = derived[key]
+                derived[key] = ArtistStat(
+                    name = previous?.name ?: raw,
+                    listenedMs = (previous?.listenedMs ?: 0L) + track.listenedMs,
+                    playCount = (previous?.playCount ?: 0) + track.playCount,
+                    firstListenedAtMs = earlierTimestamp(previous?.firstListenedAtMs ?: 0L, track.firstPlayedAtMs),
+                    lastListenedAtMs = maxOf(previous?.lastListenedAtMs ?: 0L, track.lastPlayedAtMs),
+                )
+            }
+        }
+
+        return if (derived.isEmpty()) this else copy(artistStats = artistStats + derived.values)
+    }
+
+    private fun earlierTimestamp(a: Long, b: Long): Long = when {
+        a <= 0L -> b
+        b <= 0L -> a
+        else -> minOf(a, b)
     }
 
     /**

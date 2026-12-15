@@ -50,6 +50,13 @@ fun formatDate(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()):
     return "${date.year}年${date.monthNumber}月${date.dayOfMonth}日"
 }
 
+/** 年份：`2001 年`；没有发行时间时返回空串，由调用方决定是否隐藏。 */
+fun formatYear(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    if (epochMs <= 0L) return ""
+    val year = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).date.year
+    return "$year 年"
+}
+
     /** 日期与时间：`13:05`。 */
 fun formatClock(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     val moment = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)

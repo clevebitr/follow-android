@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import dev.follow.music.core.ImageThumbLarge
+import dev.follow.music.core.imageUrlFor
 import dev.follow.music.ui.components.scrimBrush
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -76,7 +78,7 @@ fun FollowBackdrop(
             !coverUrl.isNullOrBlank() -> {
                 val request = remember(coverUrl) {
                     ImageRequest.Builder(context)
-                        .data(coverUrl)
+                        .data(imageUrlFor(coverUrl, ImageThumbLarge))
                         // 只取缩略图：模糊会把细节抹掉，没必要为大图付采样与显存。
                         .size(BackdropDefaults.SampleSize)
                         .crossfade(false)
