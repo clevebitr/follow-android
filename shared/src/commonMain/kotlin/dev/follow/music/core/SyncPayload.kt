@@ -38,6 +38,18 @@ data class SyncPayload(
 private data class PlayKey(val trackId: String, val startedAtMs: Long)
 
 /**
+ * 校验远端载荷版本。
+ *
+ * 远端版本高于本机时不得参与合并或写回：新版本可能改了字段含义，
+ * 旧客户端按旧语义解读后会把数据写坏。
+ */
+fun requireSupportedVersion(remote: SyncPayload) {
+    if (remote.version > SyncPayload.SYNC_VERSION) {
+        error("远端数据来自更新版本的应用，请先升级后再同步")
+    }
+}
+
+/**
  * 把本机数据整理成同步载荷。
  *
  * 歌单与统计全量导出；播放记录只保留与曲库内曲目相关的部分。
@@ -87,23 +99,21 @@ fun mergeSyncPayload(
 
     val mergedTracks = localTracks.map { track ->
         val stats = remoteStats[track.id] ?: return@map track
-        track.copy(
-            playCount = maxOf(track.playCount, stats.playCount),
-            listenedMs = maxOf(track.listenedMs, stats.listenedMs),
-            firstPlayedAtMs = earlierTimestamp(track.firstPlayedAtMs, stats.firstPlayedAtMs),
-            lastPlayedAtMs = maxOf(track.lastPlayedAtMs, stats.lastPlayedAtMs),
-            // 歌词偏移是人工微调的结果：本机非零即以本机为准，避免同步把手调值冲掉。
-            lyricOffsetMs = track.lyricOffsetMs.takeIf { it != 0L } ?: stats.lyricOffsetMs,
-        )
+        // 歌词偏移是人工微调的结果：本机非零即以本机为准，避免同步把手调值冲掉。
+        mergeTrackStats(statsOf(track), stats).let { merged ->
+            track.copy(
+                playCount = merged.playCount,
+                listenedMs = merged.listenedMs,
+                firstPlayedAtMs = merged.firstPlayedAtMs,
+                lastPlayedAtMs = merged.lastPlayedAtMs,
+                lyricOffsetMs = merged.lyricOffsetMs,
+            )
+        }
     }
 
     val mergedPlaylists = mergePlaylists(localPlaylists, remote.playlists)
     val mergedArtists = mergeArtistStats(localArtists, remote.artists)
-    val mergedHistory = (localHistory + remote.history)
-        .associateBy { PlayKey(it.trackId, it.startedAtMs) }
-        .values
-        .sortedBy { it.startedAtMs }
-        .takeLast(historyLimit)
+    val mergedHistory = mergeHistory(localHistory, remote.history, historyLimit)
 
     return MergeResult(
         tracks = mergedTracks,
@@ -112,6 +122,67 @@ fun mergeSyncPayload(
         history = mergedHistory,
     )
 }
+
+// 上传前与远端载荷合并，不能直接覆盖
+// agents see: .agents/memories/codes/core-SyncPayload.md#上传与恢复
+/**
+ * 上传前的载荷合并：以本机载荷为底，并入远端独有的统计与内容。
+ *
+ * 上传是单向动作，不能改动本机曲库；但远端可能存着本机没有的曲目统计，
+ * 直接覆盖会把另一台设备的数据抹掉，所以先按同一套规则合并再写回。
+ */
+fun mergePayloads(
+    local: SyncPayload,
+    remote: SyncPayload,
+    historyLimit: Int,
+): SyncPayload {
+    val localStats = local.tracks.associateBy { it.id }
+    val remoteStats = remote.tracks.associateBy { it.id }
+
+    val mergedTracks = local.tracks.map { stats ->
+        val other = remoteStats[stats.id]
+        if (other == null) stats else mergeTrackStats(stats, other)
+    } + remote.tracks.filter { it.id !in localStats }
+
+    return local.copy(
+        version = SyncPayload.SYNC_VERSION,
+        tracks = mergedTracks,
+        playlists = mergePlaylists(local.playlists, remote.playlists),
+        artists = mergeArtistStats(local.artists, remote.artists),
+        history = mergeHistory(local.history, remote.history, historyLimit),
+    )
+}
+
+/** 曲目本体转成载荷里的统计条目。 */
+private fun statsOf(track: Track): SyncedTrackStats = SyncedTrackStats(
+    id = track.id,
+    playCount = track.playCount,
+    listenedMs = track.listenedMs,
+    firstPlayedAtMs = track.firstPlayedAtMs,
+    lastPlayedAtMs = track.lastPlayedAtMs,
+    lyricOffsetMs = track.lyricOffsetMs,
+)
+
+/** 统计合并规则：累计量取大、首次取早、最近取晚，歌词偏移本机非零优先。 */
+private fun mergeTrackStats(local: SyncedTrackStats, remote: SyncedTrackStats): SyncedTrackStats =
+    local.copy(
+        playCount = maxOf(local.playCount, remote.playCount),
+        listenedMs = maxOf(local.listenedMs, remote.listenedMs),
+        firstPlayedAtMs = earlierTimestamp(local.firstPlayedAtMs, remote.firstPlayedAtMs),
+        lastPlayedAtMs = maxOf(local.lastPlayedAtMs, remote.lastPlayedAtMs),
+        lyricOffsetMs = local.lyricOffsetMs.takeIf { it != 0L } ?: remote.lyricOffsetMs,
+    )
+
+/** 播放记录按「曲目 id + 开始时刻」去重，按时间升序截到上限。 */
+private fun mergeHistory(
+    local: List<PlayRecord>,
+    remote: List<PlayRecord>,
+    historyLimit: Int,
+): List<PlayRecord> = (local + remote)
+    .associateBy { PlayKey(it.trackId, it.startedAtMs) }
+    .values
+    .sortedBy { it.startedAtMs }
+    .takeLast(historyLimit)
 
 /** 合并结果：曲目保留本机元数据，只更新统计字段。 */
 data class MergeResult(

@@ -32,7 +32,9 @@ import dev.follow.music.core.listeningStats
 import dev.follow.music.core.localTrackId
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.artistKey
+import dev.follow.music.core.mergePayloads
 import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.requireSupportedVersion
 import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.core.FloatingLyricsSettings
@@ -294,8 +296,12 @@ data class ChartState(
 data class SyncState(
     val config: WebDavConfig = WebDavConfig(),
     val testing: Boolean = false,
-    val syncing: Boolean = false,
-)
+    val uploading: Boolean = false,
+    val restoring: Boolean = false,
+) {
+    /** 任意一个同步动作进行中时，其余动作都不得并发发起。 */
+    val busy: Boolean get() = testing || uploading || restoring
+}
 
 /**
  * 进程级界面状态。
@@ -2403,7 +2409,7 @@ class FollowAppState(
     }
 
     fun testWebDavConnection() {
-        if (sync.testing) return
+        if (sync.busy) return
 
         val config = sync.config
         if (!config.isUsable) {
@@ -2413,26 +2419,80 @@ class FollowAppState(
 
         sync = sync.copy(testing = true)
         scope.launch {
-            runCatching { WebDavClient(config).verify() }
-                .onSuccess {
-                    sync = sync.copy(testing = false)
-                    notify("连接可用")
+            runCatching {
+                val client = WebDavClient(config)
+                try {
+                    client.verify()
+                } finally {
+                    client.close()
                 }
-                .onFailure { error ->
-                    AppLog.warn("sync", "WebDAV 连接失败：${error.message}")
-                    sync = sync.copy(testing = false)
-                    notify("连接失败：${error.message ?: "未知原因"}")
-                }
+            }.onSuccess {
+                sync = sync.copy(testing = false)
+                notify("连接可用")
+            }.onFailure { error ->
+                AppLog.warn("sync", "WebDAV 连接失败：${error.message}")
+                sync = sync.copy(testing = false)
+                notify("连接失败：${error.message ?: "未知原因"}")
+            }
         }
     }
 
     /**
-     * 双向同步：拉取远端载荷并与本机合并，合并结果再写回远端。
+     * 上传：把本机数据与远端已有载荷合并后写回远端，不改动本机曲库。
      *
-     * 远端不存在时视作首次同步，直接把本机数据上传。
+     * 远端不存在时直接写入本机载荷；合并是为了不抹掉另一台设备独有的曲目统计。
      */
-    fun syncWebDav() {
-        if (sync.syncing) return
+    fun uploadWebDav() {
+        startSync(uploading = true, action = "上传") { client ->
+            val local = syncPayloadOf(
+                tracks = library.tracks,
+                playlists = library.playlists,
+                history = library.history,
+                nowMs = nowMs(),
+                artistStats = library.artistStats,
+            )
+            val remote = readRemotePayload(client)
+            val payload = if (remote == null) local else mergePayloads(local, remote, HISTORY_LIMIT)
+            client.write(SYNC_PATH, FollowJson.encodeToString(SyncPayload.serializer(), payload))
+            nowMs()
+        }
+    }
+
+    /**
+     * 恢复：拉取远端载荷并与本机合并，只写本机，不回写远端。
+     *
+     * 远端不存在时视为没有可恢复的数据，给出提示而不是把空数据合进来。
+     */
+    fun restoreWebDav() {
+        startSync(restoring = true, action = "恢复") { client ->
+            val remote = readRemotePayload(client) ?: error("远端没有可恢复的数据，请先上传")
+            val merged = mergeSyncPayload(
+                localTracks = library.tracks,
+                localPlaylists = library.playlists,
+                localHistory = library.history,
+                remote = remote,
+                historyLimit = HISTORY_LIMIT,
+                localArtists = library.artistStats,
+            )
+            library = library.copy(
+                tracks = merged.tracks,
+                playlists = merged.playlists,
+                history = merged.history,
+                artistStats = merged.artists,
+            )
+            persistLibrary()
+            nowMs()
+        }
+    }
+
+    /** 上传与恢复共用的流程：校验配置、占住状态、建客户端、成功后记时间。 */
+    private fun startSync(
+        uploading: Boolean = false,
+        restoring: Boolean = false,
+        action: String,
+        block: suspend (WebDavClient) -> Long,
+    ) {
+        if (sync.busy) return
 
         val config = sync.config
         if (!config.isUsable) {
@@ -2440,53 +2500,36 @@ class FollowAppState(
             return
         }
 
-        sync = sync.copy(syncing = true)
+        sync = sync.copy(uploading = uploading, restoring = restoring)
         scope.launch {
             runCatching {
                 val client = WebDavClient(config)
-                val remoteText = client.read(SYNC_PATH)
-                val remote = remoteText?.let {
-                    runCatching { FollowJson.decodeFromString<SyncPayload>(it) }.getOrNull()
+                try {
+                    block(client)
+                } finally {
+                    client.close()
                 }
-
-                if (remote != null) {
-                    val merged = mergeSyncPayload(
-                        localTracks = library.tracks,
-                        localPlaylists = library.playlists,
-                        localHistory = library.history,
-                        remote = remote,
-                        historyLimit = HISTORY_LIMIT,
-                        localArtists = library.artistStats,
-                    )
-                    library = library.copy(
-                        tracks = merged.tracks,
-                        playlists = merged.playlists,
-                        history = merged.history,
-                        artistStats = merged.artists,
-                    )
-                }
-
-                val payload = syncPayloadOf(
-                    tracks = library.tracks,
-                    playlists = library.playlists,
-                    history = library.history,
-                    nowMs = nowMs(),
-                    artistStats = library.artistStats,
-                )
-                client.write(SYNC_PATH, FollowJson.encodeToString(SyncPayload.serializer(), payload))
-                payload.updatedAtMs
             }.onSuccess { stamp ->
-                val saved = config.copy(lastSyncedAtMs = stamp)
-                sync = sync.copy(config = saved, syncing = false)
+                val saved = sync.config.copy(lastSyncedAtMs = stamp)
+                sync = sync.copy(config = saved, uploading = false, restoring = false)
                 WebDavStore.save(saved)
-                persistLibrary()
-                notify("同步完成")
+                notify("${action}完成")
             }.onFailure { error ->
-                AppLog.error("sync", "WebDAV 同步失败", error)
-                sync = sync.copy(syncing = false)
-                notify("同步失败：${error.message ?: "未知原因"}")
+                AppLog.error("sync", "WebDAV ${action}失败", error)
+                sync = sync.copy(uploading = false, restoring = false)
+                notify("${action}失败：${error.message ?: "未知原因"}")
             }
         }
+    }
+
+    /** 读取并解析远端载荷；文件不存在返回 null，格式或版本不对直接报错，避免误覆盖。 */
+    private suspend fun readRemotePayload(client: WebDavClient): SyncPayload? {
+        val text = client.read(SYNC_PATH) ?: return null
+        val remote = runCatching { FollowJson.decodeFromString<SyncPayload>(text) }.getOrElse {
+            error("远端同步数据无法解析")
+        }
+        requireSupportedVersion(remote)
+        return remote
     }
 
     // ---------------------------------------------------------------- 内部
@@ -2813,6 +2856,7 @@ class FollowAppState(
                 currentTrackId = playback.value.trackId,
                 history = library.history,
                 libraryGrid = library.libraryGrid,
+                artistStats = library.artistStats,
             ),
         )
         refreshStats()

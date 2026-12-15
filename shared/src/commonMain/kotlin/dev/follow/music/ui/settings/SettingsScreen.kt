@@ -22,7 +22,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -108,6 +109,7 @@ private val SettingsHelp = HelpContent(
         "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
         "控制面板律动背景的粒子颜色取自封面，亮度与扩散随播放音频的响度与低频变化；关闭后不再绘制也不再分析。",
         "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
+        "WebDAV 上传只写远端，会先并入远端独有的数据；恢复只写本机，与远端按统计取大、歌单取并集的方式合并。",
     ),
 )
 
@@ -210,7 +212,8 @@ fun SettingsScreen(
                     sync = state.sync,
                     onEdit = { target -> webDavField = target },
                     onTest = { state.testWebDavConnection() },
-                    onSync = { state.syncWebDav() },
+                    onUpload = { state.uploadWebDav() },
+                    onRestore = { state.restoreWebDav() },
                 )
             }
 
@@ -836,15 +839,16 @@ private enum class WebDavField(val title: String, val placeholder: String) {
 /**
  * WebDAV 同步分组。
  *
- * 只暴露四件事：改地址、改凭据、测连接、立即同步；
- * 同步方向固定为「拉取 → 合并 → 写回」，不提供单向上传，避免出现两套行为。
+ * 只暴露五件事：改地址、改凭据、测连接、上传、恢复；
+ * 上传与恢复各自单向、互不自动触发：上传只写远端，恢复只写本机。
  */
 @Composable
 private fun WebDavGroup(
     sync: SyncState,
     onEdit: (WebDavField) -> Unit,
     onTest: () -> Unit,
-    onSync: () -> Unit,
+    onUpload: () -> Unit,
+    onRestore: () -> Unit,
 ) {
     val config = sync.config
     val lastSynced = config.lastSyncedAtMs
@@ -899,13 +903,39 @@ private fun WebDavGroup(
             onClick = onTest,
         )
         ListSectionItem(
-            title = "立即同步",
-            detail = "歌单与收听统计双向合并，合并结果写回远端",
-            icon = Icons.Rounded.Sync,
+            title = "上传到云端",
+            detail = "合并远端已有数据后写回，不改动本机曲库",
+            icon = Icons.Rounded.CloudUpload,
+            divider = true,
             trailing = {
-                ListSectionValue(if (sync.syncing) "同步中…" else lastSyncedText)
+                if (sync.uploading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    ListSectionValue("上传")
+                }
             },
-            onClick = onSync,
+            onClick = onUpload,
+        )
+        ListSectionItem(
+            title = "从云端恢复",
+            detail = "拉取远端并与本机合并 · 上次同步：$lastSyncedText",
+            icon = Icons.Rounded.CloudDownload,
+            trailing = {
+                if (sync.restoring) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    ListSectionValue("恢复")
+                }
+            },
+            onClick = onRestore,
         )
     }
 }

@@ -6,10 +6,14 @@ import dev.follow.music.core.Playlist
 import dev.follow.music.core.SyncedTrackStats
 import dev.follow.music.core.SyncPayload
 import dev.follow.music.core.Track
+import dev.follow.music.core.mergePayloads
 import dev.follow.music.core.mergeSyncPayload
+import dev.follow.music.core.requireSupportedVersion
 import dev.follow.music.core.syncPayloadOf
+import dev.follow.music.data.WebDavConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** 同步载荷的合并规则：统计取大、歌单取并集、记录去重。 */
 class SyncMergeTest {
@@ -209,5 +213,60 @@ class SyncMergeTest {
         assertEquals(999L, payload.updatedAtMs)
         assertEquals(2, payload.tracks.single().playCount)
         assertEquals(30L, payload.tracks.single().lyricOffsetMs)
+    }
+
+    @Test
+    fun uploadMergeKeepsRemoteOnlyTrackStats() {
+        val local = SyncPayload(
+            updatedAtMs = 500L,
+            tracks = listOf(SyncedTrackStats(id = "a", playCount = 5, listenedMs = 60_000L)),
+            playlists = listOf(Playlist(id = "p1", name = "本地", trackIds = listOf("a"), createdAtMs = 10L)),
+            history = listOf(PlayRecord("a", 100L)),
+            artists = listOf(ArtistStat(name = "周杰伦", listenedMs = 60_000L, playCount = 2)),
+        )
+        val remote = SyncPayload(
+            updatedAtMs = 100L,
+            tracks = listOf(
+                SyncedTrackStats(id = "a", playCount = 8, listenedMs = 30_000L, firstPlayedAtMs = 20L),
+                SyncedTrackStats(id = "gone", playCount = 3, listenedMs = 9_000L),
+            ),
+            playlists = listOf(
+                Playlist(id = "p1", name = "远端", trackIds = listOf("a", "gone"), createdAtMs = 10L),
+            ),
+            history = listOf(PlayRecord("a", 100L), PlayRecord("b", 300L)),
+            artists = listOf(ArtistStat(name = "温岚", listenedMs = 5_000L)),
+        )
+
+        val merged = mergePayloads(local, remote, historyLimit = 300)
+
+        assertEquals(500L, merged.updatedAtMs)
+        val a = merged.tracks.first { it.id == "a" }
+        assertEquals(8, a.playCount)
+        assertEquals(60_000L, a.listenedMs)
+        assertEquals(20L, a.firstPlayedAtMs)
+        assertEquals(3, merged.tracks.first { it.id == "gone" }.playCount)
+        assertEquals("本地", merged.playlists.single().name)
+        assertEquals(listOf("a", "gone"), merged.playlists.single().trackIds)
+        assertEquals(setOf("周杰伦", "温岚"), merged.artists.map { it.name }.toSet())
+        assertEquals(listOf(100L, 300L), merged.history.map { it.startedAtMs })
+    }
+
+    @Test
+    fun newerRemoteVersionIsRejected() {
+        assertFailsWith<IllegalStateException> {
+            requireSupportedVersion(SyncPayload(version = SyncPayload.SYNC_VERSION + 1))
+        }
+    }
+
+    @Test
+    fun webDavAddressGetsSchemeAndTrimmedSlash() {
+        assertEquals(
+            "https://dav.example.com/dav",
+            WebDavConfig(baseUrl = " dav.example.com/dav/ ").normalizedUrl,
+        )
+        assertEquals(
+            "http://192.168.1.5:5005/dav",
+            WebDavConfig(baseUrl = "http://192.168.1.5:5005/dav/").normalizedUrl,
+        )
     }
 }
