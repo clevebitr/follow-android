@@ -22,7 +22,10 @@ import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.FloatingLyricsStyle
+import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.data.AppearanceStore
+import dev.follow.music.data.AudioProcessingRuntime
+import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
@@ -309,6 +312,10 @@ class FollowAppState(
     var appearance by mutableStateOf(AppearanceStore.load())
         private set
 
+    /** 音频处理设置：响度均衡与歌曲交叉淡化。 */
+    var audioSettings by mutableStateOf(AudioSettingsStore.load())
+        private set
+
     /** 悬浮歌词设置：开关、样式与位置；落盘后通知浮层重读。 */
     var floatingLyrics by mutableStateOf(FloatingLyricsStore.load())
         private set
@@ -327,6 +334,8 @@ class FollowAppState(
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
     init {
+        // 后台播放服务可能先于界面启动，设置要在状态中枢创建时就推给运行时。
+        AudioProcessingRuntime.update(audioSettings)
         refreshStats()
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
@@ -672,6 +681,33 @@ class FollowAppState(
         }
 
         else -> false
+    }
+
+    // ---------------------------------------------------------------- 音频处理
+
+    /** 调音频参数时只更新内存与运行时，不逐帧写文件。 */
+    fun previewAudioSettings(settings: AudioProcessingSettings) {
+        if (audioSettings == settings) return
+        audioSettings = settings
+        AudioProcessingRuntime.update(settings)
+    }
+
+    /** 松手或切换开关后落盘。 */
+    fun commitAudioSettings() {
+        AudioSettingsStore.save(audioSettings)
+    }
+
+    fun setNormalizeEnabled(enabled: Boolean) {
+        applyAudioSettings(audioSettings.copy(normalizeEnabled = enabled))
+    }
+
+    fun setCrossfadeEnabled(enabled: Boolean) {
+        applyAudioSettings(audioSettings.copy(crossfadeEnabled = enabled))
+    }
+
+    private fun applyAudioSettings(settings: AudioProcessingSettings) {
+        previewAudioSettings(settings)
+        commitAudioSettings()
     }
 
     // ---------------------------------------------------------------- 外观

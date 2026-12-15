@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,11 +24,13 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -42,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.platform.FloatingLyricsHost
@@ -87,6 +93,7 @@ import dev.follow.music.ui.theme.PresetPalette
 import dev.follow.music.ui.theme.ThemeMode
 import dev.follow.music.ui.state.SyncState
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** 设置页的帮助内容：原先散在页面上的说明都收在这里。 */
 private val SettingsHelp = HelpContent(
@@ -95,6 +102,8 @@ private val SettingsHelp = HelpContent(
         "缓存、日志与播放数据都存放在应用私有目录，卸载应用会一并清除。",
         "「清理歌词与封面」只删缓存文件，歌词与封面之后会重新取；「只清封面」保留歌词缓存。",
         "「清空曲库与歌单」只删应用内的数据，不影响哔哩哔哩上的内容。",
+        "音量均衡实时按目标响度调整，整首播完后记住响度，下次直接按固定增益处理。",
+        "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
         "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
     ),
 )
@@ -157,6 +166,10 @@ fun SettingsScreen(
 
             item {
                 FloatingLyricsGroup(state = state)
+            }
+
+            item {
+                AudioProcessingGroup(state = state)
             }
 
             item {
@@ -450,6 +463,121 @@ private fun FloatingLyricsGroup(state: FollowAppState) {
             icon = Icons.Rounded.Style,
             trailing = { ListSectionValue("编辑") },
             onClick = { state.openFloatingLyricsStyle() },
+        )
+    }
+}
+
+/**
+ * 音频处理分组。
+ *
+ * 响度均衡与交叉淡化各有一个开关和一条参数滑杆；
+ * 滑杆拖动只改内存与运行时，松手才落盘，避免逐帧写文件。
+ */
+@Composable
+private fun AudioProcessingGroup(state: FollowAppState) {
+    val settings = state.audioSettings
+
+    ListSection("音频处理") {
+        ListSectionItem(
+            title = "音量均衡",
+            detail = if (settings.normalizeEnabled) {
+                "实时按目标响度调增益，整首播完后记住这首歌，下次直接按固定增益处理"
+            } else {
+                "关闭：保持原始音量"
+            },
+            icon = Icons.Rounded.GraphicEq,
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = settings.normalizeEnabled,
+                    onCheckedChange = { state.setNormalizeEnabled(it) },
+                )
+            },
+            onClick = { state.setNormalizeEnabled(!settings.normalizeEnabled) },
+        )
+        ListSectionContent(divider = true) {
+            AudioSliderRow(
+                label = "目标响度",
+                valueText = "${settings.targetLoudness.roundToInt()} LUFS",
+                value = settings.targetLoudness,
+                range = AudioProcessingSettings.MinTargetLoudness..AudioProcessingSettings.MaxTargetLoudness,
+                steps = 7,
+                enabled = settings.normalizeEnabled,
+                onChange = { value ->
+                    state.previewAudioSettings(settings.copy(targetLoudnessLufs = value))
+                },
+                onChangeFinished = { state.commitAudioSettings() },
+            )
+        }
+
+        ListSectionItem(
+            title = "歌曲交叉淡化",
+            detail = "下一首提前淡入并与当前曲目重叠，只在自动切歌时生效",
+            icon = Icons.Rounded.SwapHoriz,
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = settings.crossfadeEnabled,
+                    onCheckedChange = { state.setCrossfadeEnabled(it) },
+                )
+            },
+            onClick = { state.setCrossfadeEnabled(!settings.crossfadeEnabled) },
+        )
+        ListSectionContent {
+            AudioSliderRow(
+                label = "过渡时长",
+                valueText = if (settings.crossfadeSeconds <= 0f) {
+                    "不淡化"
+                } else {
+                    "${settings.crossfadeSeconds.roundToInt()} 秒"
+                },
+                value = settings.crossfadeSeconds,
+                range = 0f..AudioProcessingSettings.MaxCrossfadeSeconds,
+                steps = 11,
+                enabled = settings.crossfadeEnabled,
+                onChange = { value ->
+                    state.previewAudioSettings(settings.copy(crossfadeSeconds = value))
+                },
+                onChangeFinished = { state.commitAudioSettings() },
+            )
+        }
+    }
+}
+
+/** 音频处理参数滑杆：左边标签、右边当前值，下面一条滑杆。 */
+@Composable
+private fun AudioSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean,
+    onChange: (Float) -> Unit,
+    onChangeFinished: () -> Unit,
+) {
+    val contentAlpha = if (enabled) 1f else 0.45f
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            onValueChangeFinished = onChangeFinished,
+            valueRange = range,
+            steps = steps,
+            enabled = enabled,
         )
     }
 }
