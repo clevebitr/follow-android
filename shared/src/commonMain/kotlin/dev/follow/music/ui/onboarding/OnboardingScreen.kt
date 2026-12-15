@@ -5,6 +5,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +87,7 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val window = LocalWindowSize.current
     val isLastPage = pagerState.currentPage == pages.lastIndex
+    val blockerInteraction = remember { MutableInteractionSource() }
 
     PlatformBackHandler(enabled = true) {
         if (pagerState.currentPage > 0) {
@@ -95,18 +97,18 @@ fun OnboardingScreen(
         }
     }
 
+    // 根容器不能用 pointerInput 消费指针事件来挡穿透，会打断子按钮的点击判定
+    // agents see: .agents/memories/codes/ui-OnboardingScreen.md#遮罩与点击穿透
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            // 盖住底层界面：不消费指针的话，空处点击会穿透到后面的导航与胶囊。
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent().changes.forEach { it.consume() }
-                    }
-                }
-            },
+            // 用无涟漪的 clickable 占据最上层：既拦住穿透到底层界面，又不影响子按钮与分页。
+            .clickable(
+                interactionSource = blockerInteraction,
+                indication = null,
+                onClick = {},
+            ),
     ) {
         OnboardingBackdrop(modifier = Modifier.matchParentSize())
 
