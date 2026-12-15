@@ -9,9 +9,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import dev.follow.music.core.MusicRhythm
+import dev.follow.music.core.MusicRhythmSnapshot
 import dev.follow.music.ui.theme.FluidColors
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.rememberFluidColors
@@ -19,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -28,14 +33,12 @@ import kotlin.random.Random
  * 控制面板的星尘粒子背景。
  *
  * 粒子布局与三色取自当前封面取色：同一张封面每次生成同一套星尘，换曲后种子变化。
- * 律动数据来自音频处理器实时发布的 [MusicRhythm] 快照：整体响度控制亮度与半径，
- * 低频能量推动粒子扩散，起拍脉冲额外提亮。
+ * 每颗粒子有自己的上升速度、横向漂移、摆动与闪烁相位，因此画面是粒子在浮，而不是整层缩放；
+ * 低频能量只给每颗粒子一点沿自身方向的位移，起拍脉冲提亮并轻微放大光晕。
  *
- * 性能约定：
- *  - 绘制走 Compose Canvas（Skia GPU 硬件加速），不生成位图、不用 Modifier.blur；
- *  - 时间与律动只放在 draw 阶段读取的状态里，30fps 一跳，不触发重组；
- *  - 暂停后只跑几拍把亮度收回去就停掉协程，面板保持静止，不耗电；
- *  - 粒子与配色在记忆化里预分配，逐帧只做算术与几次 drawCircle。
+ * 光晕用预生成的径向渐变画刷（中心亮、边缘全透明），一次 drawCircle 画一颗，
+ * 不再用同心圆叠硬边。全部绘制走 Compose Canvas（Skia GPU 硬件加速），
+ * 时间与律动只在绘制阶段读取，30fps 一跳，不触发重组；暂停后收起亮度就停掉协程。
  */
 @Composable
 internal fun ControlPanelStardustBackground(
@@ -76,73 +79,106 @@ internal fun ControlPanelStardustBackground(
         val bass = motion.bass
         val pulse = motion.pulse
         val centerX = width * 0.5f
-        val centerY = height * 0.52f
+        val centerY = height * 0.5f
         val minDimension = minOf(width, height)
-        val spread = 1f + (bass * 0.16f + pulse * 0.12f) * strength
-        val glow = (0.26f + level * 0.46f + pulse * 0.34f) * strength
 
-        // 两团大而淡的柔光垫底，让星尘像浮在磨砂玻璃里而不是贴上去。
-        drawCircle(
-            color = palette.colors[0].copy(alpha = 0.10f * strength * (0.5f + level)),
-            radius = width * 0.55f,
-            center = Offset(
-                x = centerX - width * 0.22f + sin(time * 0.35f) * width * 0.06f,
-                y = centerY,
-            ),
+        // 两团大而淡的柔光垫底，同样用径向渐变，边缘全透明，不留硬边。
+        drawSoftGlow(
+            brush = palette.glows[0],
+            centerX = centerX - width * 0.24f + sin(time * 0.28f) * width * 0.08f,
+            centerY = centerY + cos(time * 0.22f) * height * 0.12f,
+            radius = width * 0.62f,
+            alpha = (0.16f + level * 0.16f) * strength,
         )
-        drawCircle(
-            color = palette.colors[1].copy(alpha = 0.08f * strength * (0.4f + bass)),
-            radius = width * 0.45f,
-            center = Offset(
-                x = centerX + width * 0.24f,
-                y = centerY + cos(time * 0.3f) * height * 0.14f,
-            ),
+        drawSoftGlow(
+            brush = palette.glows[1],
+            centerX = centerX + width * 0.26f + cos(time * 0.24f) * width * 0.07f,
+            centerY = centerY + sin(time * 0.3f) * height * 0.1f,
+            radius = width * 0.5f,
+            alpha = (0.12f + bass * 0.16f) * strength,
         )
+
+        val rhythmAlpha = 0.28f + 0.55f * level + 0.35f * pulse
+        val radiusBoost = 0.72f + level * 0.5f + pulse * 0.45f
+        val pushBase = bass * strength * minDimension * 0.055f
 
         particles.forEach { particle ->
-            val driftX = sin(time * particle.driftSpeedX + particle.phase) * particle.driftAmp
-            val driftY = cos(time * particle.driftSpeedY + particle.phase * 1.37f) * particle.driftAmp * 0.7f
-            val x = centerX + (particle.x - 0.5f) * width * spread + driftX * width
-            val y = centerY + (particle.y - 0.5f) * height * spread + driftY * height
-            if (x < -8f || x > width + 8f || y < -8f || y > height + 8f) return@forEach
+            // 每颗粒子独立上升 + 摆动，到边缘前淡出再回卷，不会看到瞬移。
+            val xNorm = wrap01(
+                particle.baseX +
+                    particle.velocityX * time +
+                    sin(time * particle.wobbleSpeed + particle.phase) * particle.wobbleAmp,
+            )
+            val yNorm = wrap01(
+                particle.baseY +
+                    particle.velocityY * time +
+                    cos(time * particle.wobbleSpeed * 0.9f + particle.phase * 1.3f) *
+                    particle.wobbleAmp * 0.75f,
+            )
+            val edgeFade = (minOf(xNorm, 1f - xNorm, yNorm, 1f - yNorm) / EdgeFadeWidth)
+                .coerceIn(0f, 1f)
+            if (edgeFade <= 0.01f) return@forEach
 
-            val twinkle = 0.7f + 0.3f * sin(time * particle.twinkleSpeed + particle.twinklePhase)
-            val alpha = (particle.alpha * twinkle * (0.2f + glow * 0.8f)).coerceIn(0f, 0.92f)
+            val twinkle = 0.68f + 0.32f * sin(time * particle.twinkleSpeed + particle.twinklePhase)
+            val alpha = (particle.alpha * twinkle * edgeFade * rhythmAlpha * strength).coerceIn(0f, 0.95f)
             if (alpha <= 0.01f) return@forEach
 
-            val radius = particle.radius * minDimension *
-                (0.82f + level * 0.5f + pulse * 0.4f) * (0.85f + strength * 0.25f)
-            val color = palette.colors[particle.colorIndex]
-            // 三层同心圆叠出柔光：外晕、内晕、亮核，都是硬件加速的 drawCircle。
-            drawCircle(color = color.copy(alpha = alpha * 0.22f), radius = radius * 3.2f, center = Offset(x, y))
-            drawCircle(color = color.copy(alpha = alpha * 0.45f), radius = radius * 1.9f, center = Offset(x, y))
-            drawCircle(
-                color = palette.cores[particle.colorIndex].copy(alpha = alpha * 0.9f),
-                radius = radius,
-                center = Offset(x, y),
+            // 低频只给粒子一点沿自身方向的位移，聚散由每颗粒子各自承担，不整体缩放画布。
+            val push = pushBase * particle.reactivity
+            val x = xNorm * width + cos(particle.pushAngle) * push
+            val y = yNorm * height + sin(particle.pushAngle) * push
+            val glowRadius = particle.glowScale * minDimension * radiusBoost
+
+            drawSoftGlow(
+                brush = palette.glows[particle.colorIndex],
+                centerX = x,
+                centerY = y,
+                radius = glowRadius,
+                alpha = alpha,
             )
         }
     }
 }
 
+/** 用预生成的径向渐变画刷画一团柔光；画刷以原点为单位圆，靠画布矩阵移到目标位置与大小。 */
+private fun DrawScope.drawSoftGlow(
+    brush: Brush,
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    alpha: Float,
+) {
+    if (alpha <= 0.004f || radius <= 0.5f) return
+    withTransform({
+        translate(centerX, centerY)
+        scale(radius, radius, pivot = Offset.Zero)
+    }) {
+        drawCircle(brush = brush, radius = 1f, center = Offset.Zero, alpha = alpha)
+    }
+}
+
+private fun wrap01(value: Float): Float = value - floor(value)
+
 /** 粒子池：全部参数由封面配色派生的种子决定，同封面布局稳定。 */
 private data class StardustParticle(
-    val x: Float,
-    val y: Float,
-    val radius: Float,
-    val alpha: Float,
-    val colorIndex: Int,
+    val baseX: Float,
+    val baseY: Float,
+    val velocityX: Float,
+    val velocityY: Float,
+    val wobbleAmp: Float,
+    val wobbleSpeed: Float,
     val phase: Float,
-    val driftSpeedX: Float,
-    val driftSpeedY: Float,
-    val driftAmp: Float,
     val twinkleSpeed: Float,
     val twinklePhase: Float,
+    val glowScale: Float,
+    val alpha: Float,
+    val colorIndex: Int,
+    val reactivity: Float,
+    val pushAngle: Float,
 )
 
 private class StardustPalette(
-    val colors: List<Color>,
-    val cores: List<Color>,
+    val glows: List<Brush>,
     val seed: Int,
 ) {
     companion object {
@@ -152,11 +188,18 @@ private class StardustPalette(
                 val packed = (channel(color.red) shl 16) or (channel(color.green) shl 8) or channel(color.blue)
                 acc * 31 + packed
             }
-            return StardustPalette(
-                colors = list,
-                cores = list.map { lerp(it, Color.White, 0.45f) },
-                seed = seed,
-            )
+            val glows = list.map { color ->
+                val core = lerp(color, Color.White, 0.55f)
+                Brush.radialGradient(
+                    0f to core.copy(alpha = 1f),
+                    0.28f to color.copy(alpha = 0.72f),
+                    0.62f to color.copy(alpha = 0.22f),
+                    1f to color.copy(alpha = 0f),
+                    center = Offset.Zero,
+                    radius = 1f,
+                )
+            }
+            return StardustPalette(glows = glows, seed = seed)
         }
 
         private fun channel(value: Float): Int = (value * 255f).toInt().coerceIn(0, 255)
@@ -173,17 +216,20 @@ private fun seedStardustParticles(seed: Int): List<StardustParticle> {
             else -> 2
         }
         StardustParticle(
-            x = random.nextFloat(),
-            y = random.nextFloat(),
-            radius = 0.004f + random.nextFloat() * 0.010f,
-            alpha = 0.3f + random.nextFloat() * 0.45f,
-            colorIndex = colorIndex,
+            baseX = random.nextFloat(),
+            baseY = random.nextFloat(),
+            velocityX = (random.nextFloat() * 2f - 1f) * 0.022f,
+            velocityY = -(0.012f + random.nextFloat() * 0.024f),
+            wobbleAmp = 0.008f + random.nextFloat() * 0.018f,
+            wobbleSpeed = 0.5f + random.nextFloat() * 1.1f,
             phase = random.nextFloat() * TwoPi,
-            driftSpeedX = 0.15f + random.nextFloat() * 0.35f,
-            driftSpeedY = 0.12f + random.nextFloat() * 0.3f,
-            driftAmp = 0.006f + random.nextFloat() * 0.018f,
-            twinkleSpeed = 0.6f + random.nextFloat() * 1.8f,
+            twinkleSpeed = 0.7f + random.nextFloat() * 1.9f,
             twinklePhase = random.nextFloat() * TwoPi,
+            glowScale = 0.014f + random.nextFloat() * 0.026f,
+            alpha = 0.5f + random.nextFloat() * 0.45f,
+            colorIndex = colorIndex,
+            reactivity = 0.4f + random.nextFloat() * 1.1f,
+            pushAngle = random.nextFloat() * TwoPi,
         )
     }
 }
@@ -233,9 +279,10 @@ private class StardustMotion {
     }
 }
 
-private val MusicRhythmSnapshotZero = dev.follow.music.core.MusicRhythmSnapshot()
+private val MusicRhythmSnapshotZero = MusicRhythmSnapshot()
 
 private const val StardustParticleCount = 42
+private const val EdgeFadeWidth = 0.07f
 private const val PlayingTickMs = 32L
 private const val PausedTickMs = 64L
 private const val PausedDecayTicks = 12

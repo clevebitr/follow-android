@@ -7,9 +7,14 @@
 - 暂停后只再跑最多 12 拍把包络收回到 0 就停掉协程并 `settle()`，面板保持静态不耗电；
   恢复播放或页面销毁时 `LaunchedEffect` 自然重建/取消。不要改成 `withFrameNanos`
   或 `InfiniteTransition`，那会强迫每帧满刷。
-- 粒子池（42 颗）与配色在 `remember` 里按封面种子预分配；逐帧只做算术与三次
-  `drawCircle`（外晕、内晕、亮核），不用 `Modifier.blur`、不建离屏层、不生成位图，
-  全部走 Compose Canvas 的 Skia GPU 硬件加速路径。
+- 粒子池（42 颗）与配色在 `remember` 里按封面种子预分配；逐帧只做算术与一次
+  `drawCircle(brush=..., radius=1f, alpha=...)`，光晕用预生成的单位圆径向渐变画刷，
+  靠 `withTransform { translate; scale(radius) }` 移到目标位置与大小——画刷尺寸恒为 1，
+  ShaderBrush 缓存住唯一一个 Shader，不会逐帧重建，也不用 `Modifier.blur`、不建离屏层。
+  不要用多层同心实心圆叠光晕：那只能画出硬边圆盘。
+- 粒子运动来自各自的速度（纵向缓慢上升、横向漂移）与正弦摆动，越界前在边缘淡出再回卷；
+  低频只按每颗粒子自己的方向与响应系数给一点位移，不要乘到全部粒子坐标上，
+  否则观感是整层画布在缩放而不是星尘在漂浮。
 - 颜色取自 `rememberFluidColors`（封面取色的三槽位），种子由三色 RGB 打包哈希得到：
   同一张封面布局固定，换曲换种子；封面无可用色相时回落到主题色。
 
