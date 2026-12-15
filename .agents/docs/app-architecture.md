@@ -268,6 +268,7 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   只出 debug 包并发布为 prerelease；已存在 Release 的标签跳过构建。
 - 单元测试拆在独立流程，只在 PR、main 与手动触发时运行；完整流程与缓存策略见
   [ci-pipeline.md](ci-pipeline.md)。
+- 正式版发布后自动在 Discussions 创建公告并 `@` 贡献者，调试版不发公告。
 - 发布签名从仓库 Secrets 还原（`FOLLOW_KEYSTORE_BASE64` / `FOLLOW_KEYSTORE_PASSWORD`），
   缺任一项时产物退化为未签名并在日志里给出告警。
 

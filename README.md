@@ -117,6 +117,8 @@ FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.mus
 触发调试版流程，只构建 debug 包并发布为 prerelease。已存在 Release 的标签不会重复构建。
 标签里的版本号由 CI 注入（`-PfollowVersionName` / `-PfollowVersionCode`），
 Release 说明由提交记录自动生成，并附带按开发者汇总的贡献度与变更清单。
+正式版发布的同一条说明还会自动发到 Discussions（Announcements，权限不足时
+回退到 General）并 `@` 贡献者，走 GitHub 原生通知提醒开发者。
 
 单元测试独立在 `test` 流程中运行（PR、main 与手动触发），不随标签发布重复执行。
 AI 代码评审使用 PR-Agent + OpenRouter 免费模型，需要在仓库 Secrets 中配置

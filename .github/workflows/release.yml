@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  discussions: write
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -141,3 +142,21 @@ jobs:
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               dist/*.apk
           fi
+
+      # Issue/PR 之外，只有 Discussions 是官方支持 @mention 通知的公告场景。
+      # Announcements 分类可能要求 maintain 权限，失败时自动回退到 General。
+      - name: 发布公告到 Discussions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          cp "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/discussion.md"
+          printf '\n\n---\n发布页：https://github.com/%s/releases/tag/%s\n' "$REPO" "$TAG" >> "$RUNNER_TEMP/discussion.md"
+          python3 .github/scripts/create_discussion.py \
+            --repo "$REPO" \
+            --category Announcements \
+            --fallback-category General \
+            --title "Follow $VERSION 已发布" \
+            --body-file "$RUNNER_TEMP/discussion.md"

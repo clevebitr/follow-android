@@ -22,7 +22,7 @@
 | 文件 | 触发 | 职责 |
 | --- | --- | --- |
 | `.github/workflows/test.yml` | PR、push main、手动 | 运行 `:shared:testAndroidHostTest` |
-| `.github/workflows/release.yml` | 推送标签 `v*` | 仅处理正式标签，只出 release 包 |
+| `.github/workflows/release.yml` | 推送标签 `v*` | 仅处理正式标签，只出 release 包并在 Discussions 发公告 |
 | `.github/workflows/debug.yml` | 推送标签 `v*-d` | 仅处理调试标签，只出 debug 包 |
 | `.github/workflows/ai-review.yml` | PR 与 PR 评论命令 | PR-Agent 自动评审与摘要 |
 | `.github/workflows/cache-maintenance.yml` | 每周定时与手动 | 滚动清理 Actions 缓存 |
@@ -47,8 +47,15 @@
 涉及文件数与逐条变更列表。
 
 存在 `docs/releases/<tag>.md` 时，该文件作为「版本说明」并入自动生成的说明。
-说明中的 GitHub 账号以 `@` 形式列出，同时 `@` 仓库所有者，借助 GitHub 原生
-通知能力向开发者发送新版本邮件提醒，不再额外接入 SMTP。
+说明中的 GitHub 账号以 `@` 形式列出，同时 `@` 仓库所有者。
+
+正式版发布 Release 后，`release.yml` 调用 `.github/scripts/create_discussion.py`
+在 Discussions 发布同名公告，正文附带 Release 链接、变更说明与 `@贡献者`；
+同一标题已存在时跳过。优先使用 `Announcements` 分类，若自动化账号权限不足，
+回退到开放式 `General` 分类。调试版流程不自动发公告，避免测试版本产生噪音。
+
+Release 正文里的 `@` 不会触发通知，只有 Issue、PR、Discussion 等会话中的
+`@mention` 才会进入 GitHub participating 通知（并受个人邮件设置控制）。
 
 ### 缓存策略与滚动清理
 
@@ -80,6 +87,8 @@
 | `FOLLOW_KEYSTORE_BASE64` | 正式版发布签名 keystore | 正式版签名需要 |
 | `FOLLOW_KEYSTORE_PASSWORD` | 发布签名口令 | 正式版签名需要 |
 | `OPENROUTER_API_KEY` | AI 代码评审 | 可选，未配置时跳过 |
+
+`release.yml` 还需要 `discussions: write` 权限，该权限已写入工作流配置。
 
 `FOLLOW_KEY_ALIAS` 在正式版流程中固定为 `follow`，如需修改口令相关行为，
 同步调整 `androidApp/build.gradle.kts` 与 `release.yml`。
