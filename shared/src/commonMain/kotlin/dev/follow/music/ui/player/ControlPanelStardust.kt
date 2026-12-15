@@ -9,11 +9,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.core.MusicRhythmSnapshot
 import dev.follow.music.ui.theme.FluidColors
@@ -45,11 +57,15 @@ internal fun ControlPanelStardustBackground(
     isPlaying: Boolean,
     intensity: Float,
     modifier: Modifier = Modifier,
+    maskShape: Shape = RectangleShape,
 ) {
+    val layoutDirection = LocalLayoutDirection.current
     val colors = rememberFluidColors(LocalArtworkPalette.current)
     val palette = remember(colors) { StardustPalette.of(colors) }
     val particles = remember(palette.seed) { seedStardustParticles(palette.seed) }
     val motion = remember { StardustMotion() }
+    val maskErasePath = remember { MaskErasePath() }
+    val layerPaint = remember { Paint() }
     val strength = 0.35f + 0.65f * intensity.coerceIn(0f, 1f)
 
     LaunchedEffect(isPlaying) {
@@ -73,6 +89,16 @@ internal fun ControlPanelStardustBackground(
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
+        val hasMask = maskShape !== RectangleShape
+        val canvas = drawContext.canvas
+        // 光晕会画出画布范围，先按画布矩形裁掉；矩形裁剪是解析裁剪，不生成软件蒙版。
+        canvas.save()
+        canvas.clipRect(Rect(0f, 0f, width, height))
+        if (hasMask) {
+            // 显式开一层：后面用 Clear 抠掉圆角外的区域，不能抠到父级画布上的面板底色与背景。
+            // 图形的圆角裁剪会给每帧重绘生成软件蒙版，不能走 shape/clipPath。
+            canvas.saveLayer(Rect(0f, 0f, width, height), layerPaint)
+        }
 
         val time = motion.time
         val level = motion.level
@@ -137,6 +163,43 @@ internal fun ControlPanelStardustBackground(
                 alpha = alpha,
             )
         }
+
+        // DstIn 只作用于绘制几何覆盖的像素，用圆角路径做 DstIn 抠不掉路径外的部分；
+        // 因此反过来构造「面板外部」的路径，用 Clear 直接抠掉。
+        if (hasMask) {
+            val erasePath = maskErasePath.obtain(size, maskShape, layoutDirection, this)
+            drawPath(erasePath, Color.Black, blendMode = BlendMode.Clear)
+            canvas.restore()
+        }
+        canvas.restore()
+    }
+}
+
+/** 面板外部区域的缓存路径：尺寸与形状不变时只构造一次。 */
+private class MaskErasePath {
+    private val path = Path()
+    private var width = -1f
+    private var height = -1f
+    private var shape: Shape? = null
+
+    fun obtain(
+        size: Size,
+        maskShape: Shape,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Path {
+        if (width != size.width || height != size.height || shape !== maskShape) {
+            width = size.width
+            height = size.height
+            shape = maskShape
+            val inside = Path().apply {
+                addOutline(maskShape.createOutline(size, layoutDirection, density))
+            }
+            val full = Path().apply { addRect(Rect(0f, 0f, size.width, size.height)) }
+            path.reset()
+            path.op(full, inside, PathOperation.Difference)
+        }
+        return path
     }
 }
 

@@ -31,3 +31,15 @@
 - 设置项 `panelRhythmEnabled` / `panelRhythmIntensity` 存在 `appearance.json` 的
   `AppearanceSettings` 里，设置页「外观」分组最下方；关掉时界面不绘制背景，
   同时 `FollowAppState` 把 `MusicRhythm.enabled` 置 false，处理器跳过整段分析。
+
+# 圆角裁剪会生成软件蒙版
+
+- 症状：播放页控制面板打开星尘后，进程里 `hwuiTask0/1` 各占约 8%，栈顶在
+  `render_sw_mask` / `SkPixmap::erase`；暂停后仍存在。原因是面板外层 `Surface` 的圆角
+  shape 裁剪包着每 32ms 重绘一次的星尘层，HWUI 每次都重新生成一张圆角软件蒙版。
+- 处理：面板底色与描边改为 `drawWithCache` 里直接画圆角路径，星尘画布自己收边：
+  先 `clipRect` 裁掉画出画布的光晕（矩形裁剪是解析裁剪，不走软件蒙版），
+  再 `saveLayer`，最后用「整矩形减去圆角面板」的外部区域路径 `BlendMode.Clear` 抠掉圆角外区域；
+  外部路径按画布尺寸与形状缓存。不要再把星尘放进圆角 shape 裁剪的层里。
+- 别用 `DstIn` 的圆角路径做蒙版：`DstIn` 只作用于绘制几何覆盖到的像素，圆角路径之外的
+  像素原样保留，四角会留下矩形溢出；要清掉外部区域必须画「外部区域」的几何并用 `Clear`/`DstOut`。

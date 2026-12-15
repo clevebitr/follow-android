@@ -311,26 +311,32 @@ private fun LyricLineRow(
             past -> drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
 
             active -> {
-                val progress = lineProgress(timeProvider(), lineStartMs, lineEndMs)
                 val times = charTimes
-                if (progress == null || times == null) {
+                // 没有词级时间表的行在行首一次性点亮，画面不随时间变化；
+                // 这里不读 timeProvider，避免时间每帧推进都让这一行失效重画。
+                if (times == null) {
                     drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
                 } else {
-                    val sweep = charSweep(times, progress)
-                    if (sweep != null) {
-                        val safeIndex = sweep.charIndex
-                            .coerceAtMost(textLayout.layoutInput.text.length - 1)
-                        if (safeIndex >= 0) {
-                            val box = textLayout.getBoundingBox(safeIndex)
-                            val right = box.left + box.width * sweep.fraction
-                            if (right > 0f) {
-                                drawSweep(
-                                    layout = textLayout,
-                                    rowIndex = textLayout.getLineForOffset(safeIndex),
-                                    right = right,
-                                    color = litColor,
-                                    featherPx = featherPx,
-                                )
+                    val progress = lineProgress(timeProvider(), lineStartMs, lineEndMs)
+                    if (progress == null) {
+                        drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
+                    } else {
+                        val sweep = charSweep(times, progress)
+                        if (sweep != null) {
+                            val safeIndex = sweep.charIndex
+                                .coerceAtMost(textLayout.layoutInput.text.length - 1)
+                            if (safeIndex >= 0) {
+                                val box = textLayout.getBoundingBox(safeIndex)
+                                val right = box.left + box.width * sweep.fraction
+                                if (right > 0f) {
+                                    drawSweep(
+                                        layout = textLayout,
+                                        rowIndex = textLayout.getLineForOffset(safeIndex),
+                                        right = right,
+                                        color = litColor,
+                                        featherPx = featherPx,
+                                    )
+                                }
                             }
                         }
                     }

@@ -15,10 +15,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -68,7 +71,7 @@ fun FollowBackdrop(
 
     Box(modifier = modifier.fillMaxSize().background(surface)) {
         when {
-            field != null -> FluidBackdrop(field = field, surface = surface, dark = dark)
+            field != null -> FluidBackdrop(field = field, surface = surface, dark = dark, scrim = scrimShader)
 
             !coverUrl.isNullOrBlank() -> {
                 val request = remember(coverUrl) {
@@ -91,7 +94,11 @@ fun FollowBackdrop(
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize().background(scrimShader))
+        if (field == null) {
+            // 静态档与无封面时的遮罩单独成层：不然整屏渐变会跟着内容逐帧重画；
+            // 流体档的遮罩已画在它自己的层里。
+            Box(modifier = Modifier.fillMaxSize().graphicsLayer().background(scrimShader))
+        }
 
         content()
     }
@@ -107,50 +114,71 @@ fun FollowBackdrop(
  *
  * 三层色场在一个画布里画完，逐帧只有几条 `drawCircle`；
  * 触发频率由 [BackdropDefaults.DriftTickMs] 控制，不跟屏幕刷新率挂钩。
+ *
+ * 色场自带 `graphicsLayer`：色场是整屏的大面积渐变，不缓存成层就会在每次根绘制时
+ * 跟着歌词重画一遍；成层后只有相位变化的那十几帧才重画，其余帧只是一次贴图合成。
+ * 渐变画刷在 `drawWithCache` 里按颜色预生成，每跳只改位移，不重建着色器。
  */
 @Composable
-private fun BoxScope.FluidBackdrop(field: FluidField, surface: Color, dark: Boolean) {
+private fun BoxScope.FluidBackdrop(
+    field: FluidField,
+    surface: Color,
+    dark: Boolean,
+    scrim: Brush,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .drawWithContent {
-                drawContent()
-
+            .graphicsLayer()
+            .drawWithCache {
                 val colors = field.colors
                 // 浅色档把底层色场压淡：光斑与底色都按深色观感调过，不减淡会像蒙了一层灰。
-                drawRect(
-                    brush = if (dark) {
-                        Brush.verticalGradient(
-                            0f to colors.base.copy(alpha = 0.55f),
-                            0.45f to surface,
-                            1f to colors.accent.copy(alpha = 0.45f),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to colors.base.copy(alpha = 0.22f),
-                            0.45f to surface,
-                            1f to colors.accent.copy(alpha = 0.18f),
-                        )
-                    },
-                )
+                val baseBrush = if (dark) {
+                    Brush.verticalGradient(
+                        0f to colors.base.copy(alpha = 0.55f),
+                        0.45f to surface,
+                        1f to colors.accent.copy(alpha = 0.45f),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to colors.base.copy(alpha = 0.22f),
+                        0.45f to surface,
+                        1f to colors.accent.copy(alpha = 0.18f),
+                    )
+                }
+                // 单位圆径向渐变画刷：画布矩阵负责位移与尺寸，每跳不重建 Shader。
+                val blobBrushes = FluidBlobSpecs.map { blob ->
+                    val blobColor = colors.of(blob.slot).copy(alpha = blob.alpha)
+                    Brush.radialGradient(
+                        0f to blobColor,
+                        1f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f,
+                    )
+                }
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush = baseBrush)
 
-                val travel = field.phase * 2f * PI.toFloat()
-                for (blob in FluidBlobSpecs) {
-                    val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
-                    val center = Offset(
-                        x = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width,
-                        y = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height,
-                    )
-                    val radius = size.width * blob.radiusFraction
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(colors.of(blob.slot).copy(alpha = blob.alpha), Color.Transparent),
-                            center = center,
-                            radius = radius,
-                        ),
-                        radius = radius,
-                        center = center,
-                    )
+                    val travel = field.phase * 2f * PI.toFloat()
+                    FluidBlobSpecs.forEachIndexed { index, blob ->
+                        val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
+                        val centerX = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width
+                        val centerY = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height
+                        val radius = size.width * blob.radiusFraction
+                        withTransform({
+                            translate(centerX, centerY)
+                            scale(radius, radius, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(
+                                brush = blobBrushes[index],
+                                radius = 1f,
+                                center = Offset.Zero,
+                            )
+                        }
+                    }
+
+                    drawRect(brush = scrim)
                 }
             },
     )

@@ -70,7 +70,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -714,24 +719,36 @@ private fun Controls(
     rhythmIntensity: Float,
 ) {
     val panelShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
-    Surface(
+    val panelColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+    val panelBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+    val layoutDirection = LocalLayoutDirection.current
+    // 面板不能用带圆角的形状裁剪：圆角裁剪会在星尘每次重绘时生成一张软件蒙版。
+    // 底色与描边直接画圆角路径，星尘则在离屏层里用 DstIn 蒙版收边。
+    // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#圆角裁剪会生成软件蒙版
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = panelShape,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
-        tonalElevation = 0.dp,
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .drawWithCache {
+                val panelPath = Path().apply {
+                    addOutline(panelShape.createOutline(size, layoutDirection, this@drawWithCache))
+                }
+                val borderStroke = Stroke(width = 1.dp.toPx())
+                onDrawWithContent {
+                    drawPath(panelPath, panelColor)
+                    drawContent()
+                    drawPath(panelPath, panelBorderColor, style = borderStroke)
+                }
+            },
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (rhythmEnabled) {
                 ControlPanelStardustBackground(
                     isPlaying = isPlaying,
                     intensity = rhythmIntensity,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clip(panelShape),
+                    maskShape = panelShape,
+                    modifier = Modifier.matchParentSize(),
                 )
             }
             Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
