@@ -112,6 +112,7 @@ import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
+import dev.follow.music.ui.library.PlaylistExportSheet
 import dev.follow.music.ui.library.PlaylistNameDialog
 import dev.follow.music.ui.platform.PlatformBackHandler
 import dev.follow.music.ui.player.LyricOffsetSheet
@@ -158,6 +159,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 fun App(
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
+    sharedPlaylistText: String? = null,
+    onSharedPlaylistTextConsumed: () -> Unit = {},
     openPlayerRequest: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
@@ -195,6 +198,13 @@ fun App(
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         state.submitInput(text)
         onSharedTextConsumed()
+    }
+
+    // 「打开方式」送来歌单 JSON 时直接按歌单分享导入，不经链接解析。
+    LaunchedEffect(sharedPlaylistText) {
+        val text = sharedPlaylistText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        state.importSharedPlaylist(text)
+        onSharedPlaylistTextConsumed()
     }
 
     LaunchedEffect(openPlayerRequest) {
@@ -321,9 +331,11 @@ fun App(
                 TrackEditDialog(edit = state.edit, state = state)
                 LyricOffsetSheet(state = state)
                 PlaylistPickerSheet(dialog = state.playlistDialog, state = state)
+                PlaylistExportSheet(state = state)
                 PlaylistNameDialog(
                     dialog = state.playlistDialog,
                     onNameChange = state::updatePlaylistName,
+                    onDescriptionChange = state::updatePlaylistDescription,
                     onConfirm = state::savePlaylistName,
                     onDismiss = state::closePlaylistDialog,
                 )

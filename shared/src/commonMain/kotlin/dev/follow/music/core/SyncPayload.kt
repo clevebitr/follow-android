@@ -73,6 +73,7 @@ fun syncPayloadOf(
  * 统计字段一律取两侧较大值而不是相加：同一份数据来回同步时相加会把次数翻倍，
  * 取大值在「多设备各听了一部分」的场景下略保守，但不会凭空放大。
  * 歌单按 id 合并曲目、保留本机名称；播放记录按「曲目 + 开始时刻」去重。
+ * 歌单的简介与指定封面属于人工填写，本机有值以本机为准；歌单收听时长取两侧较大值。
  */
 fun mergeSyncPayload(
     localTracks: List<Track>,
@@ -129,7 +130,14 @@ private fun mergePlaylists(local: List<Playlist>, remote: List<Playlist>): List<
         merged[playlist.id] = if (existing == null) {
             playlist
         } else {
-            existing.copy(trackIds = (existing.trackIds + playlist.trackIds).distinct())
+            existing.copy(
+                trackIds = (existing.trackIds + playlist.trackIds).distinct(),
+                // 简介与封面是人工填写的内容：本机为空时才接受远端，不让同步冲掉手写值。
+                description = existing.description.takeIf { it.isNotBlank() } ?: playlist.description,
+                coverUrl = existing.coverUrl?.takeIf { it.isNotBlank() } ?: playlist.coverUrl,
+                // 与逐曲统计同一口径：收听时长取较大值，来回同步不会相加翻倍。
+                listenedMs = maxOf(existing.listenedMs, playlist.listenedMs),
+            )
         }
     }
 

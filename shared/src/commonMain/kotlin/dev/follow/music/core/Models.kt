@@ -46,6 +46,13 @@ data class Track(
      * 老数据没有这个字段时按原始串现算，落库时会补齐。
      */
     val artistNames: List<String> = emptyList(),
+    /**
+     * 占位曲目：只有标题、作者与专辑，没有音频源。
+     *
+     * 由分享歌单导入产生，只在所属歌单里展示并提示用户自行准备音频；
+     * 曲库列表、随机队列与统计都跳过它，导入链接认领后才转为正式曲目。
+     */
+    val pendingSource: Boolean = false,
 ) {
     /** 拆分后的作者名；字段为空（老数据）时现算一次。 */
     val artists: List<String>
@@ -121,8 +128,29 @@ data class Playlist(
     val name: String,
     val trackIds: List<String> = emptyList(),
     val createdAtMs: Long = 0L,
+    /** 分享导入后尚未获取元数据的预处理歌单；为真时详情页给出「获取元数据」入口。 */
+    val pendingMetadata: Boolean = false,
+    /** 歌单简介：用户手写的一句话说明，随 WebDAV 同步与分享文件一起带出。 */
+    val description: String = "",
+    /** 用户指定的封面地址；为空时取歌单里第一首带封面的曲目。 */
+    val coverUrl: String? = null,
+    /**
+     * 从本歌单起播时累计的收听时长。
+     *
+     * 与曲库的逐曲时长分开计算：只有播放上下文来自这张歌单时才累加，
+     * 不从曲目时长反推，避免同一首歌被多张歌单与曲库重复计入。
+     */
+    val listenedMs: Long = 0L,
 ) {
     fun contains(trackId: String): Boolean = trackIds.contains(trackId)
+}
+
+/** 歌单封面：用户指定优先，否则取歌单里第一首带封面的曲目。 */
+fun playlistCoverOf(playlist: Playlist, tracksById: Map<String, Track>): String? {
+    playlist.coverUrl?.takeIf { it.isNotBlank() }?.let { return it }
+    return playlist.trackIds.firstNotNullOfOrNull { id ->
+        tracksById[id]?.coverUrl?.takeIf { it.isNotBlank() }
+    }
 }
 
 /** 歌词检索条件：标题与艺人，由曲目元数据清洗得到。 */
