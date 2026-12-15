@@ -1,0 +1,354 @@
+package dev.follow.music.ui.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import dev.follow.music.core.MusicRhythm
+import dev.follow.music.core.MusicRhythmSnapshot
+import dev.follow.music.ui.theme.FluidColors
+import dev.follow.music.ui.theme.LocalArtworkPalette
+import dev.follow.music.ui.theme.rememberFluidColors
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.random.Random
+
+// 粒子只在绘制阶段读状态、30fps 限帧、暂停后停刷
+// agents see: .agents/memories/codes/ui-ControlPanelStardust.md#性能约束
+/**
+ * 控制面板的星尘粒子背景。
+ *
+ * 粒子布局与三色取自当前封面取色：同一张封面每次生成同一套星尘，换曲后种子变化。
+ * 每颗粒子有自己的上升速度、横向漂移、摆动与闪烁相位，因此画面是粒子在浮，而不是整层缩放；
+ * 低频能量只给每颗粒子一点沿自身方向的位移，起拍脉冲提亮并轻微放大光晕。
+ *
+ * 光晕用预生成的径向渐变画刷（中心亮、边缘全透明），一次 drawCircle 画一颗，
+ * 不再用同心圆叠硬边。全部绘制走 Compose Canvas（Skia GPU 硬件加速），
+ * 时间与律动只在绘制阶段读取，30fps 一跳，不触发重组；暂停后收起亮度就停掉协程。
+ */
+@Composable
+internal fun ControlPanelStardustBackground(
+    isPlaying: Boolean,
+    intensity: Float,
+    modifier: Modifier = Modifier,
+    maskShape: Shape = RectangleShape,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val colors = rememberFluidColors(LocalArtworkPalette.current)
+    val palette = remember(colors) { StardustPalette.of(colors) }
+    val particles = remember(palette.seed) { seedStardustParticles(palette.seed) }
+    val motion = remember { StardustMotion() }
+    val maskErasePath = remember { MaskErasePath() }
+    val layerPaint = remember { Paint() }
+    val strength = 0.35f + 0.65f * intensity.coerceIn(0f, 1f)
+
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (true) {
+                delay(PlayingTickMs)
+                motion.advance(PlayingDtSeconds, active = true)
+            }
+        } else {
+            // 暂停后最多再刷几拍把律动收回去，随后完全停掉。
+            for (tick in 0 until PausedDecayTicks) {
+                if (motion.isSettled()) break
+                delay(PausedTickMs)
+                motion.advance(PausedDtSeconds, active = false)
+            }
+            motion.settle()
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val width = size.width
+        val height = size.height
+        if (width <= 0f || height <= 0f) return@Canvas
+        val hasMask = maskShape !== RectangleShape
+        val canvas = drawContext.canvas
+        // 光晕会画出画布范围，先按画布矩形裁掉；矩形裁剪是解析裁剪，不生成软件蒙版。
+        canvas.save()
+        canvas.clipRect(Rect(0f, 0f, width, height))
+        if (hasMask) {
+            // 显式开一层：后面用 Clear 抠掉圆角外的区域，不能抠到父级画布上的面板底色与背景。
+            // 图形的圆角裁剪会给每帧重绘生成软件蒙版，不能走 shape/clipPath。
+            canvas.saveLayer(Rect(0f, 0f, width, height), layerPaint)
+        }
+
+        val time = motion.time
+        val level = motion.level
+        val bass = motion.bass
+        val pulse = motion.pulse
+        val centerX = width * 0.5f
+        val centerY = height * 0.5f
+        val minDimension = minOf(width, height)
+
+        // 两团大而淡的柔光垫底，同样用径向渐变，边缘全透明，不留硬边。
+        drawSoftGlow(
+            brush = palette.glows[0],
+            centerX = centerX - width * 0.24f + sin(time * 0.28f) * width * 0.08f,
+            centerY = centerY + cos(time * 0.22f) * height * 0.12f,
+            radius = width * 0.62f,
+            alpha = (0.16f + level * 0.16f) * strength,
+        )
+        drawSoftGlow(
+            brush = palette.glows[1],
+            centerX = centerX + width * 0.26f + cos(time * 0.24f) * width * 0.07f,
+            centerY = centerY + sin(time * 0.3f) * height * 0.1f,
+            radius = width * 0.5f,
+            alpha = (0.12f + bass * 0.16f) * strength,
+        )
+
+        val rhythmAlpha = 0.28f + 0.55f * level + 0.35f * pulse
+        val radiusBoost = 0.72f + level * 0.5f + pulse * 0.45f
+        val pushBase = bass * strength * minDimension * 0.055f
+
+        particles.forEach { particle ->
+            // 每颗粒子独立上升 + 摆动，到边缘前淡出再回卷，不会看到瞬移。
+            val xNorm = wrap01(
+                particle.baseX +
+                    particle.velocityX * time +
+                    sin(time * particle.wobbleSpeed + particle.phase) * particle.wobbleAmp,
+            )
+            val yNorm = wrap01(
+                particle.baseY +
+                    particle.velocityY * time +
+                    cos(time * particle.wobbleSpeed * 0.9f + particle.phase * 1.3f) *
+                    particle.wobbleAmp * 0.75f,
+            )
+            val edgeFade = (minOf(xNorm, 1f - xNorm, yNorm, 1f - yNorm) / EdgeFadeWidth)
+                .coerceIn(0f, 1f)
+            if (edgeFade <= 0.01f) return@forEach
+
+            val twinkle = 0.68f + 0.32f * sin(time * particle.twinkleSpeed + particle.twinklePhase)
+            val alpha = (particle.alpha * twinkle * edgeFade * rhythmAlpha * strength).coerceIn(0f, 0.95f)
+            if (alpha <= 0.01f) return@forEach
+
+            // 低频只给粒子一点沿自身方向的位移，聚散由每颗粒子各自承担，不整体缩放画布。
+            val push = pushBase * particle.reactivity
+            val x = xNorm * width + cos(particle.pushAngle) * push
+            val y = yNorm * height + sin(particle.pushAngle) * push
+            val glowRadius = particle.glowScale * minDimension * radiusBoost
+
+            drawSoftGlow(
+                brush = palette.glows[particle.colorIndex],
+                centerX = x,
+                centerY = y,
+                radius = glowRadius,
+                alpha = alpha,
+            )
+        }
+
+        // DstIn 只作用于绘制几何覆盖的像素，用圆角路径做 DstIn 抠不掉路径外的部分；
+        // 因此反过来构造「面板外部」的路径，用 Clear 直接抠掉。
+        if (hasMask) {
+            val erasePath = maskErasePath.obtain(size, maskShape, layoutDirection, this)
+            drawPath(erasePath, Color.Black, blendMode = BlendMode.Clear)
+            canvas.restore()
+        }
+        canvas.restore()
+    }
+}
+
+/** 面板外部区域的缓存路径：尺寸与形状不变时只构造一次。 */
+private class MaskErasePath {
+    private val path = Path()
+    private var width = -1f
+    private var height = -1f
+    private var shape: Shape? = null
+
+    fun obtain(
+        size: Size,
+        maskShape: Shape,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Path {
+        if (width != size.width || height != size.height || shape !== maskShape) {
+            width = size.width
+            height = size.height
+            shape = maskShape
+            val inside = Path().apply {
+                addOutline(maskShape.createOutline(size, layoutDirection, density))
+            }
+            val full = Path().apply { addRect(Rect(0f, 0f, size.width, size.height)) }
+            path.reset()
+            path.op(full, inside, PathOperation.Difference)
+        }
+        return path
+    }
+}
+
+/** 用预生成的径向渐变画刷画一团柔光；画刷以原点为单位圆，靠画布矩阵移到目标位置与大小。 */
+private fun DrawScope.drawSoftGlow(
+    brush: Brush,
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    alpha: Float,
+) {
+    if (alpha <= 0.004f || radius <= 0.5f) return
+    withTransform({
+        translate(centerX, centerY)
+        scale(radius, radius, pivot = Offset.Zero)
+    }) {
+        drawCircle(brush = brush, radius = 1f, center = Offset.Zero, alpha = alpha)
+    }
+}
+
+private fun wrap01(value: Float): Float = value - floor(value)
+
+/** 粒子池：全部参数由封面配色派生的种子决定，同封面布局稳定。 */
+private data class StardustParticle(
+    val baseX: Float,
+    val baseY: Float,
+    val velocityX: Float,
+    val velocityY: Float,
+    val wobbleAmp: Float,
+    val wobbleSpeed: Float,
+    val phase: Float,
+    val twinkleSpeed: Float,
+    val twinklePhase: Float,
+    val glowScale: Float,
+    val alpha: Float,
+    val colorIndex: Int,
+    val reactivity: Float,
+    val pushAngle: Float,
+)
+
+private class StardustPalette(
+    val glows: List<Brush>,
+    val seed: Int,
+) {
+    companion object {
+        fun of(colors: FluidColors): StardustPalette {
+            val list = listOf(colors.lead, colors.accent, colors.base)
+            val seed = list.fold(17) { acc, color ->
+                val packed = (channel(color.red) shl 16) or (channel(color.green) shl 8) or channel(color.blue)
+                acc * 31 + packed
+            }
+            val glows = list.map { color ->
+                val core = lerp(color, Color.White, 0.55f)
+                Brush.radialGradient(
+                    0f to core.copy(alpha = 1f),
+                    0.28f to color.copy(alpha = 0.72f),
+                    0.62f to color.copy(alpha = 0.22f),
+                    1f to color.copy(alpha = 0f),
+                    center = Offset.Zero,
+                    radius = 1f,
+                )
+            }
+            return StardustPalette(glows = glows, seed = seed)
+        }
+
+        private fun channel(value: Float): Int = (value * 255f).toInt().coerceIn(0, 255)
+    }
+}
+
+private fun seedStardustParticles(seed: Int): List<StardustParticle> {
+    val random = Random(seed)
+    return List(StardustParticleCount) {
+        val colorRoll = random.nextFloat()
+        val colorIndex = when {
+            colorRoll < 0.45f -> 0
+            colorRoll < 0.8f -> 1
+            else -> 2
+        }
+        StardustParticle(
+            baseX = random.nextFloat(),
+            baseY = random.nextFloat(),
+            velocityX = (random.nextFloat() * 2f - 1f) * 0.022f,
+            velocityY = -(0.012f + random.nextFloat() * 0.024f),
+            wobbleAmp = 0.008f + random.nextFloat() * 0.018f,
+            wobbleSpeed = 0.5f + random.nextFloat() * 1.1f,
+            phase = random.nextFloat() * TwoPi,
+            twinkleSpeed = 0.7f + random.nextFloat() * 1.9f,
+            twinklePhase = random.nextFloat() * TwoPi,
+            glowScale = 0.014f + random.nextFloat() * 0.026f,
+            alpha = 0.5f + random.nextFloat() * 0.45f,
+            colorIndex = colorIndex,
+            reactivity = 0.4f + random.nextFloat() * 1.1f,
+            pushAngle = random.nextFloat() * TwoPi,
+        )
+    }
+}
+
+/** 律动包络：界面侧再平滑一次，避免音频线程的 50Hz 更新带来跳变。 */
+private class StardustMotion {
+    var time by mutableFloatStateOf(0f)
+        private set
+    var level by mutableFloatStateOf(0f)
+        private set
+    var bass by mutableFloatStateOf(0f)
+        private set
+    var pulse by mutableFloatStateOf(0f)
+        private set
+
+    private var smoothLevel = 0f
+    private var smoothBass = 0f
+    private var smoothPulse = 0f
+
+    fun advance(dt: Float, active: Boolean) {
+        time += dt
+        val snapshot = if (active) MusicRhythm.snapshot else MusicRhythmSnapshotZero
+        smoothLevel = approach(smoothLevel, snapshot.level, dt, attack = 0.06f, release = 0.24f)
+        smoothBass = approach(smoothBass, snapshot.bass, dt, attack = 0.05f, release = 0.22f)
+        smoothPulse = approach(smoothPulse, snapshot.pulse, dt, attack = 0.03f, release = 0.16f)
+        level = smoothLevel
+        bass = smoothBass
+        pulse = smoothPulse
+    }
+
+    fun isSettled(): Boolean =
+        smoothLevel < 0.004f && smoothBass < 0.004f && smoothPulse < 0.004f
+
+    fun settle() {
+        smoothLevel = 0f
+        smoothBass = 0f
+        smoothPulse = 0f
+        level = 0f
+        bass = 0f
+        pulse = 0f
+    }
+
+    private fun approach(current: Float, target: Float, dt: Float, attack: Float, release: Float): Float {
+        val timeConstant = if (target > current) attack else release
+        val factor = (1.0 - exp(-dt / timeConstant)).toFloat().coerceIn(0f, 1f)
+        return current + (target - current) * factor
+    }
+}
+
+private val MusicRhythmSnapshotZero = MusicRhythmSnapshot()
+
+private const val StardustParticleCount = 42
+private const val EdgeFadeWidth = 0.07f
+private const val PlayingTickMs = 32L
+private const val PausedTickMs = 64L
+private const val PausedDecayTicks = 12
+private const val PlayingDtSeconds = 0.032f
+private const val PausedDtSeconds = 0.064f
+private const val TwoPi = (PI * 2.0).toFloat()

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 // 偏移面板提供粗调、细调与手填三种粒度，手填值同步回曲目
@@ -80,6 +82,9 @@ fun LyricOffsetSheet(state: FollowAppState) {
         state.setLyricOffset(track.id, parsed)
     }
 
+    // 面板本身仍铺到底，内容限宽居中
+    val window = LocalWindowSize.current
+
     ModalBottomSheet(
         onDismissRequest = { state.closeLyricOffsetPanel() },
         sheetState = sheetState,
@@ -87,6 +92,8 @@ fun LyricOffsetSheet(state: FollowAppState) {
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
                 .imePadding()
                 .padding(horizontal = 24.dp)

@@ -29,13 +29,14 @@ shared/src/commonMain/kotlin/dev/follow/music/
   lyrics/                       LRC/yrc 解析、歌词源、匹配与缓存
   data/                         曲库持久化、平台文件读写接口
   player/                       播放状态模型与控制器接口
-  ui/theme                      M3E 令牌：类型、圆角、弹簧、动态配色
+  ui/theme                      M3E 令牌：类型、圆角、弹簧、动态配色、窗口断点
   ui/components                 封面、时长格式化等通用件
   ui/home                       导入与曲库
   ui/player                     播放页与歌词搜索面板
   ui/lyrics                     逐字歌词排版与绘制
   ui/trends                     地区榜单（只读）
   ui/stats                      统计组件墙
+  ui/floating                   悬浮歌词画布、锁徽标与样式页
   ui/state                      FollowAppState：界面状态中枢
 shared/src/androidMain/kotlin/dev/follow/music/
   net/Http.android.kt           OkHttp 引擎
@@ -43,6 +44,8 @@ shared/src/androidMain/kotlin/dev/follow/music/
   player/AndroidPlayerController.kt  MediaController 封装
   playback/FollowPlaybackService.kt  MediaSessionService + ExoPlayer
   ui/theme/ArtworkSeed.android.kt   封面取色
+  overlay/FloatingLyricsWindowHost.kt  悬浮窗宿主（窗口、手势、锁定穿透、Compose 生命周期）
+  overlay/FloatingLyricsService.kt     悬浮歌词前台服务与通知
 androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   *Preview.kt                   @Preview 样本：歌词三种行型、通用组件、设计令牌
 ```
@@ -155,11 +158,18 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 类型：M3 的 15 个基线角色与 15 个 emphasized 角色，emphasized 只改字重与字距。
 - 圆角：十档标度，嵌套容器的内圆角等于外圆角减内边距。
 - 动效：expressive 弹簧令牌（spatial 允许回弹，effects 阻尼恒为 1）。
+- 尺寸：宽度断点取 600 / 840dp，分区页内容上限 840dp、播放页 680dp、底部浮动条 560dp、
+  弹层内容 640dp，弹层列表高度取窗口高度的六成并夹在 240～520dp，
+  统一由 `LocalWindowSize` 下发；手机宽度下上限大于可用宽度，自动退化为铺满。
+  统计墙与曲库网格的列数跟着档位走，不写死。
 - 配色：三套来源可选——封面取色（Material Color Utilities 的 TonalSpot 现算）、
   系统取色（Android 12 起的 `dynamicDarkColorScheme`）、五组预制调色板；
   低版本没有系统取色时自动回落到封面取色，设置存 `appearance.json`。
-- 背景：`FollowBackdrop` 统一出图，静态模糊已实现，`BackdropStyle.Fluid`
-  是给封面取色的流动模糊留的位置；取样压到 480px、模糊走 GPU 的 RenderEffect。
+- 背景：`FollowBackdrop` 统一出图。静态档是「模糊封面 + 厚遮罩」；
+  流体档是「三团缓慢漂移的柔光 + 薄遮罩」，颜色来自封面调色板的三个色相，
+  与配色的来源设置无关（选系统取色或预制方案时背景仍跟着封面）。
+- 取色：`rememberArtworkPalette` 一次解码、一次调色板分析，同时产出配色种子与背景色相，
+  结果由 `App` 用 `LocalArtworkPalette` 下发；取样压到 320px，模糊走 GPU 的 RenderEffect。
 
 ### 关键约定
 
@@ -172,6 +182,9 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 播放队列只预取一首，跨曲库的完整队列与「上一首」仍受解析时机限制。
 - iOS/桌面端未启用，仅保留了代码结构。
 - 逐字效果的模糊依赖 `Modifier.blur`，在 Android 12 以下自动退化为只降透明度。
+- 悬浮歌词只跟随本应用的播放；系统层级决定它画不到锁屏之上，锁屏时自动隐藏。
+  只画当前一行；位置可锁定，锁定后窗口改走点击穿透，解锁入口留在设置页与通知栏。
+  窗口、样式与时钟的实现见 [floating-lyrics.md](floating-lyrics.md)。
 - 歌词测量在主线程完成，长歌词首次进入时有一次可感知的停顿。
 
 ## 附录：2026-12 增补

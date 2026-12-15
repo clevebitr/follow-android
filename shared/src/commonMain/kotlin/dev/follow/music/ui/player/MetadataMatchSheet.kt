@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,9 +36,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.core.ArtistNames
+import dev.follow.music.ui.components.HelpContent
+import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.MatchState
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 元数据匹配面板。
@@ -44,6 +50,15 @@ import dev.follow.music.ui.theme.FollowRadius
  * 检索词默认由「艺人 + 标题」拼成，用户可改写；
  * 选中一条即把标题、艺人、专辑与封面回填到曲目，并记下来源。
  */
+/** 面板的帮助内容：搜什么、选中后回填什么。 */
+private val MatchHelp = HelpContent(
+    title = "关于元数据匹配",
+    paragraphs = listOf(
+        "按标题与作者搜索网易云、QQ 音乐，两边候选合在一起按标题排序。",
+        "选中后回填标题、艺人、专辑与封面；歌词不会跟着换，歌词要在播放页单独匹配。",
+    ),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MetadataMatchSheet(
@@ -54,6 +69,9 @@ fun MetadataMatchSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    // 面板本身仍铺到底，内容限宽居中
+    val window = LocalWindowSize.current
+
     ModalBottomSheet(
         onDismissRequest = { state.closeMatch() },
         sheetState = sheetState,
@@ -61,21 +79,21 @@ fun MetadataMatchSheet(
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         ) {
-            Text(
-                text = "匹配歌曲元数据",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "按标题与作者搜索网易云、QQ 音乐，选中后回填标题、艺人、专辑与封面。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "匹配歌曲元数据",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                HelpHint(help = MatchHelp)
+            }
 
             Spacer(Modifier.height(12.dp))
 
@@ -113,7 +131,7 @@ fun MetadataMatchSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(380.dp),
+                    .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(match.results) { candidate ->
@@ -143,7 +161,7 @@ fun MetadataMatchSheet(
                                 )
                                 Text(
                                     text = buildString {
-                                        append(candidate.artist.ifBlank { "未知艺人" })
+                                        append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
                                         if (candidate.album.isNotBlank()) {
                                             append(" · ")
                                             append(candidate.album)

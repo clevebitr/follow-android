@@ -2,17 +2,12 @@ package dev.follow.music.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -23,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,7 +49,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -75,13 +68,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipboardManager
@@ -94,8 +92,8 @@ import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowTopBarState
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
-import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.rememberFollowTopBarState
@@ -103,10 +101,9 @@ import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
-import dev.follow.music.ui.state.Screen
-import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 曲库分区：曲目与歌单两页。
@@ -216,6 +213,7 @@ private fun TracksPage(
     val importState = state.importState
     val tracks = state.library.tracks
     val batch = state.batch
+    val window = LocalWindowSize.current
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedIds.isNotEmpty()
@@ -223,6 +221,8 @@ private fun TracksPage(
     val actions = remember(state) {
         LibraryActions(
             play = { track -> state.play(track) },
+            resume = { track -> state.resumeFrom(track) },
+            resumePoint = { track -> state.resumePointOf(track) },
             edit = { track -> state.openEditTrack(track) },
             match = { track -> state.openMatch(track) },
             addToPlaylist = { track -> state.openPlaylistPicker(track) },
@@ -250,7 +250,7 @@ private fun TracksPage(
 
         if (gridMode) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
+                columns = GridCells.Adaptive(minSize = window.libraryTileMinSize),
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(topBar.nestedScrollConnection),
@@ -357,11 +357,6 @@ private fun LibraryHeaderBlock(
     tracks: List<Track>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FollowSectionCaption(
-            text = "把正在听什么摆到屏幕上",
-            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-        )
-
         ImportPanel(
             value = state.input,
             onValueChange = { state.input = it },
@@ -411,10 +406,14 @@ private fun BatchBar(
         title = title,
         detail = detail,
         progress = if (batch.running) batch.progress else null,
+        onClose = {
+            onClearSelection()
+            if (!batch.running) state.dismissBatch() else state.cancelBatch()
+        },
         modifier = modifier,
     ) {
         if (batch.running) {
-            SelectionAction(text = "取消", onClick = { state.cancelBatch() })
+            SelectionAction(text = "取消任务", onClick = { state.cancelBatch() })
             return@SelectionActionBar
         }
 
@@ -439,14 +438,6 @@ private fun BatchBar(
                 },
             )
         }
-
-        SelectionAction(
-            text = "退出",
-            onClick = {
-                onClearSelection()
-                state.dismissBatch()
-            },
-        )
     }
 }
 
@@ -517,7 +508,7 @@ private fun LibraryGridCell(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = track.artist.ifBlank { "未知来源" },
+            text = track.displayArtist.ifBlank { "未知来源" },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -556,6 +547,8 @@ private fun SelectionMark(selected: Boolean, visible: Boolean) {
 @Stable
 private class LibraryActions(
     val play: (Track) -> Unit,
+    val resume: (Track) -> Unit,
+    val resumePoint: (Track) -> Long,
     val edit: (Track) -> Unit,
     val match: (Track) -> Unit,
     val addToPlaylist: (Track) -> Unit,
@@ -821,7 +814,7 @@ private fun TrackRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = listOfNotNull(
-                        track.artist.ifBlank { "未知来源" },
+                        track.displayArtist.ifBlank { "未知来源" },
                         track.album.takeIf { it.isNotBlank() },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
@@ -854,6 +847,14 @@ private fun TrackRow(
                 }
 
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    // 续播不再自动发生，暂停过的曲目在这里给一个明确入口。
+                    val resumePoint = actions.resumePoint(track)
+                    if (resumePoint > 0L) {
+                        DropdownMenuItem(
+                            text = { Text("继续上次 · ${formatDuration(resumePoint)}") },
+                            onClick = { menuOpen = false; actions.resume(track) },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("编辑歌曲信息") },
                         onClick = { menuOpen = false; actions.edit(track) },
@@ -884,40 +885,74 @@ private fun TrackRow(
     }
 }
 
-/** 正在播放的跳动条，用无限过渡的三根高低柱表示播放状态。 */
+/**
+ * 正在播放的律动条。
+ *
+ * 只在绘制阶段推进相位，不逐帧触发布局；分区不可见时停掉帧循环，
+ * 否则它会在被播放页盖住时仍以屏幕帧率重绘。
+ */
 @Composable
 private fun PlayingBars(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "playing-bars")
-    val phases = listOf(0, 160, 320)
+    val visible = LocalTabContentVisible.current
+    val timeMs = remember { mutableLongStateOf(0L) }
 
-    Row(
-        modifier = modifier.height(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        val base = timeMs.longValue
+        var startNanos = 0L
+        var lastTickNanos = 0L
+        while (true) {
+            withFrameNanos { nanos ->
+                if (startNanos == 0L) {
+                    startNanos = nanos
+                    lastTickNanos = nanos
+                }
+                if (nanos - lastTickNanos >= BarsFrameIntervalNanos) {
+                    timeMs.longValue = base + (nanos - startNanos) / 1_000_000L
+                    lastTickNanos = nanos
+                }
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .width(PlayingBarsWidth)
+            .height(PlayingBarsHeight),
     ) {
-        phases.forEach { delayMs ->
-            val scale by transition.animateFloat(
-                initialValue = 0.35f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 520, easing = LinearEasing, delayMillis = delayMs),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "bar-$delayMs",
-            )
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(scale)
-                    .clip(CapsuleShape)
-                    .background(color),
+        val now = timeMs.longValue
+        val barWidth = PlayingBarWidth.toPx()
+        val gap = PlayingBarGap.toPx()
+        val radius = CornerRadius(barWidth / 2f)
+        for (index in PlayingBarDelaysMs.indices) {
+            val period = PlayingBarPeriodMs
+            val raw = (now - PlayingBarDelaysMs[index]) % period
+            val phase = (if (raw < 0) raw + period else raw) / PlayingBarUpMs
+            val up = if (phase <= 1f) phase else 2f - phase
+            val height = size.height * (PlayingBarMinScale + (1f - PlayingBarMinScale) * up)
+            val left = index * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, (size.height - height) / 2f),
+                size = Size(barWidth, height),
+                cornerRadius = radius,
             )
         }
     }
 }
+
+private val PlayingBarsWidth = 15.dp
+private val PlayingBarsHeight = 18.dp
+private val PlayingBarWidth = 3.dp
+private val PlayingBarGap = 3.dp
+private val PlayingBarDelaysMs = longArrayOf(0L, 160L, 320L)
+private const val PlayingBarUpMs = 520f
+private const val PlayingBarPeriodMs = 1_040L
+private const val PlayingBarMinScale = 0.35f
+private const val BarsFrameIntervalNanos = 33_000_000L
 
 @Composable
 private fun EmptyLibraryHint() {

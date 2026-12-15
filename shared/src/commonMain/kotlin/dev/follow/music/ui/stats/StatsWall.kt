@@ -71,6 +71,7 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 import kotlin.math.roundToInt
 
 /**
@@ -90,6 +91,7 @@ fun StatsWall(
     val stats = state.stats
     val gridState = rememberLazyStaggeredGridState()
     val topBar = rememberFollowTopBarState()
+    val window = LocalWindowSize.current
 
     Column(modifier = modifier.fillMaxSize()) {
         FollowTopBar(
@@ -103,7 +105,7 @@ fun StatsWall(
         }
 
         LazyVerticalStaggeredGrid(
-            columns = StaggeredGridCells.Fixed(2),
+            columns = StaggeredGridCells.Fixed(window.statsColumns),
             state = gridState,
             modifier = Modifier
                 .fillMaxSize()
@@ -492,7 +494,7 @@ private fun TrackCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${entry.track.artist.ifBlank { "未知艺人" }} · ${entry.playCount} 次",
+                                text = "${entry.track.displayArtist.ifBlank { "未知艺人" }} · ${entry.playCount} 次",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

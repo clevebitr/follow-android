@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
@@ -53,6 +56,9 @@ fun MediaActionSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    // 面板本身仍铺到底，内容限宽居中
+    val window = LocalWindowSize.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -62,6 +68,8 @@ fun MediaActionSheet(
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -100,7 +108,7 @@ fun MediaActionSheet(
                 }
             }
 
-            Spacer(Modifier.padding(top = 12.dp))
+            Spacer(Modifier.height(12.dp))
 
             Surface(
                 shape = RoundedCornerShape(FollowRadius.extraLarge),
@@ -114,11 +122,9 @@ fun MediaActionSheet(
                             detail = action.detail,
                             icon = action.icon,
                             destructive = action.destructive,
+                            divider = index < actions.lastIndex,
                             onClick = if (action.enabled) action.onClick else null,
                         )
-                        if (index < actions.lastIndex) {
-                            ListSectionDivider()
-                        }
                     }
                 }
             }

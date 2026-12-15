@@ -1,11 +1,14 @@
 package dev.follow.music.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
@@ -18,12 +21,21 @@ import kotlinx.coroutines.withContext
  */
 val DefaultSeedColor = Color(0xFF9C8CD8)
 
+/** 当前主题是否深色；背景遮罩这类不读配色令牌的地方按它分档。 */
+val LocalIsDarkTheme = staticCompositionLocalOf { true }
+
+/** 便捷读取当前明暗，避免每个文件重复读 CompositionLocal。 */
+val currentIsDarkTheme: Boolean
+    @Composable get() = LocalIsDarkTheme.current
+
 // 动态配色须在后台线程生成
 // agents see: .agents/memories/codes/ui-Theme.md#动态配色不要在组合期生成
 /**
- * 深色优先的主题外壳。
+ * 主题外壳。
  *
- * 三套配色来源（见 [ColorSource]）：封面取色、系统取色引擎、预制调色板。
+ * 明暗由 [AppearanceSettings.themeMode] 解析：跟随系统时读系统的深色开关，
+ * 显式指定浅色或深色时不再受系统影响。三套配色来源（见 [ColorSource]）都在
+ * 解析出的明暗档上取色，因此同一套种子色在浅色与深色下各有一套 Material 配色。
  * 动效统一使用 M3 Expressive 的弹簧方案（见 [FollowMotion]），不叠加缓动曲线。
  *
  * 调色板生成放到后台线程：一次换曲就要重算四十来个颜色，
@@ -36,17 +48,22 @@ fun FollowTheme(
     artworkSeed: Color = DefaultSeedColor,
     content: @Composable () -> Unit,
 ) {
+    val dark = when (appearance.themeMode) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
     val fallback = rememberDynamicColorScheme(
         seedColor = DefaultSeedColor,
-        isDark = true,
+        isDark = dark,
         isAmoled = false,
         style = PaletteStyle.TonalSpot,
     )
 
-    // 系统配色一次构造即可：它只随壁纸变化，不必跟着每次组合重建四十来个颜色。
+    // 系统配色一次构造即可：它只随壁纸与明暗变化，不必跟着每次组合重建四十来个颜色。
     val systemScheme = if (appearance.colorSource == ColorSource.System) {
-        val provided = systemColorScheme()
-        remember(provided) { provided }
+        val provided = systemColorScheme(dark)
+        remember(provided, dark) { provided }
     } else {
         null
     }
@@ -60,6 +77,7 @@ fun FollowTheme(
         initialValue = systemScheme ?: fallback,
         key1 = appearance.colorSource,
         key2 = seed,
+        key3 = dark,
     ) {
         value = when {
             appearance.colorSource == ColorSource.System && systemScheme != null -> systemScheme
@@ -67,7 +85,7 @@ fun FollowTheme(
             else -> withContext(Dispatchers.Default) {
                 dynamicColorScheme(
                     seedColor = seed,
-                    isDark = true,
+                    isDark = dark,
                     isAmoled = false,
                     style = PaletteStyle.TonalSpot,
                 )
@@ -75,12 +93,16 @@ fun FollowTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = FollowTypography,
-        shapes = FollowShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides dark) {
+        // 系统栏与窗口底色跟着应用内解析出的明暗走，不跟系统深色开关走。
+        systemBars(isDark = dark, background = colorScheme.surface)
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = FollowTypography,
+            shapes = FollowShapes,
+            content = content,
+        )
+    }
 }
 
 /** 便捷读取当前配色，避免每个文件重复 import MaterialTheme。 */

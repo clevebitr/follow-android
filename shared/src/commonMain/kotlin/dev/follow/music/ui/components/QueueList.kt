@@ -1,9 +1,8 @@
 package dev.follow.music.ui.components
 
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,16 +28,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +46,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.follow.music.core.Track
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
@@ -80,9 +81,16 @@ fun QueueList(
     }
 
     var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    // 拖动锚点按下时的槽位与累计位移，中途重排不改它们，
+    // 行位置才不会因为逐格减偏移而累计误差。
+    var dragAnchorIndex by remember { mutableIntStateOf(0) }
+    var dragIndex by remember { mutableIntStateOf(0) }
+    var dragTravelPx by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     val rowHeight = QueueRowHeight
-    val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { rowHeight.toPx() }
     val latestRows = rememberUpdatedState(rows)
     val latestMove = rememberUpdatedState(onMove)
     val latestCommit = rememberUpdatedState(onMoveCommitted)
@@ -103,7 +111,7 @@ fun QueueList(
             // 行数由调用方截断，滚动交给外层容器：迷你面板不滚，面板页整页滚。
             // 行用绝对定位摆放，槽位变化时才做得到平滑让位。
             val slotById = rows.withIndex().associate { (index, track) -> track.id to index.toFloat() }
-            val gapPx = with(LocalDensity.current) { QueueRowGap.toPx() }
+            val gapPx = with(density) { QueueRowGap.toPx() }
             val slotStepPx = rowHeightPx + gapPx
 
             Box(
@@ -115,50 +123,75 @@ fun QueueList(
                     key(track.id) {
                         val dragging = draggingId == track.id
                         val targetSlot = slotById[track.id] ?: index.toFloat()
-                        // 拖动中的那一行跟着手指走，其余行用弹簧滑到新槽位。
+                        // 其余行用弹簧滑到新槽位；拖动中的那行按锚点加累计位移直接摆放。
                         val animatedSlot by animateFloatAsState(
                             targetValue = targetSlot,
                             animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f),
                             label = "queue-slot",
                         )
-                        val slot = if (dragging) targetSlot else animatedSlot
 
                         QueueRow(
                             index = index,
                             track = track,
                             rowHeight = rowHeight,
                             modifier = Modifier.offset {
-                                IntOffset(x = 0, y = (slot * slotStepPx).roundToInt())
+                                val y = if (draggingId == track.id) {
+                                    val last = latestRows.value.lastIndex.coerceAtLeast(0)
+                                    (dragAnchorIndex * slotStepPx + dragTravelPx)
+                                        .coerceIn(0f, last * slotStepPx)
+                                } else {
+                                    animatedSlot * slotStepPx
+                                }
+                                IntOffset(x = 0, y = y.roundToInt())
                             },
-                            rows = rows,
                             rowColor = rowColor,
-                            dragOffset = if (draggingId == track.id) dragOffset else 0f,
-                            dragging = draggingId == track.id,
+                            dragging = dragging,
                             onDragStart = {
+                                settleJob?.cancel()
+                                settleJob = null
                                 draggingId = track.id
-                                dragOffset = 0f
+                                dragAnchorIndex = index
+                                dragIndex = index
+                                dragTravelPx = 0f
                             },
                             onDragDelta = { delta ->
-                                dragOffset += delta
-                                // 越过一行就真的挪一格，视觉与数据始终一致。
                                 val current = latestRows.value
-                                val from = current.indexOfFirst { it.id == track.id }
-                                if (from >= 0) {
-                                    val steps = (dragOffset / rowHeightPx).toInt()
-                                    if (steps != 0) {
-                                        val target = (from + steps).coerceIn(0, current.lastIndex)
-                                        if (target != from) {
-                                            latestMove.value(current[from], if (steps > 0) 1 else -1)
-                                            dragOffset -= (target - from) * rowHeightPx
-                                        }
+                                val lastIndex = current.lastIndex
+                                if (lastIndex > 0) {
+                                    dragTravelPx += delta
+                                    // 拖到边界就把余量吃掉，反向拖动不必先走一段空程。
+                                    dragTravelPx = dragTravelPx.coerceIn(
+                                        -dragAnchorIndex * slotStepPx,
+                                        (lastIndex - dragAnchorIndex) * slotStepPx,
+                                    )
+                                    // 越过半个槽位就换位，视觉与数据始终一致。
+                                    val desired = (dragAnchorIndex + dragTravelPx / slotStepPx)
+                                        .roundToInt()
+                                        .coerceIn(0, lastIndex)
+                                    while (dragIndex != desired) {
+                                        val dir = if (desired > dragIndex) 1 else -1
+                                        latestMove.value(track, dir)
+                                        dragIndex += dir
                                     }
                                 }
                             },
                             onDragEnd = {
-                                val dragged = draggingId != null
-                                draggingId = null
-                                dragOffset = 0f
-                                if (dragged) latestCommit.value()
+                                if (draggingId != null) {
+                                    // 提交必须紧跟松手：落回槽位的动画只是视觉收尾，
+                                    // 中途切走页面会取消协程，不能把重排结果一起丢掉。
+                                    latestCommit.value()
+                                    val targetTravel = (dragIndex - dragAnchorIndex) * slotStepPx
+                                    settleJob?.cancel()
+                                    settleJob = scope.launch {
+                                        animate(
+                                            initialValue = dragTravelPx,
+                                            targetValue = targetTravel,
+                                            animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f),
+                                        ) { value, _ -> dragTravelPx = value }
+                                        draggingId = null
+                                        dragTravelPx = 0f
+                                    }
+                                }
                             },
                             onHide = { onHide(track) },
                             onPlay = { onPlay(track) },
@@ -214,7 +247,7 @@ private fun QueueRowHeader(track: Track, playing: Boolean) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (playing) "正在播放" else track.artist,
+                text = if (playing) "正在播放" else track.displayArtist,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -231,8 +264,6 @@ private fun QueueRow(
     rowHeight: Dp,
     rowColor: Color,
     modifier: Modifier = Modifier,
-    rows: List<Track>,
-    dragOffset: Float,
     dragging: Boolean,
     onDragStart: () -> Unit,
     onDragDelta: (Float) -> Unit,
@@ -240,10 +271,6 @@ private fun QueueRow(
     onHide: () -> Unit,
     onPlay: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val rowHeightPx = with(density) { rowHeight.toPx() }
-    val currentRows = rememberUpdatedState(rows)
-
     Surface(
         onClick = onPlay,
         shape = RoundedCornerShape(FollowRadius.large),
@@ -252,7 +279,6 @@ private fun QueueRow(
             .fillMaxWidth()
             .height(rowHeight)
             .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer { translationY = if (dragging) dragOffset else 0f }
             // 长按后上下拖动排序；指针输入按曲目 id 持有，重排不会打断手势。
             .pointerInput(track.id) {
                 detectDragGesturesAfterLongPress(
@@ -298,7 +324,7 @@ private fun QueueRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = track.artist.ifBlank { "未知来源" },
+                    text = track.displayArtist.ifBlank { "未知来源" },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

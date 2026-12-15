@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 「加入歌单」选择面板。
@@ -49,6 +52,9 @@ fun PlaylistPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val playlists = state.playlists()
 
+    // 面板本身仍铺到底，内容限宽居中
+    val window = LocalWindowSize.current
+
     ModalBottomSheet(
         onDismissRequest = { state.closePlaylistDialog() },
         sheetState = sheetState,
@@ -56,6 +62,8 @@ fun PlaylistPickerSheet(
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -86,7 +94,7 @@ fun PlaylistPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp),
+                    .heightIn(min = 200.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(playlists, key = { it.id }) { playlist ->

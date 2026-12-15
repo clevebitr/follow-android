@@ -37,8 +37,11 @@ internal class PlaybackLiveUpdate(private val context: Context) {
     }
 
     fun attach(player: Player) {
+        // 交叉淡化交接播放器时会重新挂载：先摘掉旧监听，免得旧播放器事件继续改通知。
+        this.player?.removeListener(listener)
         this.player = player
         player.addListener(listener)
+        post()
     }
 
     fun release() {

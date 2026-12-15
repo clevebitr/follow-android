@@ -24,6 +24,20 @@ actual object LocalFiles {
         runCatching { file.writeText(text) }
     }
 
+    actual fun writeAtomic(name: String, text: String) {
+        val file = resolve(name)
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        runCatching {
+            temp.writeText(text)
+            if (!temp.renameTo(file)) {
+                // 极少数文件系统不支持覆盖式改名，退回普通写。
+                file.writeText(text)
+                temp.delete()
+            }
+        }
+    }
+
     actual fun append(name: String, text: String) {
         val file = resolve(name)
         file.parentFile?.mkdirs()

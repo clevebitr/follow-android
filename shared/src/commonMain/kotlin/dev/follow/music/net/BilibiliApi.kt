@@ -2,6 +2,7 @@ package dev.follow.music.net
 
 import dev.follow.music.core.BilibiliLinks
 import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.ArtistNames
 import dev.follow.music.core.Track
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -136,6 +137,7 @@ object BilibiliApi {
             pageUrl = view.bvid.asPageUrl(cid),
             title = title.ifBlank { "未命名曲目" },
             artist = view.owner.name,
+            artistNames = ArtistNames.parse(view.owner.name),
             coverUrl = normalizeCover(view.pic),
             durationMs = durationMs,
             addedAtMs = 0L,

@@ -16,6 +16,9 @@ object LyricQueryBuilder {
     private val SEPARATORS = listOf(" / ", "／", " | ", "｜", " - ", "－", "–")
 
     fun terms(track: Track): List<String> {
+        // 先按首位作者拼，再退到整串：接口对「A/B/C 歌名」几乎不命中。
+        val artists = track.artists
+        val primary = artists.firstOrNull().orEmpty()
         val artist = track.artist.trim()
         val segments = splitSegments(track.title)
             .map(::stripTags)
@@ -24,7 +27,8 @@ object LyricQueryBuilder {
 
         val candidates = buildList {
             for (segment in segments.take(3)) {
-                if (artist.isNotBlank()) add("$artist $segment")
+                if (primary.isNotBlank()) add("$primary $segment")
+                if (artist.isNotBlank() && artist != primary) add("$artist $segment")
                 add(segment)
             }
         }

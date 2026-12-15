@@ -6,32 +6,48 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import dev.follow.music.ui.components.scrimBrush
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import androidx.compose.ui.platform.LocalContext
+import dev.follow.music.ui.components.scrimBrush
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
-// 背景层预留流体版本，取样必须小、模糊交给 RenderEffect
-// agents see: .agents/memories/codes/ui-Theme.md#配色来源与背景预留
 /**
  * 页面背景。
  *
- * 现在只有静态一档：封面缩小取样后放大模糊，再压一层主题色遮罩，保证文字对比度。
- * [BackdropStyle.Fluid] 是给「从封面取色的流动模糊」预留的接口位：
- * 接入时在这一层换成逐帧渲染的实现即可，调用方与版式都不用改。
+ * 两档实现互斥：
+ *  - [BackdropStyle.Static]：封面缩小取样后放大模糊，再压一层厚遮罩；
+ *  - [BackdropStyle.Fluid]：不用封面图，直接画一层由封面色相驱动的流动色场。
  *
- * 性能上有两条硬约束：
- *  1. 取样必须小 —— 直接对铺满屏幕的原图做模糊，核尺寸随像素线性增长；
- *  2. 模糊走 `Modifier.blur`，由 GPU 的 RenderEffect 完成，不要自己写像素循环。
+ * 性能上有几条硬约束：
+ *  1. 带 `Modifier.blur` 的图层必须静止 —— 缩放或位移会让 RenderEffect 每帧重新求值；
+ *  2. 光斑的柔边用径向渐变画出来，不套 `Modifier.blur`，之后只改绘制参数；
+ *  3. 驱动量不跟随帧时钟，按固定间隔跳跃更新，慢速流动不需要每帧重绘。
  */
+// 流体档不用封面图，模糊层必须静止、位移交给光斑
+// agents see: .agents/memories/codes/ui-Theme.md#流体背景的三条约束
 @Composable
 fun FollowBackdrop(
     style: BackdropStyle,
@@ -41,46 +57,279 @@ fun FollowBackdrop(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalContext.current
-    val blurRadius: Dp = when (style) {
-        BackdropStyle.Static -> BackdropDefaults.StaticBlur
-        // 流体版本暂用同一半径；真正接入时由动画驱动半径与偏移。
-        BackdropStyle.Fluid -> BackdropDefaults.StaticBlur
+    val surface = MaterialTheme.colorScheme.surface
+    val fluid = style == BackdropStyle.Fluid
+    val dark = currentIsDarkTheme
+    val field = if (fluid) rememberFluidField(rememberFluidColors(LocalArtworkPalette.current)) else null
+    val scrimShader = remember(scrim, fluid, dark) {
+        when {
+            fluid -> fluidScrimBrush(scrim, dark)
+            dark -> scrimBrush(scrim)
+            else -> lightScrimBrush(scrim)
+        }
     }
-    val scrimShader = remember(scrim) { scrimBrush(scrim) }
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        if (!coverUrl.isNullOrBlank()) {
-            val request = remember(coverUrl) {
-                ImageRequest.Builder(context)
-                    .data(coverUrl)
-                    // 只取缩略图：模糊会把细节抹掉，没必要为大图付采样与显存。
-                    .size(BackdropDefaults.SampleSize)
-                    .crossfade(false)
-                    .build()
+    Box(modifier = modifier.fillMaxSize().background(surface)) {
+        when {
+            field != null -> FluidBackdrop(field = field, surface = surface, dark = dark, scrim = scrimShader)
+
+            !coverUrl.isNullOrBlank() -> {
+                val request = remember(coverUrl) {
+                    ImageRequest.Builder(context)
+                        .data(coverUrl)
+                        // 只取缩略图：模糊会把细节抹掉，没必要为大图付采样与显存。
+                        .size(BackdropDefaults.SampleSize)
+                        .crossfade(false)
+                        .build()
+                }
+
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(BackdropDefaults.StaticBlur),
+                )
             }
-
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(blurRadius),
-            )
         }
 
-        Box(modifier = Modifier.fillMaxSize().background(scrimShader))
+        if (field == null) {
+            // 静态档与无封面时的遮罩单独成层：不然整屏渐变会跟着内容逐帧重画；
+            // 流体档的遮罩已画在它自己的层里。
+            Box(modifier = Modifier.fillMaxSize().graphicsLayer().background(scrimShader))
+        }
 
         content()
     }
 }
 
+/**
+ * 流体背景：一层由封面色相驱动的流动色场。
+ *
+ * 底色是三色的竖向过渡，再叠三团大而低对比的柔光：
+ * 半径都超过屏幕宽度，相互重叠后才连成一片，而不是三个孤立的光斑。
+ * 颜色来自封面取色，因此无论配色的来源设置是封面、系统还是预制方案，
+ * 背景始终呼应正在播放的这首曲子。
+ *
+ * 三层色场在一个画布里画完，逐帧只有几条 `drawCircle`；
+ * 触发频率由 [BackdropDefaults.DriftTickMs] 控制，不跟屏幕刷新率挂钩。
+ *
+ * 色场自带 `graphicsLayer`：色场是整屏的大面积渐变，不缓存成层就会在每次根绘制时
+ * 跟着歌词重画一遍；成层后只有相位变化的那十几帧才重画，其余帧只是一次贴图合成。
+ * 渐变画刷在 `drawWithCache` 里按颜色预生成，每跳只改位移，不重建着色器。
+ */
+@Composable
+private fun BoxScope.FluidBackdrop(
+    field: FluidField,
+    surface: Color,
+    dark: Boolean,
+    scrim: Brush,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer()
+            .drawWithCache {
+                val colors = field.colors
+                // 浅色档把底层色场压淡：光斑与底色都按深色观感调过，不减淡会像蒙了一层灰。
+                val baseBrush = if (dark) {
+                    Brush.verticalGradient(
+                        0f to colors.base.copy(alpha = 0.55f),
+                        0.45f to surface,
+                        1f to colors.accent.copy(alpha = 0.45f),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to colors.base.copy(alpha = 0.22f),
+                        0.45f to surface,
+                        1f to colors.accent.copy(alpha = 0.18f),
+                    )
+                }
+                // 单位圆径向渐变画刷：画布矩阵负责位移与尺寸，每跳不重建 Shader。
+                val blobBrushes = FluidBlobSpecs.map { blob ->
+                    val blobColor = colors.of(blob.slot).copy(alpha = blob.alpha)
+                    Brush.radialGradient(
+                        0f to blobColor,
+                        1f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f,
+                    )
+                }
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush = baseBrush)
+
+                    val travel = field.phase * 2f * PI.toFloat()
+                    FluidBlobSpecs.forEachIndexed { index, blob ->
+                        val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
+                        val centerX = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width
+                        val centerY = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height
+                        val radius = size.width * blob.radiusFraction
+                        withTransform({
+                            translate(centerX, centerY)
+                            scale(radius, radius, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(
+                                brush = blobBrushes[index],
+                                radius = 1f,
+                                center = Offset.Zero,
+                            )
+                        }
+                    }
+
+                    drawRect(brush = scrim)
+                }
+            },
+    )
+}
+
+/** 一团柔光的参数：取哪个槽位的颜色、相位与漂移路径都按屏幕比例给。 */
+private data class FluidBlobSpec(
+    val slot: FluidSlot,
+    val alpha: Float,
+    val phaseOffset: Float,
+    val radiusFraction: Float,
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+)
+
+/**
+ * 三团柔光的固定几何。
+ *
+ * 只描述形状与相位，颜色在绘制期从 [FluidField] 取，
+ * 这样换曲插值不需要重建整组参数。
+ */
+private val FluidBlobSpecs = listOf(
+    FluidBlobSpec(
+        slot = FluidSlot.Lead,
+        alpha = 0.40f,
+        phaseOffset = 0f,
+        radiusFraction = 0.65f,
+        fromX = -0.2f,
+        fromY = -0.05f,
+        toX = 0.8f,
+        toY = 0.55f,
+    ),
+    FluidBlobSpec(
+        slot = FluidSlot.Accent,
+        alpha = 0.32f,
+        phaseOffset = 2.1f,
+        radiusFraction = 0.6f,
+        fromX = 0.9f,
+        fromY = 0.9f,
+        toX = 0.05f,
+        toY = 0.3f,
+    ),
+    FluidBlobSpec(
+        slot = FluidSlot.Base,
+        alpha = 0.26f,
+        phaseOffset = 4.2f,
+        radiusFraction = 0.52f,
+        fromX = 0.45f,
+        fromY = 1.1f,
+        toX = 0.65f,
+        toY = 0.35f,
+    ),
+)
+
+/**
+ * 流体背景的驱动量：相位与配色。
+ *
+ * 刻意不用 `InfiniteTransition`：它每帧推进一次状态，等于强迫整帧重绘。
+ * 色场本来就慢，这里按 80 毫秒一跳同时推进相位与换曲插值，
+ * 每秒只重绘十几次，观感几乎无差，换曲时也不会额外多出一段满帧动画。
+ */
+private class FluidField(initial: FluidColors) {
+    var phase by mutableFloatStateOf(0f)
+    var colors by mutableStateOf(initial)
+
+    private var from = initial
+    private var target = initial
+    private var blend = 1f
+
+    /** 目标配色变了就从当前可见色重新起步，避免插值到一半又跳回旧起点。 */
+    fun retarget(next: FluidColors) {
+        if (next == target) return
+        from = colors
+        target = next
+        blend = 0f
+    }
+
+    /** 推进一跳到期的插值；走完之后不再写状态，空闲帧不产生重绘。 */
+    fun advanceColor() {
+        if (blend >= 1f) return
+        blend = (blend + BackdropDefaults.ColorFadeStep).coerceAtMost(1f)
+        colors = lerpFluidColors(from, target, blend)
+    }
+}
+
+@Composable
+private fun rememberFluidField(target: FluidColors): FluidField {
+    val field = remember { FluidField(target) }
+    val latest = rememberUpdatedState(target)
+
+    LaunchedEffect(Unit) {
+        var phase = 0f
+        while (true) {
+            delay(BackdropDefaults.DriftTickMs)
+            phase = (phase + BackdropDefaults.DriftTickMs / BackdropDefaults.DriftDurationMs.toFloat()) % 1f
+            field.phase = phase
+            field.retarget(latest.value)
+            field.advanceColor()
+        }
+    }
+
+    return field
+}
+
+/** 浅色档的静态遮罩：比深色版厚得多，把封面压成淡底色才托得住深色文字。 */
+private fun lightScrimBrush(base: Color): Brush = Brush.verticalGradient(
+    0f to base.copy(alpha = 0.72f),
+    0.42f to base.copy(alpha = 0.82f),
+    1f to base.copy(alpha = 0.94f),
+)
+
+/**
+ * 流体模式下的遮罩：比静态版本薄得多，否则色场会被抹平。
+ *
+ * 浅色档例外：光斑明度按深色主题调过，薄遮罩托不住深色文字与图标，必须加厚。
+ */
+private fun fluidScrimBrush(surface: Color, dark: Boolean): Brush = if (dark) {
+    Brush.verticalGradient(
+        0f to surface.copy(alpha = 0.16f),
+        0.45f to surface.copy(alpha = 0.34f),
+        0.8f to surface.copy(alpha = 0.62f),
+        1f to surface.copy(alpha = 0.78f),
+    )
+} else {
+    Brush.verticalGradient(
+        0f to surface.copy(alpha = 0.60f),
+        0.45f to surface.copy(alpha = 0.70f),
+        0.8f to surface.copy(alpha = 0.84f),
+        1f to surface.copy(alpha = 0.92f),
+    )
+}
+
 /** 背景层的默认参数，集中在一处便于以后调。 */
 object BackdropDefaults {
-    /** 模糊半径；封面模糊背景沿用这个值保持观感一致。 */
+    /** 静态档的模糊半径。 */
     val StaticBlur: Dp = 56.dp
 
     /** 取样边长（像素）：远小于屏幕边长，模糊后看不出差别。 */
     const val SampleSize = 480
-}
 
+    /** 一次相位循环的时长；太短会晕，太长看不出在动。 */
+    const val DriftDurationMs = 12_000
+
+    /** 色场位置的更新间隔：慢速流动不需要每帧重算。 */
+    const val DriftTickMs = 80L
+
+    /** 换曲时的配色过渡时长，按 tick 折算成一跳的推进量。 */
+    const val ColorFadeMs = 720
+
+    /** 每一跳推进的插值比例；与相位共用同一条时间线，不额外开动画。 */
+    val ColorFadeStep: Float = DriftTickMs / ColorFadeMs.toFloat()
+}

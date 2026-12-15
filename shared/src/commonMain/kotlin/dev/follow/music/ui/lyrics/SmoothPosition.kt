@@ -21,6 +21,8 @@ import kotlinx.coroutines.delay
  *
  * 位置以函数传入而不是值：外推循环每帧自己取一次最新位置，
  * 否则外层每刷新一次位置就要重组一遍整棵歌词树。
+ *
+ * 状态写入封顶到 60fps：120Hz 屏幕上逐帧写只会让高频刷新白白多刷一倍重绘。
  */
 // 播放中的位置外推必须单调，不得回退
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#平滑位置不回退
@@ -46,6 +48,7 @@ fun rememberSmoothPosition(
         var anchorNanos = 0L
         var emitted = anchorMs
         var firstFrame = true
+        var lastEmitNanos = Long.MIN_VALUE
         state.longValue = anchorMs
 
         while (true) {
@@ -77,7 +80,13 @@ fun rememberSmoothPosition(
                     else -> if (predicted > emitted) emitted = predicted
                 }
 
-                state.longValue = emitted
+                // 按帧时钟限制写入频率：高刷屏隔一帧写一次，60Hz 屏逐帧照旧。
+                if (lastEmitNanos == Long.MIN_VALUE ||
+                    frameNanos - lastEmitNanos >= MIN_EMIT_INTERVAL_NANOS
+                ) {
+                    state.longValue = emitted
+                    lastEmitNanos = frameNanos
+                }
             }
         }
     }
@@ -93,3 +102,6 @@ private const val REWIND_JUMP_MS = 1_000L
 
 /** 暂停时的位置轮询间隔；停着的歌词对刷新率不敏感。 */
 private const val PAUSED_POLL_MS = 200L
+
+/** 状态写入的最小间隔：120Hz 屏两帧一跳，封顶 60fps。 */
+private const val MIN_EMIT_INTERVAL_NANOS = 15_000_000L

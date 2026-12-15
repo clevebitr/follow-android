@@ -45,22 +45,33 @@ fun CapsuleProgressBackground(
     durationMs: Long,
     color: Color,
     modifier: Modifier = Modifier,
+    /** 长按调整时的预览进度；非空时盖过实时进度，不随播放推进。 */
+    scrubFraction: Float? = null,
+    /** 取消态下把预览色压淡，提示松手不会生效。 */
+    scrubDimmed: Boolean = false,
 ) {
-    val fraction = produceState(initialValue = 0f, key1 = durationMs) {
+    val visible = LocalTabContentVisible.current
+    val fraction = produceState(initialValue = 0f, key1 = durationMs, key2 = visible) {
+        if (!visible) {
+            // 分区被播放页盖住或不在当前页时不订阅进度，避免圆角拖动层持续重绘。
+            value = fractionOf(Playback.controller.progress.value.positionMs, durationMs)
+            return@produceState
+        }
         Playback.controller.progress.collect { progress ->
-            value = if (durationMs > 0L) {
-                (progress.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            value = fractionOf(progress.positionMs, durationMs)
         }
     }
 
     Spacer(
         modifier = modifier.drawBehind {
-            val width = size.width * fraction.value
+            val width = size.width * (scrubFraction ?: fraction.value)
             if (width <= 0f) return@drawBehind
-            drawRect(color = color, size = Size(width, size.height))
+            val fill = if (scrubFraction != null && scrubDimmed) {
+                color.copy(alpha = color.alpha * 0.35f)
+            } else {
+                color
+            }
+            drawRect(color = fill, size = Size(width, size.height))
         },
     )
 }
@@ -125,3 +136,6 @@ fun PlaybackSlider(
 }
 
 private const val POSITION_LABEL_INTERVAL_MS = 1_000L
+
+private fun fractionOf(positionMs: Long, durationMs: Long): Float =
+    if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

@@ -4,10 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.ArtistNames
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.BilibiliLinks
-import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayRecord
@@ -19,9 +19,19 @@ import dev.follow.music.core.listeningStats
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.mergeSyncPayload
 import dev.follow.music.core.syncPayloadOf
+import dev.follow.music.core.withParsedArtists
+import dev.follow.music.core.FloatingLyricsSettings
+import dev.follow.music.core.FloatingLyricsStyle
+import dev.follow.music.core.AudioProcessingSettings
+import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AppearanceStore
+import dev.follow.music.data.AudioProcessingRuntime
+import dev.follow.music.data.AudioSettingsStore
+import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.OnboardingState
+import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
@@ -34,11 +44,13 @@ import dev.follow.music.net.WebDavClient
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
+import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
 import dev.follow.music.ui.theme.PresetPalette
+import dev.follow.music.ui.theme.ThemeMode
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +73,7 @@ sealed interface Screen {
     data object Stats : Screen
     data object Settings : Screen
     data object Player : Screen
+    data object FloatingLyrics : Screen
 }
 
 /** 曲库分区内的两个页面：曲目与歌单，用顶部分类徽章与左右滑动切换。 */
@@ -221,7 +234,9 @@ class FollowAppState(
     private val prepared = mutableSetOf<String>()
 
     /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
-    private var playContext: List<String> = emptyList()
+    // 必须是 Compose 状态：拖动排序每挪一格都要立刻反映到队列列表，
+    // 否则列表顺序在松手前不动，行位移与数据错位后表现为来回跳变。
+    private var playContext by mutableStateOf<List<String>>(emptyList())
 
     /** 本次播放里被用户屏蔽的曲目，只在当前会话有效，不动曲库。 */
     var hiddenFromQueue by mutableStateOf<Set<String>>(emptySet())
@@ -300,6 +315,19 @@ class FollowAppState(
     var appearance by mutableStateOf(AppearanceStore.load())
         private set
 
+    /** 音频处理设置：响度均衡与歌曲交叉淡化。 */
+    var audioSettings by mutableStateOf(AudioSettingsStore.load())
+        private set
+
+    /** 新手引导：首次启动自动打开，完成或跳过后落盘；设置里可重看。 */
+    private var onboardingCompleted = OnboardingStore.load().completed
+    var onboardingVisible by mutableStateOf(!onboardingCompleted)
+        private set
+
+    /** 悬浮歌词设置：开关、样式与位置；落盘后通知浮层重读。 */
+    var floatingLyrics by mutableStateOf(FloatingLyricsStore.load())
+        private set
+
     var batch by mutableStateOf(BatchState())
         private set
 
@@ -314,6 +342,9 @@ class FollowAppState(
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
     init {
+        // 后台播放服务可能先于界面启动，设置要在状态中枢创建时就推给运行时。
+        AudioProcessingRuntime.update(audioSettings)
+        MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
@@ -399,9 +430,11 @@ class FollowAppState(
     // 播放上下文须由调用方显式传入
     // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
     /**
-     * 播放一首曲目。
+     * 播放一首曲目，默认从头开始。
      *
-     * 如果它正是当前曲目，只切到播放页，不重新开始；换曲时从暂停时记下的位置续播。
+     * 如果它正是当前曲目，只切到播放页，不重新开始。
+     * 暂停点不再自动续上：几乎每首都听过的人会觉得「每次都是中途开始」，
+     * 想接着听走显式入口 [resumeFrom]。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         val currentId = playback.value.trackId
@@ -409,7 +442,28 @@ class FollowAppState(
             navigateTo(Screen.Player)
             return
         }
+        playFrom(track, startPositionMs = 0L, context = context)
+    }
 
+    /** 从上次暂停处继续；没有可用的暂停点时等同于 [play]。 */
+    fun resumeFrom(track: Track) {
+        playFrom(track, startPositionMs = resumePointOf(track))
+    }
+
+    /**
+     * 暂停点的当前值：不足 3 秒或距结尾不足 5 秒都算没有，
+     * 界面据此决定要不要给出「继续上次」的入口。
+     */
+    fun resumePointOf(track: Track): Long {
+        val position = track.resumePositionMs
+        val duration = track.durationMs
+        if (position < RESUME_MIN_MS) return 0L
+        if (duration > 0 && position > duration - RESUME_TAIL_MS) return 0L
+        return position
+    }
+
+    /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 起播。 */
+    private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
         navigateTo(Screen.Player)
         // 没有显式上下文（用户只是点了某一首）时，按曲库随机铺一条队列，
         // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
@@ -417,7 +471,7 @@ class FollowAppState(
 
         val cached = resolved[track.id]
         if (cached != null) {
-            Playback.controller.playQueue(listOf(cached), 0, resumePositionOf(track))
+            Playback.controller.playQueue(listOf(cached), 0, startPositionMs)
             loadLyrics(track, subtitleUrls[track.id])
             prepareNext(track.id)
             return
@@ -434,7 +488,7 @@ class FollowAppState(
                     resolved[track.id] = playable
                     subtitleUrls[track.id] = result.subtitleUrl
 
-                    Playback.controller.playQueue(listOf(playable), 0, resumePositionOf(track))
+                    Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
                     loadLyrics(track, result.subtitleUrl)
                     prepareNext(track.id)
                 }
@@ -622,6 +676,12 @@ class FollowAppState(
             true
         }
 
+        // 悬浮歌词样式是设置的下级页面。
+        is Screen.FloatingLyrics -> {
+            screen = Screen.Settings
+            true
+        }
+
         // 歌单详情是曲库的下级页面，返回时回到曲库并停在歌单页。
         is Screen.PlaylistDetail -> {
             screen = Screen.Library
@@ -632,11 +692,128 @@ class FollowAppState(
         else -> false
     }
 
+    // ---------------------------------------------------------------- 新手引导
+
+    /** 完成或跳过引导：关闭浮层、记下已看过，并回到曲库。 */
+    fun finishOnboarding() {
+        onboardingVisible = false
+        if (!onboardingCompleted) {
+            onboardingCompleted = true
+            OnboardingStore.save(OnboardingState(completed = true))
+        }
+        navigateTo(Screen.Library)
+    }
+
+    /** 设置里重看引导：只打开浮层，不改变看过状态。 */
+    fun reopenOnboarding() {
+        onboardingVisible = true
+    }
+
+    // ---------------------------------------------------------------- 音频处理
+
+    /** 调音频参数时只更新内存与运行时，不逐帧写文件。 */
+    fun previewAudioSettings(settings: AudioProcessingSettings) {
+        if (audioSettings == settings) return
+        audioSettings = settings
+        AudioProcessingRuntime.update(settings)
+    }
+
+    /** 松手或切换开关后落盘。 */
+    fun commitAudioSettings() {
+        AudioSettingsStore.save(audioSettings)
+    }
+
+    fun setNormalizeEnabled(enabled: Boolean) {
+        applyAudioSettings(audioSettings.copy(normalizeEnabled = enabled))
+    }
+
+    fun setCrossfadeEnabled(enabled: Boolean) {
+        applyAudioSettings(audioSettings.copy(crossfadeEnabled = enabled))
+    }
+
+    private fun applyAudioSettings(settings: AudioProcessingSettings) {
+        previewAudioSettings(settings)
+        commitAudioSettings()
+    }
+
     // ---------------------------------------------------------------- 外观
+
+    fun selectThemeMode(mode: ThemeMode) {
+        if (appearance.themeMode == mode) return
+        updateAppearance(appearance.copy(themeMode = mode))
+    }
+
+    /** 拖动外观类滑杆时只改内存，松手才写盘。 */
+    fun previewAppearance(settings: AppearanceSettings) {
+        if (appearance == settings) return
+        appearance = settings
+        syncPanelRhythm(settings)
+    }
+
+    fun commitAppearance() {
+        AppearanceStore.save(appearance)
+    }
+
+    fun setPanelRhythmEnabled(enabled: Boolean) {
+        updateAppearance(appearance.copy(panelRhythmEnabled = enabled))
+    }
 
     fun selectColorSource(source: ColorSource) {
         if (appearance.colorSource == source) return
         updateAppearance(appearance.copy(colorSource = source))
+    }
+
+    // ---------------------------------------------------------------- 悬浮歌词
+
+    fun setFloatingLyricsEnabled(enabled: Boolean) {
+        if (floatingLyrics.enabled == enabled) return
+        updateFloatingLyrics(floatingLyrics.copy(enabled = enabled))
+    }
+
+    /**
+     * 位置锁定。
+     *
+     * 锁定后浮层不接收触摸，解锁入口只剩这里与通知栏，
+     * 因此这个开关必须一直可点，不能随浮层是否运行一起禁用。
+     */
+    fun setFloatingLyricsLocked(locked: Boolean) {
+        if (floatingLyrics.locked == locked) return
+        updateFloatingLyrics(floatingLyrics.copy(locked = locked))
+    }
+
+    /** 拖动滑杆时只改内存中的样式，避免每帧写一次文件。 */
+    fun previewFloatingLyricsStyle(style: FloatingLyricsStyle) {
+        floatingLyrics = floatingLyrics.copy(style = style)
+    }
+
+    /** 松手或点了选项：落盘并让浮层重读。 */
+    fun commitFloatingLyricsStyle() {
+        updateFloatingLyrics(floatingLyrics)
+    }
+
+    fun updateFloatingLyricsStyle(style: FloatingLyricsStyle) {
+        floatingLyrics = floatingLyrics.copy(style = style)
+        updateFloatingLyrics(floatingLyrics)
+    }
+
+    /** 从磁盘重读：通知栏里关闭浮层后，界面上的开关要跟着回到关闭。 */
+    fun refreshFloatingLyrics() {
+        floatingLyrics = FloatingLyricsStore.load()
+    }
+
+    fun resetFloatingLyricsStyle() {
+        updateFloatingLyrics(floatingLyrics.copy(style = FloatingLyricsStyle()))
+    }
+
+    fun openFloatingLyricsStyle() {
+        navigateTo(Screen.FloatingLyrics)
+    }
+
+    private fun updateFloatingLyrics(settings: FloatingLyricsSettings) {
+        floatingLyrics = settings
+        FloatingLyricsStore.save(settings)
+        // 浮层在运行时立刻生效；没运行就只是把设置存下来。
+        FloatingLyricsHost.refresh()
     }
 
     fun selectPreset(preset: PresetPalette) {
@@ -651,14 +828,22 @@ class FollowAppState(
 
     private fun updateAppearance(settings: AppearanceSettings) {
         appearance = settings
+        syncPanelRhythm(settings)
         AppearanceStore.save(settings)
+    }
+
+    /** 面板律动关掉时同时停掉音频侧的律动分析，避免白算。 */
+    private fun syncPanelRhythm(settings: AppearanceSettings) {
+        MusicRhythm.enabled = settings.panelRhythmEnabled
+        if (!settings.panelRhythmEnabled) MusicRhythm.silence()
     }
 
     // ---------------------------------------------------------------- 歌手资料
 
     /** 取当前曲目所属歌手的头像与简介；已缓存或正在加载时直接复用。 */
     fun loadArtistProfile(artistName: String) {
-        val name = artistName.trim()
+        // 接口按单个艺人检索，「A/B/C」这种整串一定搜不到，取首位作者。
+        val name = ArtistNames.primary(artistName)
         if (name.isEmpty()) return
         if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
 
@@ -820,7 +1005,7 @@ class FollowAppState(
         }
 
         BatchKind.Metadata -> {
-            val term = "${track.artist} ${track.title}".trim()
+            val term = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
             val candidates = lyricsRepository.search(term)
             val best = pickMetadataCandidate(candidates, track) ?: return false
             val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
@@ -832,7 +1017,7 @@ class FollowAppState(
                     album = best.album.ifBlank { track.album },
                     coverUrl = cover ?: track.coverUrl,
                     metadataSource = best.provider,
-                ),
+                ).withParsedArtists(),
                 persist = false,
             )
             true
@@ -910,14 +1095,15 @@ class FollowAppState(
             title = title,
             artist = edit.artist.trim(),
             album = edit.album.trim(),
-        )
+        ).withParsedArtists()
         replaceTrack(updated)
         edit = TrackEditState()
         AppLog.info("metadata", "手动修改曲目信息：$title")
     }
 
     fun openMatch(track: Track) {
-        val query = "${track.artist} ${track.title}".trim()
+        // 预填用首位作者：整串「A/B/C 歌名」在两家接口里都搜不到。
+        val query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
         match = MatchState(visible = true, trackId = track.id, query = query)
         if (query.isNotBlank()) runMatch(query)
     }
@@ -962,7 +1148,7 @@ class FollowAppState(
                     album = candidate.album.ifBlank { track.album },
                     coverUrl = cover ?: track.coverUrl,
                     metadataSource = candidate.provider,
-                ),
+                ).withParsedArtists(),
             )
             match = MatchState()
             AppLog.info("metadata", "匹配元数据：${candidate.title} / ${candidate.artist}")
@@ -1118,7 +1304,10 @@ class FollowAppState(
 
     fun openLyricSearch() {
         val track = currentTrack(playback.value) ?: return
-        search = LyricSearchState(visible = true, query = "${track.artist} ${track.title}".trim())
+        search = LyricSearchState(
+            visible = true,
+            query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim(),
+        )
         if (search.query.isNotBlank()) runSearch(search.query)
     }
 
@@ -1478,14 +1667,6 @@ class FollowAppState(
         }
     }
 
-    private fun resumePositionOf(track: Track): Long {
-        val position = track.resumePositionMs
-        val duration = track.durationMs
-        if (position < RESUME_MIN_MS) return 0L
-        if (duration > 0 && position > duration - RESUME_TAIL_MS) return 0L
-        return position
-    }
-
     /**
      * 补解析播放上下文里的下一首并追加到队列。
      * 哔哩哔哩直链有有效期，只提前解析一首，不预取整张歌单。
@@ -1524,6 +1705,7 @@ class FollowAppState(
         id = stored.id,
         title = stored.title,
         artist = stored.artist,
+        artistNames = stored.artistNames,
         album = stored.album,
         coverUrl = stored.coverUrl ?: fresh.coverUrl,
         durationMs = stored.durationMs.takeIf { it > 0 } ?: fresh.durationMs,

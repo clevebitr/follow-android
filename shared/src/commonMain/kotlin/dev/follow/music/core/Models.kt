@@ -14,6 +14,7 @@ data class Track(
     val bvid: String?,
     val pageUrl: String,
     val title: String,
+    /** 原始艺人文本，各来源写法不一（「A/B」「A、B」「A feat. B」）。 */
     val artist: String,
     val album: String = "",
     val coverUrl: String? = null,
@@ -38,10 +39,25 @@ data class Track(
     val listenedMs: Long = 0L,
     /** 元数据来自哪家接口，仅用于界面显示来源。 */
     val metadataSource: String? = null,
+    /**
+     * 多作者拆分后的名字，由 [ArtistNames.parse] 生成。
+     *
+     * 展示、统计与歌手资料都读它，不再各自对着 [artist] 猜分隔符；
+     * 老数据没有这个字段时按原始串现算，落库时会补齐。
+     */
+    val artistNames: List<String> = emptyList(),
 ) {
+    /** 拆分后的作者名；字段为空（老数据）时现算一次。 */
+    val artists: List<String>
+        get() = artistNames.ifEmpty { ArtistNames.parse(artist) }
+
+    /** 展示用的作者串：「A / B / C」。 */
+    val displayArtist: String
+        get() = artists.joinToString(" / ")
+
     /** 展示用的「艺人 - 曲名」。 */
     val displayName: String
-        get() = if (artist.isBlank()) title else "$artist · $title"
+        get() = if (displayArtist.isBlank()) title else "$displayArtist · $title"
 }
 
 /** 会话内可播放的曲目：曲目本体加一条临时音频地址。 */

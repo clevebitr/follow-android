@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -67,10 +68,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -79,6 +84,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.core.LyricLine
@@ -106,7 +112,18 @@ import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 import kotlinx.coroutines.launch
+
+/**
+ * 播放页的前景色。
+ *
+ * 播放页压在背景遮罩上，没有外层 Surface 提供内容色：文字与图标统一取 onSurface，
+ * 浅色与深色主题各自成立，不再写死白色。
+ */
+@Composable
+private fun playerForeground(alpha: Float = 1f): Color =
+    MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
 
 /** 播放页的两个视图：歌词与歌曲信息。 */
 private enum class PlayerTab(val label: String) {
@@ -118,7 +135,8 @@ private enum class PlayerTab(val label: String) {
  * 播放页：歌词为主体，控制条压在底部，右侧可切到歌曲信息。
  *
  * 两个视图放在横向分页里，左右滑动与点标题都能切换；
- * 背景用封面自身放大模糊再加主题色遮罩，歌词因此始终有稳定对比度。
+ * 背景分两档：静态档用封面自身放大模糊再加主题色遮罩；
+ * 流体档改用封面色相驱动的色场。两者都保证歌词有稳定对比度。
  *
  * 这里的组合只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
  */
@@ -131,8 +149,6 @@ fun PlayerScreen(
     val track = state.currentTrack(playback)
     val lyrics = state.lyrics
 
-    val background = MaterialTheme.colorScheme.surface
-
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -140,23 +156,29 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
     val currentTab = PlayerTab.entries[pagerState.currentPage]
 
+    val window = LocalWindowSize.current
     val durationMs = playback.durationMs
     val lyricOffset = track?.lyricOffsetMs ?: 0L
     val scrubState = rememberUpdatedState(scrubbing)
     val scrubFractionState = rememberUpdatedState(scrubFraction)
 
-    // 播放页没有外层 Surface 提供内容色，图标要显式给白
+    // 播放页没有外层 Surface 提供内容色，图标统一取 onSurface
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
-    CompositionLocalProvider(LocalContentColor provides Color.White) {
-        // 背景走统一入口：静态模糊现在实现，流体版本以后在这里接。
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        // 背景走统一入口：色相由 App 取色后下发，这里只负责出图。
         FollowBackdrop(
             style = state.appearance.backdrop,
             coverUrl = track?.coverUrl ?: playback.coverUrl,
             modifier = modifier,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            // 播放页各块都在这一列里限宽居中：手机宽度下上限大于可用宽度，等于没加。
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Row(
                     modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(start = 6.dp, end = 6.dp, top = 8.dp),
@@ -192,6 +214,7 @@ fun PlayerScreen(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .weight(1f),
                     verticalAlignment = Alignment.Top,
@@ -200,10 +223,12 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
                         when (PlayerTab.entries[page]) {
                             PlayerTab.Lyrics -> Box(
                                 modifier = Modifier
+                                    .widthIn(max = window.playerMaxWidth)
                                     .fillMaxSize()
                                     // 上下边缘做 alpha 渐隐：用离屏合成把内容擦到透明，
                                     // 而不是盖一层背景色——盖色在亮色封面上会变成一道深色方框。
@@ -235,8 +260,8 @@ fun PlayerScreen(
                                     isPlaying = playback.isPlaying && !scrubbing,
                                     onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
                                     style = LyricStyle.Default,
-                                    litColor = Color.White,
-                                    baseColor = Color.White,
+                                    litColor = playerForeground(),
+                                    baseColor = playerForeground(),
                                     // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
                                     positionKey = track?.id to lyricOffset,
                                     emptyContent = {
@@ -249,7 +274,11 @@ fun PlayerScreen(
                                 )
                             }
 
-                            PlayerTab.Info -> TrackInfoPanel(state = state, track = track)
+                            PlayerTab.Info -> TrackInfoPanel(
+                                state = state,
+                                track = track,
+                                maxWidth = window.playerMaxWidth,
+                            )
                         }
                     }
                 }
@@ -258,10 +287,12 @@ fun PlayerScreen(
                     PlaybackErrorBanner(
                         message = message,
                         onRetry = track?.let { current -> { state.play(current, restart = true) } },
+                        modifier = Modifier.widthIn(max = window.playerMaxWidth),
                     )
                 }
 
                 Controls(
+                    modifier = Modifier.widthIn(max = window.playerMaxWidth),
                     track = track,
                     isPlaying = playback.isPlaying,
                     isBuffering = playback.isBuffering,
@@ -279,6 +310,8 @@ fun PlayerScreen(
                         Playback.controller.seekTo((durationMs * scrubFraction).toLong())
                     },
                     onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
+                    rhythmEnabled = state.appearance.panelRhythmEnabled,
+                    rhythmIntensity = state.appearance.panelRhythmStrength,
                 )
             }
         }
@@ -290,11 +323,12 @@ fun PlayerScreen(
 private fun PlaybackErrorBanner(
     message: String,
     onRetry: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
         shape = RoundedCornerShape(FollowRadius.large),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
@@ -341,7 +375,7 @@ private fun TabSwitcher(
         PlayerTab.entries.forEach { entry ->
             val selected = entry == current
             val contentColor by animateColorAsState(
-                targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
+                targetValue = if (selected) playerForeground() else playerForeground(0.55f),
                 animationSpec = spring(dampingRatio = 1f, stiffness = FollowMotion.DEFAULT_EFFECTS_STIFFNESS),
                 label = "tab-color",
             )
@@ -373,7 +407,7 @@ private fun TabSwitcher(
                         .width(indicatorWidth)
                         .height(2.dp)
                         .clip(CapsuleShape)
-                        .background(Color.White),
+                        .background(playerForeground()),
                 )
             }
         }
@@ -390,21 +424,25 @@ private fun TabSwitcher(
 private fun TrackInfoPanel(
     state: FollowAppState,
     track: Track?,
+    maxWidth: Dp,
 ) {
-    val cardColors = Color.White.copy(alpha = 0.10f)
-    val cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+    val cardColors = playerForeground(0.10f)
+    val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
 
     Column(
         modifier = Modifier
+            .widthIn(max = maxWidth)
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
 
+        // 封面按比例取宽，但给一个绝对上限：宽屏上封面不该跟着列宽长成半屏。
         CoverArt(
             url = track?.coverUrl,
             modifier = Modifier
+                .widthIn(max = 400.dp)
                 .fillMaxWidth(0.82f)
                 .aspectRatio(1f),
             cornerRadius = FollowRadius.largeIncreased,
@@ -415,16 +453,16 @@ private fun TrackInfoPanel(
         Text(
             text = track?.title ?: "未在播放",
             style = FollowTypeEmphasized.headlineSmall,
-            color = Color.White,
+            color = playerForeground(),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = track?.artist.orEmpty(),
+            text = track?.displayArtist.orEmpty(),
             style = MaterialTheme.typography.titleSmall,
-            color = Color.White.copy(alpha = 0.72f),
+            color = playerForeground(0.72f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -434,7 +472,7 @@ private fun TrackInfoPanel(
             Text(
                 text = track.album,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.55f),
+                color = playerForeground(0.55f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -453,7 +491,7 @@ private fun TrackInfoPanel(
         InfoCard(
             title = "收听统计",
             containerColor = cardColors,
-            contentColor = Color.White,
+            contentColor = playerForeground(),
             border = cardBorder,
         ) {
             val firstPlayedAt = track?.firstPlayedAtMs ?: 0L
@@ -464,8 +502,8 @@ private fun TrackInfoPanel(
                 } else {
                     "还没有播放记录"
                 },
-                valueColor = Color.White,
-                labelColor = Color.White.copy(alpha = 0.62f),
+                valueColor = playerForeground(),
+                labelColor = playerForeground(0.62f),
             )
 
             Spacer(Modifier.height(14.dp))
@@ -475,32 +513,33 @@ private fun TrackInfoPanel(
                     value = formatListenDuration(track?.listenedMs ?: 0L),
                     label = "累计收听",
                     modifier = Modifier.weight(1f),
-                    valueColor = Color.White,
-                    labelColor = Color.White.copy(alpha = 0.62f),
+                    valueColor = playerForeground(),
+                    labelColor = playerForeground(0.62f),
                 )
                 MetricCell(
                     value = "${track?.playCount ?: 0} 遍",
                     label = "播放次数",
                     modifier = Modifier.weight(1f),
-                    valueColor = Color.White,
-                    labelColor = Color.White.copy(alpha = 0.62f),
+                    valueColor = playerForeground(),
+                    labelColor = playerForeground(0.62f),
                 )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        val artistName = track?.artist.orEmpty()
-        LaunchedEffect(artistName) { state.loadArtistProfile(artistName) }
+        // 歌手资料按单个人检索：整串「A/B/C」在两家接口里都查不到。
+        val primaryArtist = track?.artists?.firstOrNull().orEmpty()
+        LaunchedEffect(primaryArtist) { state.loadArtistProfile(primaryArtist) }
 
         InfoCard(
             title = "艺人",
             containerColor = cardColors,
-            contentColor = Color.White,
+            contentColor = playerForeground(),
             border = cardBorder,
         ) {
             ArtistSummary(
-                artist = track?.artist,
+                artist = primaryArtist,
                 source = track?.metadataSource,
                 profileState = state.artistProfile,
             )
@@ -522,13 +561,13 @@ private fun InfoLine(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.5f),
+            color = playerForeground(0.5f),
             modifier = Modifier.width(88.dp),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.85f),
+            color = playerForeground(0.85f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -557,7 +596,7 @@ private fun ArtistSummary(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f)),
+                    .background(playerForeground(0.12f)),
             ) {
                 AsyncImage(
                     model = avatarUrl,
@@ -569,14 +608,14 @@ private fun ArtistSummary(
         } else {
             Surface(
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.16f),
+                color = playerForeground(0.16f),
                 modifier = Modifier.size(48.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = name?.take(1) ?: "—",
                         style = FollowTypeEmphasized.titleMedium,
-                        color = Color.White,
+                        color = playerForeground(),
                     )
                 }
             }
@@ -588,7 +627,7 @@ private fun ArtistSummary(
             Text(
                 text = profile?.name ?: name ?: "未知艺人",
                 style = FollowTypeEmphasized.titleSmall,
-                color = Color.White,
+                color = playerForeground(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -596,7 +635,7 @@ private fun ArtistSummary(
                 text = profile?.alias?.takeIf { it.isNotBlank() }
                     ?: "来自${source ?: "哔哩哔哩"}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.6f),
+                color = playerForeground(0.6f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -609,7 +648,7 @@ private fun ArtistSummary(
             Text(
                 text = "正在获取歌手资料…",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.6f),
+                color = playerForeground(0.6f),
             )
         }
 
@@ -618,7 +657,7 @@ private fun ArtistSummary(
             Text(
                 text = profile.brief,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.82f),
+                color = playerForeground(0.82f),
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -629,7 +668,7 @@ private fun ArtistSummary(
             Text(
                 text = profileState.failure,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.6f),
+                color = playerForeground(0.6f),
             )
         }
     }
@@ -641,14 +680,14 @@ private fun ArtistSummary(
                 Text(
                     text = "${profile.albumCount} 张专辑",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = playerForeground(0.6f),
                 )
             }
             if (profile.musicCount > 0) {
                 Text(
                     text = "${profile.musicCount} 首单曲",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = playerForeground(0.6f),
                 )
             }
         }
@@ -664,6 +703,7 @@ private fun ArtistSummary(
  */
 @Composable
 private fun Controls(
+    modifier: Modifier = Modifier,
     track: Track?,
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -675,31 +715,57 @@ private fun Controls(
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
     onOpenQueue: () -> Unit,
+    rhythmEnabled: Boolean,
+    rhythmIntensity: Float,
 ) {
-    Surface(
-        modifier = Modifier
+    val panelShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
+    val panelColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+    val panelBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+    val layoutDirection = LocalLayoutDirection.current
+    // 面板不能用带圆角的形状裁剪：圆角裁剪会在星尘每次重绘时生成一张软件蒙版。
+    // 底色与描边直接画圆角路径，星尘则在离屏层里用 DstIn 蒙版收边。
+    // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#圆角裁剪会生成软件蒙版
+    Box(
+        modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.74f),
-        tonalElevation = 0.dp,
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .drawWithCache {
+                val panelPath = Path().apply {
+                    addOutline(panelShape.createOutline(size, layoutDirection, this@drawWithCache))
+                }
+                val borderStroke = Stroke(width = 1.dp.toPx())
+                onDrawWithContent {
+                    drawPath(panelPath, panelColor)
+                    drawContent()
+                    drawPath(panelPath, panelBorderColor, style = borderStroke)
+                }
+            },
     ) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (rhythmEnabled) {
+                ControlPanelStardustBackground(
+                    isPlaying = isPlaying,
+                    intensity = rhythmIntensity,
+                    maskShape = panelShape,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track?.title ?: "未在播放",
                         style = FollowTypeEmphasized.titleLarge,
-                        color = Color.White,
+                        color = playerForeground(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = track?.artist.orEmpty().ifBlank { "从链接导入开始" },
+                        text = track?.displayArtist.orEmpty().ifBlank { "从链接导入开始" },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.66f),
+                        color = playerForeground(0.66f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -711,7 +777,7 @@ private fun Controls(
                         imageVector = Icons.Rounded.QueueMusic,
                         contentDescription = "播放队列",
                         modifier = Modifier.size(22.dp),
-                        tint = Color.White.copy(alpha = 0.8f),
+                        tint = playerForeground(0.8f),
                     )
                 }
             }
@@ -724,7 +790,7 @@ private fun Controls(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PositionText(
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = playerForeground(0.7f),
                     modifier = Modifier.width(40.dp),
                     textAlign = TextAlign.End,
                 )
@@ -736,9 +802,9 @@ private fun Controls(
                     onScrub = onScrub,
                     onScrubFinished = onScrubFinished,
                     modifier = Modifier.weight(1f),
-                    activeColor = Color.White,
-                    inactiveColor = Color.White.copy(alpha = 0.28f),
-                    thumbColor = Color.White,
+                    activeColor = playerForeground(),
+                    inactiveColor = playerForeground(0.28f),
+                    thumbColor = playerForeground(),
                 )
 
                 Text(
@@ -746,7 +812,7 @@ private fun Controls(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFeatureSettings = "tnum",
                     ),
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = playerForeground(0.7f),
                     textAlign = TextAlign.End,
                     modifier = Modifier.width(40.dp),
                 )
@@ -767,7 +833,7 @@ private fun Controls(
                         Icons.Rounded.Shuffle,
                         contentDescription = "随机",
                         modifier = Modifier.size(20.dp),
-                        tint = if (shuffle) Color.White else Color.White.copy(alpha = 0.55f),
+                        tint = if (shuffle) playerForeground() else playerForeground(0.55f),
                     )
                 }
 
@@ -779,7 +845,7 @@ private fun Controls(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = "上一首",
                         modifier = Modifier.size(32.dp),
-                        tint = Color.White,
+                        tint = playerForeground(),
                     )
                 }
 
@@ -787,15 +853,15 @@ private fun Controls(
                     onClick = { Playback.controller.togglePlayPause() },
                     modifier = Modifier.size(72.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black,
+                        containerColor = playerForeground(),
+                        contentColor = MaterialTheme.colorScheme.surface,
                     ),
                 ) {
                     if (isBuffering) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(26.dp),
                             strokeWidth = 2.dp,
-                            color = Color.Black,
+                            color = MaterialTheme.colorScheme.surface,
                         )
                     } else {
                         Icon(
@@ -814,7 +880,7 @@ private fun Controls(
                         Icons.Rounded.SkipNext,
                         contentDescription = "下一首",
                         modifier = Modifier.size(32.dp),
-                        tint = Color.White,
+                        tint = playerForeground(),
                     )
                 }
 
@@ -827,15 +893,16 @@ private fun Controls(
                         contentDescription = "循环",
                         modifier = Modifier.size(20.dp),
                         tint = if (repeatMode == RepeatMode.Off) {
-                            Color.White.copy(alpha = 0.55f)
+                            playerForeground(0.55f)
                         } else {
-                            Color.White
+                            playerForeground()
                         },
                     )
                 }
             }
         }
     }
+}
 }
 
 @Composable
@@ -850,13 +917,13 @@ private fun LyricPlaceholder(
                 CircularProgressIndicator(
                     modifier = Modifier.size(26.dp),
                     strokeWidth = 2.dp,
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = playerForeground(0.8f),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = "正在匹配歌词",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = playerForeground(0.7f),
                 )
             }
 
@@ -864,7 +931,7 @@ private fun LyricPlaceholder(
                 Text(
                     text = loadState.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.75f),
+                    color = playerForeground(0.75f),
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -878,7 +945,7 @@ private fun LyricPlaceholder(
                 Text(
                     text = "没有歌词",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = playerForeground(0.7f),
                 )
                 Spacer(Modifier.height(10.dp))
                 TextButtonWhite("手动搜索", onSearch)
@@ -890,7 +957,7 @@ private fun LyricPlaceholder(
 @Composable
 private fun TextButtonWhite(text: String, onClick: () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) {
-        Text(text, color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(text, color = playerForeground(), style = MaterialTheme.typography.labelLarge)
     }
 }
 
