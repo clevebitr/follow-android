@@ -28,7 +28,8 @@ import io.ktor.util.encodeBase64
  */
 class WebDavClient(private val config: WebDavConfig) {
 
-    private val http = HttpClient(httpEngine()) {
+    // 重定向由本类手动接管，引擎不跟随，否则 PUT/PROPFIND 可能被改写成 GET。
+    private val http = HttpClient(httpEngine(followRedirects = false)) {
         expectSuccess = false
         install(HttpTimeout) {
             requestTimeoutMillis = SYNC_TIMEOUT_MS
@@ -164,7 +165,9 @@ class WebDavClient(private val config: WebDavConfig) {
                 val location = response.headers[HttpHeaders.Location]
                 response.bodyAsText()
                 if (!location.isNullOrBlank() && hop < MAX_REDIRECTS) {
-                    current = resolveUrl(current, location)
+                    val next = resolveUrl(current, location)
+                    ensureSafeRedirect(current, next)
+                    current = next
                     return@repeat
                 }
             }
@@ -194,7 +197,10 @@ class WebDavClient(private val config: WebDavConfig) {
         location.startsWith("http://") || location.startsWith("https://") -> location
         location.startsWith("//") -> base.substringBefore("://") + ":" + location
         location.startsWith("/") -> originOf(base) + location
-        else -> base.substringBeforeLast('/') + "/" + location
+        else -> {
+            val path = base.substringBefore('?').substringBefore('#')
+            path.substringBeforeLast('/', originOf(path)) + "/" + location
+        }
     }
 
     private fun originOf(url: String): String {
@@ -203,6 +209,30 @@ class WebDavClient(private val config: WebDavConfig) {
         val pathStart = url.indexOf('/', schemeEnd + 3)
         return if (pathStart < 0) url else url.substring(0, pathStart)
     }
+
+    /**
+     * 只允许同主机重定向，且禁止 https 降级到 http。
+     *
+     * 每跳都会带上 Basic 凭据与待上传正文，跟到其他主机或明文地址会泄露凭据。
+     */
+    private fun ensureSafeRedirect(from: String, to: String) {
+        val fromScheme = schemeOf(from)
+        val toScheme = schemeOf(to)
+        val allowedScheme = toScheme == fromScheme || (fromScheme == "http" && toScheme == "https")
+        if (hostOf(from) != hostOf(to) || !allowedScheme) {
+            error("服务器重定向到了其他地址，已中止")
+        }
+    }
+
+    private fun schemeOf(url: String): String = url.substringBefore("://", "").lowercase()
+
+    private fun hostOf(url: String): String = url
+        .substringAfter("://", "")
+        .substringBefore('/')
+        .substringBefore('?')
+        .substringBefore('#')
+        .substringAfterLast('@')
+        .lowercase()
 
     private companion object {
         val PROPFIND = HttpMethod("PROPFIND")

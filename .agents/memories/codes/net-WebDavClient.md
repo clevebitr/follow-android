@@ -13,7 +13,11 @@
   否则外层 `runCatching` 会把它当成成功，测试连接永远提示可用。
 - PROPFIND 目录时地址带末尾斜杠，避免服务器先 301 到带斜杠的地址。
 - 引擎对 PROPFIND、PUT 不保证跟随 301/302，跟随也可能改掉方法：
-  3xx 响应取 `Location` 后按原方法手动重放，最多三跳，并先读掉旧响应体释放连接。
+  WebDAV 客户端建引擎时关掉重定向，3xx 响应取 `Location` 后按原方法手动重放，
+  最多三跳，并先读掉旧响应体释放连接。
+- 手动重放只允许同主机，禁止 https 降级到 http：每跳都带 Basic 凭据与待上传正文，
+  跟到其他主机或明文地址会泄露凭据。后续请求改用 `httpEngine(followRedirects = false)`，
+  其他接口仍用默认的跟随重定向。
 - 正文用 `TextContent` 连同 Content-Type 一起交出，不手写 Content-Type 头，避免重复头与丢长度。
 - 单次操作结束必须 `close()`，否则 HttpClient 的连接与线程会一直占着。
 

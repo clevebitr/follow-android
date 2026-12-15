@@ -13,8 +13,11 @@ import kotlinx.serialization.json.Json
 /**
  * 平台侧的引擎。哔哩哔哩与歌词接口都只认浏览器的 UA，
  * 且都在同一次会话里复用连接，因此客户端按引擎单例构造。
+ *
+ * [followRedirects] 为 false 时由调用方自己处理重定向：WebDAV 的 PROPFIND 与 PUT
+ * 需要保留原方法，交给引擎跟随可能被改成 GET。
  */
-expect fun httpEngine(): HttpClientEngine
+expect fun httpEngine(followRedirects: Boolean = true): HttpClientEngine
 
 internal val FollowJson = Json {
     ignoreUnknownKeys = true

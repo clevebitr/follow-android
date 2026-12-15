@@ -108,7 +108,8 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   远端版本高于本机时两边都拒绝操作，避免旧客户端按旧语义解读新字段。
 - 客户端只用到 PROPFIND / GET / PUT / MKCOL 四个动作，认证用 Basic；
   凭据明文存在应用私有目录，权衡写在 `net/WebDavClient.kt` 的文档里。
-  重定向按原方法手动重放，局域网 NAS 的 HTTP 地址由清单的 `usesCleartextTraffic` 放行。
+  重定向按原方法手动重放且仅限同主机，局域网 NAS 的 HTTP 地址由清单的 `usesCleartextTraffic` 放行。
+- 同步期间改过服务器或凭据时，完成后的时间戳不写到新配置上，避免误标成已同步。
 
 ### 艺人卡片
 

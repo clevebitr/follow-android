@@ -52,7 +52,7 @@ fun requireSupportedVersion(remote: SyncPayload) {
 /**
  * 把本机数据整理成同步载荷。
  *
- * 歌单与统计全量导出；播放记录只保留与曲库内曲目相关的部分。
+ * 歌单、统计与播放记录全量导出；未知曲目 id 的记录由合并方自行忽略。
  */
 fun syncPayloadOf(
     tracks: List<Track>,
@@ -173,16 +173,24 @@ private fun mergeTrackStats(local: SyncedTrackStats, remote: SyncedTrackStats): 
         lyricOffsetMs = local.lyricOffsetMs.takeIf { it != 0L } ?: remote.lyricOffsetMs,
     )
 
-/** 播放记录按「曲目 id + 开始时刻」去重，按时间升序截到上限。 */
+/** 播放记录按「曲目 id + 开始时刻」去重，重复项取较大的收听时长，再按时间截到上限。 */
 private fun mergeHistory(
     local: List<PlayRecord>,
     remote: List<PlayRecord>,
     historyLimit: Int,
-): List<PlayRecord> = (local + remote)
-    .associateBy { PlayKey(it.trackId, it.startedAtMs) }
-    .values
-    .sortedBy { it.startedAtMs }
-    .takeLast(historyLimit)
+): List<PlayRecord> {
+    val merged = linkedMapOf<PlayKey, PlayRecord>()
+    for (record in local + remote) {
+        val key = PlayKey(record.trackId, record.startedAtMs)
+        val existing = merged[key]
+        merged[key] = if (existing == null) {
+            record
+        } else {
+            existing.copy(listenedMs = maxOf(existing.listenedMs, record.listenedMs))
+        }
+    }
+    return merged.values.sortedBy { it.startedAtMs }.takeLast(historyLimit)
+}
 
 /** 合并结果：曲目保留本机元数据，只更新统计字段。 */
 data class MergeResult(

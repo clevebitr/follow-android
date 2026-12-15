@@ -2510,9 +2510,14 @@ class FollowAppState(
                     client.close()
                 }
             }.onSuccess { stamp ->
-                val saved = sync.config.copy(lastSyncedAtMs = stamp)
-                sync = sync.copy(config = saved, uploading = false, restoring = false)
-                WebDavStore.save(saved)
+                if (sync.config == config) {
+                    val saved = config.copy(lastSyncedAtMs = stamp)
+                    sync = sync.copy(config = saved, uploading = false, restoring = false)
+                    WebDavStore.save(saved)
+                } else {
+                    // 同步期间改过服务器或凭据：不要把新配置标成已同步。
+                    sync = sync.copy(uploading = false, restoring = false)
+                }
                 notify("${action}完成")
             }.onFailure { error ->
                 AppLog.error("sync", "WebDAV ${action}失败", error)

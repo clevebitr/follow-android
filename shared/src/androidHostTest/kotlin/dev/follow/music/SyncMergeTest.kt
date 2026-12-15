@@ -187,6 +187,16 @@ class SyncMergeTest {
     }
 
     @Test
+    fun duplicatedHistoryKeepsLongerListenedTime() {
+        val local = listOf(PlayRecord("a", 100L, listenedMs = 30_000L))
+        val remote = SyncPayload(history = listOf(PlayRecord("a", 100L, listenedMs = 45_000L)))
+
+        val merged = mergeSyncPayload(emptyList(), emptyList(), local, remote, historyLimit = 300)
+
+        assertEquals(45_000L, merged.history.single().listenedMs)
+    }
+
+    @Test
     fun historyDeduplicatesAndTrims() {
         val local = listOf(PlayRecord("a", 100L), PlayRecord("a", 200L))
         val remote = SyncPayload(
