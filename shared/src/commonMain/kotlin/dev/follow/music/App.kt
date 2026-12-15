@@ -112,6 +112,7 @@ import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
+import dev.follow.music.ui.library.ImportMusicSheet
 import dev.follow.music.ui.library.PlaylistExportSheet
 import dev.follow.music.ui.library.PlaylistNameDialog
 import dev.follow.music.ui.platform.PlatformBackHandler
@@ -231,7 +232,8 @@ fun App(
     }
 
     val overlayVisible = state.search.visible || state.edit.visible ||
-        state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
+        state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible ||
+        state.importSession.visible
 
     val detailTop = state.detailStack.lastOrNull()
     // 退出动画期间仍要画上一页，否则滑出过程会变成空白页。
@@ -252,6 +254,7 @@ fun App(
             state.offsetPanel.visible -> state.closeLyricOffsetPanel()
             state.edit.visible -> state.closeEditTrack()
             state.playlistDialog.visible -> state.closePlaylistDialog()
+            state.importSession.visible -> state.dismissImportSheet()
             else -> state.back()
         }
     }
@@ -325,7 +328,8 @@ fun App(
                 }
     
                 QueueSheet(state = state, playback = playback)
-    
+
+                ImportMusicSheet(state = state)
                 LyricSearchSheet(state = state)
                 MetadataMatchSheet(match = state.match, state = state)
                 TrackEditDialog(edit = state.edit, state = state)

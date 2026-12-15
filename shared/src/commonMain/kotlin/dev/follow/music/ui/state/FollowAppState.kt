@@ -100,12 +100,31 @@ enum class LibraryPage(val label: String) {
     Playlists("歌单"),
 }
 
-/** 链接导入的进度状态。导入成功后不再驻留页面文字，改用一次性提示告知结果。 */
+/** 链接导入的进度状态：曲库页输入区的行内反馈用，底部面板另有完整会话状态。 */
 sealed interface ImportState {
     data object Idle : ImportState
     data object Loading : ImportState
     data class Failure(val message: String) : ImportState
 }
+
+/**
+ * 导入音乐面板的状态。
+ *
+ * 解析中显示进度；完成后保留曲目 id，面板据此读取曲库里的最新元数据，
+ * 编辑或匹配元数据后标题与封面会跟着刷新；歌词状态单独记，便于失败后重试。
+ */
+data class ImportSessionState(
+    val visible: Boolean = false,
+    val rawInput: String = "",
+    val loading: Boolean = false,
+    val failure: String? = null,
+    val trackId: String? = null,
+    val alreadyInLibrary: Boolean = false,
+    val claimedPlaceholder: Boolean = false,
+    val lyricLoading: Boolean = false,
+    val lyricFailure: String? = null,
+    val lyricSource: String? = null,
+)
 
 /** 歌词加载状态。 */
 sealed interface LyricLoadState {
@@ -352,6 +371,19 @@ class FollowAppState(
     var importState by mutableStateOf<ImportState>(ImportState.Idle)
         private set
 
+    /** 导入音乐底部面板的状态；visible 为 true 时面板弹出。 */
+    var importSession by mutableStateOf(ImportSessionState())
+        private set
+
+    /** 导入解析与歌词匹配的世代号：新一次导入或关闭面板后，旧协程结果一律丢弃。 */
+    private var importToken: Long = 0L
+    private var importLyricToken: Long = 0L
+    private var importJob: Job? = null
+    private var importLyricJob: Job? = null
+
+    /** 本次会话里取词失败的曲目 id；元数据变更后据此判断要不要用新信息重搜歌词。 */
+    private val lyricFailedTrackIds = mutableSetOf<String>()
+
     var lyrics by mutableStateOf<LyricDocument?>(null)
         private set
 
@@ -470,22 +502,31 @@ class FollowAppState(
     var stats by mutableStateOf(listeningStats(emptyList(), emptyList(), 0L))
         private set
 
+    /** 提交链接解析：弹出底部导入面板，解析中显示指示器，成功后留在面板管理。 */
     fun submitInput(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) return
-        if (importState is ImportState.Loading) return
+        if (importSession.loading) return
 
+        importToken += 1
+        val token = importToken
+        importLyricToken += 1
+        importJob?.cancel()
+        importLyricJob?.cancel()
+
+        importSession = ImportSessionState(visible = true, rawInput = text, loading = true)
         importState = ImportState.Loading
         AppLog.info("import", "导入链接：$text")
 
-        scope.launch {
+        importJob = scope.launch {
             runCatching { BilibiliApi.resolve(text) }
                 .onSuccess { result ->
+                    if (token != importToken) return@onSuccess
                     val playable = result.playable
-                    subtitleUrls[playable.track.id] = result.subtitleUrl
-                    resolved[playable.track.id] = playable
+                    val id = playable.track.id
+                    subtitleUrls[id] = result.subtitleUrl
 
-                    val existing = library.tracks.firstOrNull { it.id == playable.track.id }
+                    val existing = library.tracks.firstOrNull { it.id == id }
                     // 分享歌单里的占位等着用户自己准备音频：导入的链接对得上就直接认领它。
                     val claimed = if (existing == null) {
                         findPlaceholderToClaim(library.tracks, playable.track.title, playable.track.artist)
@@ -493,50 +534,106 @@ class FollowAppState(
                         null
                     }
 
-                    when {
-                        existing != null -> Unit
+                    val finalTrack = when {
+                        existing != null -> existing
                         claimed != null -> {
+                            val promoted = playable.track.copy(addedAtMs = nowMs())
                             library = library.copy(
-                                tracks = library.tracks.filterNot { it.id == claimed.id } +
-                                    playable.track.copy(addedAtMs = nowMs()),
+                                tracks = library.tracks.filterNot { it.id == claimed.id } + promoted,
                                 playlists = replacePlaylistTrackId(
                                     library.playlists,
                                     fromId = claimed.id,
-                                    toId = playable.track.id,
+                                    toId = promoted.id,
                                 ),
                             )
-                            persistLibrary()
+                            promoted
                         }
 
                         else -> {
-                            library = library.copy(tracks = library.tracks + playable.track.copy(addedAtMs = nowMs()))
-                            persistLibrary()
+                            val added = playable.track.copy(addedAtMs = nowMs())
+                            library = library.copy(tracks = library.tracks + added)
+                            added
                         }
                     }
-                    AppLog.info("import", "解析成功：${playable.track.title}")
+                    resolved[id] = playable.copy(track = finalTrack)
+                    if (existing == null) persistLibrary()
+                    AppLog.info("import", "解析成功：${finalTrack.title}")
 
                     importState = ImportState.Idle
                     input = ""
-                    notify(
-                        when {
-                            existing != null -> "已加入：${existing.title}"
-                            claimed != null -> "已补齐歌单占位：${playable.track.title}"
-                            else -> "已加入：${playable.track.title}"
-                        },
+                    importSession = importSession.copy(
+                        loading = false,
+                        failure = null,
+                        trackId = id,
+                        alreadyInLibrary = existing != null,
+                        claimedPlaceholder = claimed != null,
                     )
-
-                    val track = existing ?: playable.track
-                    listeningPlaylistId = null
-                    playContext = tracksWithSource().map { it.id }
-                    Playback.controller.playQueue(listOf(playable), 0, 0L)
-                    navigateTo(Screen.Player)
-                    loadLyrics(track, result.subtitleUrl)
-                    prepareNext(playable.track.id)
+                    // 解析完成后不再自动播放或跳页，由面板里的操作入口决定。
+                    fetchImportLyrics(finalTrack, result.subtitleUrl)
                 }
                 .onFailure { error ->
+                    if (token != importToken) return@onFailure
                     AppLog.error("import", "解析失败", error)
-                    importState = ImportState.Failure(
-                        error.message?.takeIf { it.isNotBlank() } ?: "解析失败，请检查链接",
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "解析失败，请检查链接"
+                    importState = ImportState.Failure(message)
+                    importSession = importSession.copy(loading = false, failure = message)
+                }
+        }
+    }
+
+    /** 关闭导入面板；解析中关闭时取消本次解析并复位。 */
+    fun dismissImportSheet() {
+        val wasLoading = importSession.loading
+        importToken += 1
+        importLyricToken += 1
+        importJob?.cancel()
+        importLyricJob?.cancel()
+        importJob = null
+        importLyricJob = null
+        importSession = ImportSessionState()
+        if (wasLoading) importState = ImportState.Idle
+    }
+
+    /** 解析失败后在面板里重试同一个链接。 */
+    fun retryImport() {
+        val raw = importSession.rawInput.trim()
+        if (raw.isEmpty() || importSession.loading) return
+        submitInput(raw)
+    }
+
+    /** 面板里的歌词匹配失败后手动重试。 */
+    fun retryImportLyrics() {
+        val track = trackById(importSession.trackId) ?: return
+        fetchImportLyrics(track)
+    }
+
+    /** 只针对面板里这首歌取词：更新面板状态并写入歌词缓存，不打扰正在播放的曲目。 */
+    private fun fetchImportLyrics(track: Track, subtitleFromResolve: String? = null) {
+        importLyricToken += 1
+        val token = importLyricToken
+        importLyricJob?.cancel()
+        importSession = importSession.copy(lyricLoading = true, lyricFailure = null, lyricSource = null)
+        val subtitle = subtitleFromResolve ?: subtitleUrls[track.id]
+
+        importLyricJob = scope.launch {
+            lyricsRepository.autoMatch(track, subtitle)
+                .onSuccess { document ->
+                    if (token != importLyricToken) return@onSuccess
+                    lyricFailedTrackIds.remove(track.id)
+                    importSession = importSession.copy(
+                        lyricLoading = false,
+                        lyricFailure = null,
+                        lyricSource = document.sourceLabel.ifBlank { "本地歌词" },
+                    )
+                }
+                .onFailure { error ->
+                    if (token != importLyricToken) return@onFailure
+                    lyricFailedTrackIds += track.id
+                    AppLog.warn("lyrics", "取词失败：${track.title} / ${error.message}")
+                    importSession = importSession.copy(
+                        lyricLoading = false,
+                        lyricSource = null,
+                        lyricFailure = error.message?.takeIf { it.isNotBlank() } ?: "没有取到歌词",
                     )
                 }
         }
@@ -550,6 +647,33 @@ class FollowAppState(
         }
         input = text
         submitInput(text)
+    }
+
+    // 取词失败后修改元数据会用新信息自动重搜
+    // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#元数据变更后自动重搜歌词
+    /** 曲目元数据被手动修改或匹配后，若之前取词失败就用新信息重搜歌词。 */
+    private fun onTrackMetadataChanged(updated: Track) {
+        if (updated.id !in lyricFailedTrackIds) return
+        when {
+            lyricsTrackId == updated.id && lyricState is LyricLoadState.Failure ->
+                loadLyrics(updated, subtitleUrls[updated.id])
+
+            importSession.visible && importSession.trackId == updated.id ->
+                fetchImportLyrics(updated)
+
+            else -> prefetchLyrics(updated)
+        }
+    }
+
+    /** 非当前播放、也不在导入面板里时，静默重搜一次歌词写入缓存，不碰当前歌词显示。 */
+    private fun prefetchLyrics(track: Track) {
+        scope.launch {
+            lyricsRepository.autoMatch(track, subtitleUrls[track.id])
+                .onSuccess { lyricFailedTrackIds.remove(track.id) }
+                .onFailure { error ->
+                    AppLog.warn("lyrics", "按新元数据重搜失败：${track.title} / ${error.message}")
+                }
+        }
     }
 
     fun clearError() {
@@ -1611,6 +1735,7 @@ class FollowAppState(
         replaceTrack(updated)
         edit = TrackEditState()
         AppLog.info("metadata", "手动修改曲目信息：$title")
+        onTrackMetadataChanged(updated)
     }
 
     fun openMatch(track: Track) {
@@ -1653,17 +1778,17 @@ class FollowAppState(
         scope.launch {
             val cover = runCatching { lyricsRepository.coverFor(candidate) }.getOrNull()
 
-            replaceTrack(
-                track.copy(
-                    title = candidate.title.ifBlank { track.title },
-                    artist = candidate.artist.ifBlank { track.artist },
-                    album = candidate.album.ifBlank { track.album },
-                    coverUrl = cover ?: track.coverUrl,
-                    metadataSource = candidate.provider,
-                ).withParsedArtists(),
-            )
+            val updated = track.copy(
+                title = candidate.title.ifBlank { track.title },
+                artist = candidate.artist.ifBlank { track.artist },
+                album = candidate.album.ifBlank { track.album },
+                coverUrl = cover ?: track.coverUrl,
+                metadataSource = candidate.provider,
+            ).withParsedArtists()
+            replaceTrack(updated)
             match = MatchState()
             AppLog.info("metadata", "匹配元数据：${candidate.title} / ${candidate.artist}")
+            onTrackMetadataChanged(updated)
         }
     }
 
@@ -1976,10 +2101,12 @@ class FollowAppState(
         scope.launch {
             lyricsRepository.autoMatch(track, subtitleUrl ?: subtitleUrls[track.id])
                 .onSuccess { document ->
+                    lyricFailedTrackIds.remove(track.id)
                     lyrics = document
                     lyricState = LyricLoadState.Ready(document.sourceLabel.ifBlank { "本地歌词" })
                 }
                 .onFailure { error ->
+                    lyricFailedTrackIds += track.id
                     AppLog.warn("lyrics", "取词失败：${track.title} / ${error.message}")
                     lyricState = LyricLoadState.Failure(
                         error.message?.takeIf { it.isNotBlank() } ?: "没有取到歌词",
@@ -2037,7 +2164,8 @@ class FollowAppState(
         search = search.copy(loading = true, message = null)
 
         scope.launch {
-            val results = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
+            val results = runCatching { lyricsRepository.search(term, markWordSync = true) }
+                .getOrDefault(emptyList())
             search = search.copy(
                 loading = false,
                 results = results,
@@ -2053,6 +2181,7 @@ class FollowAppState(
         scope.launch {
             lyricsRepository.load(candidate, track)
                 .onSuccess { document ->
+                    lyricFailedTrackIds.remove(track.id)
                     lyrics = document
                     lyricsTrackId = track.id
                     lyricState = LyricLoadState.Ready(document.sourceLabel)
@@ -2120,6 +2249,7 @@ class FollowAppState(
         artistDetail = ArtistDetailState()
         albumDetail = AlbumDetailState()
         artistPicker = ArtistPickerState()
+        lyricFailedTrackIds.clear()
         Playback.controller.stop()
         persistLibrary()
         storage = storage.copy(message = "曲库与歌单已清空")

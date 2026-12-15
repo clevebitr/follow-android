@@ -7,10 +7,11 @@ import dev.follow.music.core.LyricWord
 /**
  * 歌词解析。
  *
- * 需要同时吃下三种格式：
+ * 需要同时吃下四种格式：
  *  - 标准 LRC：`[mm:ss.xx]`，可一行多时间戳，可带 `[offset:]`；
  *  - 增强 LRC：行内 `<mm:ss.xx>` 词级时间戳；
- *  - 网易云 yrc：`[行起始,行时长](词起始,词时长,0)文字…`，个别行是 JSON 格式的版权信息。
+ *  - 网易云 yrc：`[行起始,行时长](词起始,词时长,0)文字…`，个别行是 JSON 格式的版权信息；
+ *  - QQ 音乐 QRC：`[行起始,行时长]文字(词起始,词时长)…`。
  *
  * 统一输出行级时间轴与可选的词级时间轴，供渲染层按演唱进度做逐字点亮。
  */
@@ -23,6 +24,8 @@ object LrcParser {
     private val INLINE_WORD = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
     private val YRC_HEADER = Regex("""^\[(\d+),(\d+)]""")
     private val YRC_WORD = Regex("""\((\d+),(\d+),\d+\)([^(*]*)""")
+    private val QRC_LINE = Regex("""^\[(\d+),(\d+)](.*)$""")
+    private val QRC_WORD = Regex("""\((\d+),(\d+)\)""")
 
     private const val TAIL_DURATION_MS = 4_000L
 
@@ -31,6 +34,7 @@ object LrcParser {
         val offset = OFFSET_TAG.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
 
         val lines = when {
+            looksLikeQrc(text) -> parseQrc(text)
             looksLikeYrc(text) -> parseYrc(text)
             else -> parseLrc(text)
         }.map { it.shift(offset) }
@@ -90,6 +94,50 @@ object LrcParser {
         val candidate = sorted.getOrNull(low) ?: return sorted.lastOrNull()
         val previous = sorted.getOrNull(low - 1) ?: return candidate
         return if (target - previous < candidate - target) previous else candidate
+    }
+
+    /**
+     * QRC 与 yrc 的区分：QRC 的每个词是「文字(起始,时长)」，
+     * yrc 则是「(起始,时长,0)文字」，时间戳里多一个固定的 0。
+     */
+    private fun looksLikeQrc(text: String): Boolean = text.lineSequence().any { raw ->
+        val matched = QRC_LINE.find(raw.trim()) ?: return@any false
+        QRC_WORD.containsMatchIn(matched.groupValues[3])
+    }
+
+    private fun parseQrc(text: String): List<LyricLine> {
+        val lines = mutableListOf<LyricLine>()
+
+        for (raw in text.lines()) {
+            val matched = QRC_LINE.find(raw.trim()) ?: continue
+            val start = matched.groupValues[1].toLongOrNull() ?: continue
+            val duration = matched.groupValues[2].toLongOrNull() ?: 0L
+            val body = matched.groupValues[3]
+
+            val words = mutableListOf<LyricWord>()
+            var cursor = 0
+            for (word in QRC_WORD.findAll(body)) {
+                val wordText = body.substring(cursor, word.range.first)
+                cursor = word.range.last + 1
+                if (wordText.isEmpty()) continue
+                val wordStart = word.groupValues[1].toLongOrNull() ?: continue
+                val wordDuration = word.groupValues[2].toLongOrNull() ?: 0L
+                words += LyricWord(text = wordText, startMs = wordStart, endMs = wordStart + wordDuration)
+            }
+            if (words.isEmpty()) continue
+
+            val content = words.joinToString(separator = "") { it.text }
+            if (content.isBlank()) continue
+
+            lines += LyricLine(
+                startMs = start,
+                endMs = if (duration > 0L) start + duration else (words.lastOrNull()?.endMs ?: start),
+                text = content,
+                words = words,
+            )
+        }
+
+        return lines
     }
 
     /**

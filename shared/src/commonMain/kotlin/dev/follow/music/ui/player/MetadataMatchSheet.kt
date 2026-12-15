@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,7 +24,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -34,9 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.follow.music.ui.components.CoverArt
-import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.components.SearchCandidateItem
+import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.core.ArtistNames
+import dev.follow.music.lyrics.lyricProvider
 import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.state.FollowAppState
@@ -44,6 +43,8 @@ import dev.follow.music.ui.state.MatchState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
 
+// 候选项要标数据源，封面随候选自带
+// agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
 /**
  * 元数据匹配面板。
  *
@@ -55,7 +56,7 @@ private val MatchHelp = HelpContent(
     title = "关于元数据匹配",
     paragraphs = listOf(
         "按标题与作者搜索网易云、QQ 音乐，两边候选合在一起按标题排序。",
-        "选中后回填标题、艺人、专辑与封面；歌词不会跟着换，歌词要在播放页单独匹配。",
+        "选中后回填标题、艺人、专辑与封面；若这首歌之前取词失败，会自动用新信息重搜歌词。",
     ),
 )
 
@@ -135,51 +136,25 @@ fun MetadataMatchSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(match.results) { candidate ->
-                    Surface(
-                        onClick = { state.applyMatch(candidate) },
-                        shape = RoundedCornerShape(FollowRadius.medium),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CoverArt(
-                                url = candidate.coverUrl.takeIf { it.isNotBlank() },
-                                modifier = Modifier.size(48.dp),
-                                cornerRadius = 10.dp,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = candidate.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
-                                        if (candidate.album.isNotBlank()) {
-                                            append(" · ")
-                                            append(candidate.album)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                    SearchCandidateItem(
+                        title = candidate.title,
+                        subtitle = buildString {
+                            append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
+                            if (candidate.album.isNotBlank()) {
+                                append(" · ")
+                                append(candidate.album)
                             }
-                            Text(
-                                text = formatDuration(candidate.durationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        },
+                        coverUrl = candidate.coverUrl,
+                        durationMs = candidate.durationMs,
+                        onClick = { state.applyMatch(candidate) },
+                        badges = {
+                            TagBadge(
+                                text = lyricProvider(candidate.provider)?.displayName
+                                    ?: candidate.provider,
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }

@@ -79,6 +79,8 @@
   M3 的 Snackbar 在深色底上显得像系统控件，与整体风格不搭。
 - 提示走 `notices` 通道，`SharedFlow` 而不是 `StateFlow`：同一句话可能连续出现两次。
 - 位置由底部浮动栏的实测高度决定，胶囊收起时提示条也跟着下沉。
+- 胶囊条自身限宽 460dp，必须写成 `widthIn(max = 460.dp).fillMaxWidth()`；
+  反过来写会在平板上被 `fillMaxWidth` 撑到整屏宽。
 
 # 播放页与切页的动效
 

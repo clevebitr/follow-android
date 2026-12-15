@@ -53,6 +53,29 @@ class LrcParserTest {
     }
 
     @Test
+    fun parses_qq_qrc_word_timings() {
+        val raw = """
+            [ti:孤勇者]
+            [0,7433]孤(0,2192)勇(2192,219)者 (2411,159)(《(2570,198)英(2768,166)
+            [7433,789]词：(7433,263)
+        """.trimIndent()
+
+        val document = LrcParser.parse(raw, "QQ 音乐 · 逐字")
+
+        assertEquals(2, document.lines.size)
+        val line = document.lines[0]
+        assertEquals("孤勇者 (《英", line.text)
+        assertEquals(0L, line.startMs)
+        assertEquals(7_433L, line.endMs)
+        assertTrue(line.hasWordTiming)
+        assertEquals(2_192L, line.words[0].endMs)
+        assertEquals("者 ", line.words[2].text)
+        assertEquals(2_570L, line.words[2].endMs)
+        assertEquals(2_570L, line.words[3].startMs)
+        assertEquals(1_000L, LrcParser.parse("[0,1000]你(0,500)好(500,500)", "QQ").lines.single().endMs)
+    }
+
+    @Test
     fun skips_credit_json_lines_and_keeps_word_sync() {
         val raw = """
             {"t":0,"c":[{"tx":"作词: "}]}

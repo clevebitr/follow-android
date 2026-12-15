@@ -5,6 +5,9 @@ import dev.follow.music.core.secureImageUrl
 import dev.follow.music.core.Track
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
@@ -87,14 +90,31 @@ class LyricsRepository(
 
     private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
-    suspend fun search(term: String): List<LyricCandidate> {
+    /**
+     * 同时搜两家歌词源。
+     *
+     * [markWordSync] 为 true 时并发探测每条候选是否有逐字歌词（网易云查 yrc），
+     * 供手动筛选面板打标记；元数据匹配只取标题与歌手，不必多花这组请求。
+     */
+    suspend fun search(term: String, markWordSync: Boolean = false): List<LyricCandidate> {
         if (term.isBlank()) return emptyList()
 
         val merged = mutableListOf<LyricCandidate>()
         for (provider in providers) {
             merged += runCatching { provider.search(term, limit = 6) }.getOrDefault(emptyList())
         }
-        return merged
+        if (!markWordSync || merged.isEmpty()) return merged
+
+        return coroutineScope {
+            merged.map { candidate ->
+                async {
+                    val wordSync = runCatching {
+                        lyricProvider(candidate.provider)?.hasWordSync(candidate) ?: false
+                    }.getOrDefault(false)
+                    if (wordSync) candidate.copy(wordSync = true) else candidate
+                }
+            }.awaitAll()
+        }
     }
 
     /** 取候选的封面：QQ 在搜索结果里就有，网易云要再查一次详情。 */
