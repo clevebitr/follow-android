@@ -63,6 +63,10 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 5. 解析时从底部弹出导入音乐面板：解析中显示通用 `LoadingIndicator`；成功后曲目写入曲库，
    不再自动播放或跳页，面板内提供播放、加入歌单、编辑信息、匹配元数据与歌词状态/重试。
    解析与面板歌词各自带世代号，关闭面板会取消任务并复位。
+6. 本地音频导入走系统多选文件选择器，引用原文件并申请持久化 URI 权限；`Track.localAudioUri`
+   非空即本地曲目，`pageUrl` 留空，播放时直接构造本地源而不经过站内解析。标签与内嵌封面由
+   `MediaMetadataRetriever` 读取，封面存应用私有目录并转 `file://` 地址；导入后后台依次预取歌词，
+   仍复用网易云/QQ 的自动匹配与失败后改元数据重搜规则。
 
 ### 歌词
 

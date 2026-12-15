@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ViewList
@@ -98,6 +99,7 @@ import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.rememberFollowTopBarState
+import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
@@ -372,9 +374,11 @@ private fun LibraryHeaderBlock(
             value = state.input,
             onValueChange = { state.input = it },
             loading = importState is ImportState.Loading,
+            localImporting = state.localImportBusy,
             hasTracks = tracks.isNotEmpty(),
             onSubmit = { state.submitInput(state.input) },
             onPaste = { state.importFromClipboard(clipboard.getText()?.text) },
+            onImportLocal = { state.chooseLocalAudioFiles() },
         )
 
         ImportStatusLine(importState = importState)
@@ -513,13 +517,20 @@ private fun LibraryGridCell(
 
         Spacer(Modifier.height(6.dp))
 
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (track.isLocal) {
+                Spacer(Modifier.width(6.dp))
+                TagBadge(text = "本地")
+            }
+        }
         Text(
             text = track.displayArtist.ifBlank { "未知来源" },
             style = MaterialTheme.typography.labelSmall,
@@ -580,9 +591,11 @@ private fun ImportPanel(
     value: String,
     onValueChange: (String) -> Unit,
     loading: Boolean,
+    localImporting: Boolean,
     hasTracks: Boolean,
     onSubmit: () -> Unit,
     onPaste: () -> Unit,
+    onImportLocal: () -> Unit,
 ) {
     var userExpanded by rememberSaveable(hasTracks) { mutableStateOf(false) }
     val expanded = !hasTracks || userExpanded
@@ -654,11 +667,26 @@ private fun ImportPanel(
                         }
                     }
 
-                    if (hasTracks) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = onImportLocal,
+                            enabled = !localImporting,
+                            modifier = Modifier.weight(1f),
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (localImporting) "正在导入本地歌曲" else "导入本地歌曲")
+                        }
+                        if (hasTracks) {
                             TextButton(onClick = { userExpanded = false }) {
                                 Icon(
                                     imageVector = Icons.Rounded.ExpandLess,
@@ -687,12 +715,12 @@ private fun ImportPanel(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "粘贴链接导入新歌",
+                            text = "导入新歌",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "支持分享链接、BV 号与 b23.tv 短链",
+                            text = "支持分享链接、BV 号与本地音频文件",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -813,17 +841,39 @@ private fun TrackRow(
             Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (active) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // 不填满剩余宽度：徽标紧跟标题，不漂到行尾；标题过长时先截断标题。
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track.isLocal) {
+                        Spacer(Modifier.width(8.dp))
+                        // 行被选中或正在播放时底色也是 secondaryContainer，徽章需要换色才看得出来。
+                        val highlighted = active || selected
+                        TagBadge(
+                            text = "本地",
+                            containerColor = if (highlighted) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            contentColor = if (highlighted) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = listOfNotNull(

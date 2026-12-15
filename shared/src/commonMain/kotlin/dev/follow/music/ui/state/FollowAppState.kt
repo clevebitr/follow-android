@@ -29,6 +29,7 @@ import dev.follow.music.core.importedSharedPlaylistOf
 import dev.follow.music.core.replacePlaylistTrackId
 import dev.follow.music.core.sharedPlaylistFileOf
 import dev.follow.music.core.listeningStats
+import dev.follow.music.core.localTrackId
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.artistKey
 import dev.follow.music.core.mergeSyncPayload
@@ -62,7 +63,11 @@ import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.platform.StorageAdmin
+import dev.follow.music.platform.clearLocalCovers
+import dev.follow.music.platform.deleteLocalCover
+import dev.follow.music.platform.pickLocalAudioFiles
 import dev.follow.music.platform.pickSharedPlaylistFile
+import dev.follow.music.platform.readLocalAudioMetadata
 import dev.follow.music.platform.shareSharedPlaylistFile
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
@@ -375,6 +380,10 @@ class FollowAppState(
     var importSession by mutableStateOf(ImportSessionState())
         private set
 
+    /** 本地音频批量导入是否在处理中：期间禁用入口，避免重复选文件。 */
+    var localImportBusy by mutableStateOf(false)
+        private set
+
     /** 导入解析与歌词匹配的世代号：新一次导入或关闭面板后，旧协程结果一律丢弃。 */
     private var importToken: Long = 0L
     private var importLyricToken: Long = 0L
@@ -649,6 +658,118 @@ class FollowAppState(
         submitInput(text)
     }
 
+    // 本地音频引用持久化 URI，播放不经过站内解析
+    // agents see: .agents/memories/codes/platform-LocalAudio.md#本地音频导入与播放
+    /** 打开系统文件选择器选本地音频；拿到 URI 后逐个解析标签并写入曲库。 */
+    fun chooseLocalAudioFiles() {
+        if (localImportBusy) return
+        pickLocalAudioFiles { uris ->
+            if (uris.isNotEmpty()) importLocalSongs(uris)
+        }
+    }
+
+    /**
+     * 导入一批本地音频：读标签与内嵌封面，已在曲库的跳过，
+     * 能认领分享歌单占位就认领；完成后后台依次预取歌词。
+     */
+    private fun importLocalSongs(uris: List<String>) {
+        if (localImportBusy) return
+        localImportBusy = true
+        AppLog.info("import", "导入本地音频：${uris.size} 个文件")
+
+        scope.launch {
+            var added = 0
+            var skipped = 0
+            var failed = 0
+            val imported = mutableListOf<Track>()
+
+            try {
+                for (uri in uris.distinct()) {
+                    val id = localTrackId(uri)
+                    if (library.tracks.any { it.id == id || it.localAudioUri == uri }) {
+                        skipped++
+                        continue
+                    }
+                    val metadata = runCatching { readLocalAudioMetadata(uri, id) }.getOrNull()
+                    if (metadata == null) {
+                        failed++
+                        AppLog.warn("import", "本地音频解析失败：$uri")
+                        continue
+                    }
+
+                    val base = Track(
+                        id = id,
+                        bvid = null,
+                        pageUrl = "",
+                        localAudioUri = uri,
+                        title = metadata.title.trim().ifBlank { "本地音频" },
+                        artist = metadata.artist.trim(),
+                        album = metadata.album.trim(),
+                        coverUrl = metadata.coverUrl,
+                        durationMs = metadata.durationMs,
+                        addedAtMs = nowMs(),
+                        metadataSource = "本地文件",
+                    ).withParsedArtists()
+
+                    val claimed = findPlaceholderToClaim(library.tracks, base.title, base.artist)
+                    if (claimed != null) {
+                        library = library.copy(
+                            tracks = library.tracks.filterNot { it.id == claimed.id } + base,
+                            playlists = replacePlaylistTrackId(
+                                library.playlists,
+                                fromId = claimed.id,
+                                toId = base.id,
+                            ),
+                        )
+                    } else {
+                        library = library.copy(tracks = library.tracks + base)
+                    }
+                    added++
+                    imported += base
+                    AppLog.info("import", "本地歌曲解析成功：${base.title}")
+                }
+            } finally {
+                localImportBusy = false
+            }
+
+            if (added > 0) persistLibrary()
+            if (added > 0) {
+                val parts = buildList {
+                    add("已导入 $added 首本地歌曲")
+                    if (skipped > 0) add("跳过 $skipped 首已存在")
+                    if (failed > 0) add("$failed 首解析失败")
+                }
+                notify(parts.joinToString("，"))
+            } else {
+                notify(
+                    when {
+                        skipped > 0 && failed == 0 -> "本地歌曲已在曲库中"
+                        failed > 0 -> "未能解析本地音频，请确认是有效的音频文件"
+                        else -> "没有可导入的本地音频"
+                    },
+                )
+            }
+
+            if (imported.isNotEmpty()) prefetchLocalLyrics(imported)
+        }
+    }
+
+    /** 依次为刚导入的本地歌曲匹配歌词并写入缓存，不阻塞导入提示。 */
+    private fun prefetchLocalLyrics(tracks: List<Track>) {
+        scope.launch {
+            for (track in tracks) {
+                if (lyricsRepository.cached(track) != null) continue
+                lyricsRepository.autoMatch(track, null)
+                    .onSuccess { lyricFailedTrackIds.remove(track.id) }
+                    .onFailure { error ->
+                        lyricFailedTrackIds += track.id
+                        AppLog.warn("lyrics", "本地歌曲取词失败：${track.title} / ${error.message}")
+                    }
+                delay(LOCAL_LYRIC_INTERVAL_MS)
+            }
+        }
+    }
+
     // 取词失败后修改元数据会用新信息自动重搜
     // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#元数据变更后自动重搜歌词
     /** 曲目元数据被手动修改或匹配后，若之前取词失败就用新信息重搜歌词。 */
@@ -729,6 +850,15 @@ class FollowAppState(
         if (cached != null) {
             Playback.controller.playQueue(listOf(cached), 0, startPositionMs)
             loadLyrics(track, subtitleUrls[track.id])
+            prepareNext(track.id)
+            return
+        }
+
+        if (track.isLocal) {
+            val playable = PlayableTrack(track, track.localAudioUri.orEmpty())
+            resolved[track.id] = playable
+            Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
+            loadLyrics(track, null)
             prepareNext(track.id)
             return
         }
@@ -900,6 +1030,7 @@ class FollowAppState(
         subtitleUrls.remove(track.id)
         prepared.remove(track.id)
         lyricsRepository.invalidate(track)
+        if (track.isLocal) deleteLocalCover(track.coverUrl)
 
         // 移出正在播放的曲目必须同时停掉播放器，
         // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
@@ -1631,13 +1762,18 @@ class FollowAppState(
     /** 按类型处理单首曲目；返回是否成功，异常由调用方计数。 */
     private suspend fun processOne(kind: BatchKind, track: Track): Boolean = when (kind) {
         BatchKind.Resolve -> {
-            val result = BilibiliApi.resolve(track.pageUrl)
-            val playable = result.playable.copy(track = mergeMetadata(result.playable.track, track))
-            resolved[track.id] = playable
-            subtitleUrls[track.id] = result.subtitleUrl
-            prepared.remove(track.id)
-            replaceTrack(playable.track, persist = false)
-            true
+            if (track.isLocal) {
+                prepared.remove(track.id)
+                true
+            } else {
+                val result = BilibiliApi.resolve(track.pageUrl)
+                val playable = result.playable.copy(track = mergeMetadata(result.playable.track, track))
+                resolved[track.id] = playable
+                subtitleUrls[track.id] = result.subtitleUrl
+                prepared.remove(track.id)
+                replaceTrack(playable.track, persist = false)
+                true
+            }
         }
 
         BatchKind.Metadata -> {
@@ -2250,6 +2386,7 @@ class FollowAppState(
         albumDetail = AlbumDetailState()
         artistPicker = ArtistPickerState()
         lyricFailedTrackIds.clear()
+        clearLocalCovers()
         Playback.controller.stop()
         persistLibrary()
         storage = storage.copy(message = "曲库与歌单已清空")
@@ -2551,6 +2688,13 @@ class FollowAppState(
             return
         }
 
+        if (next.isLocal) {
+            val playable = PlayableTrack(next, next.localAudioUri.orEmpty())
+            resolved[nextId] = playable
+            Playback.controller.appendQueue(listOf(playable))
+            return
+        }
+
         scope.launch {
             runCatching { BilibiliApi.resolve(next.pageUrl) }.onSuccess { result ->
                 val playable = result.playable.copy(track = mergeMetadata(result.playable.track, next))
@@ -2623,10 +2767,16 @@ class FollowAppState(
         lastPlayedAtMs = stored.lastPlayedAtMs,
         firstPlayedAtMs = stored.firstPlayedAtMs,
         metadataSource = stored.metadataSource,
+        localAudioUri = stored.localAudioUri ?: fresh.localAudioUri,
     )
 
     private fun replaceTrack(track: Track, persist: Boolean = true) {
         val previous = library.tracks.firstOrNull { it.id == track.id }
+
+        // 本地曲目换了封面（例如匹配元数据后改用在线封面）时，清掉旧的本地封面文件。
+        if (previous != null && previous.coverUrl != track.coverUrl && previous.isLocal) {
+            deleteLocalCover(previous.coverUrl)
+        }
 
         library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
         resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
@@ -2704,5 +2854,7 @@ class FollowAppState(
         const val SYNC_PATH = "follow/follow-sync.json"
         /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
         const val BATCH_INTERVAL_MS = 400L
+        /** 本地导入后依次预取歌词的间隔，避免批量导入时请求过密。 */
+        const val LOCAL_LYRIC_INTERVAL_MS = 300L
     }
 }
