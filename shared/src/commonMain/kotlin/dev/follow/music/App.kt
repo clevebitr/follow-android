@@ -117,6 +117,7 @@ import dev.follow.music.ui.player.LyricSearchSheet
 import dev.follow.music.ui.player.MetadataMatchSheet
 import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.PlayerScreen
+import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
@@ -216,7 +217,7 @@ fun App(
         state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible
 
     PlatformBackHandler(
-        enabled = state.screen !is Screen.Library || overlayVisible,
+        enabled = !state.onboardingVisible && (state.screen !is Screen.Library || overlayVisible),
     ) {
         when {
             state.search.visible -> state.closeLyricSearch()
@@ -291,6 +292,19 @@ fun App(
                         .padding(horizontal = 24.dp)
                         .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
                 )
+
+                // 新手引导盖在最上层：首次启动自动出现，设置里可以重看。
+                AnimatedVisibility(
+                    visible = state.onboardingVisible,
+                    enter = fadeIn(tween(durationMillis = 240)),
+                    exit = fadeOut(tween(durationMillis = 200)),
+                    label = "onboarding",
+                ) {
+                    OnboardingScreen(
+                        onFinish = { state.finishOnboarding() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }

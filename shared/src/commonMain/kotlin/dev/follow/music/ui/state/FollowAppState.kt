@@ -30,6 +30,8 @@ import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.OnboardingState
+import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricCandidate
@@ -315,6 +317,11 @@ class FollowAppState(
 
     /** 音频处理设置：响度均衡与歌曲交叉淡化。 */
     var audioSettings by mutableStateOf(AudioSettingsStore.load())
+        private set
+
+    /** 新手引导：首次启动自动打开，完成或跳过后落盘；设置里可重看。 */
+    private var onboardingCompleted = OnboardingStore.load().completed
+    var onboardingVisible by mutableStateOf(!onboardingCompleted)
         private set
 
     /** 悬浮歌词设置：开关、样式与位置；落盘后通知浮层重读。 */
@@ -683,6 +690,23 @@ class FollowAppState(
         }
 
         else -> false
+    }
+
+    // ---------------------------------------------------------------- 新手引导
+
+    /** 完成或跳过引导：关闭浮层、记下已看过，并回到曲库。 */
+    fun finishOnboarding() {
+        onboardingVisible = false
+        if (!onboardingCompleted) {
+            onboardingCompleted = true
+            OnboardingStore.save(OnboardingState(completed = true))
+        }
+        navigateTo(Screen.Library)
+    }
+
+    /** 设置里重看引导：只打开浮层，不改变看过状态。 */
+    fun reopenOnboarding() {
+        onboardingVisible = true
     }
 
     // ---------------------------------------------------------------- 音频处理

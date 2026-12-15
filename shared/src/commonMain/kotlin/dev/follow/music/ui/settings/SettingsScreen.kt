@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
@@ -262,6 +263,13 @@ fun SettingsScreen(
 
             item {
                 ListSection("关于") {
+                    ListSectionItem(
+                        title = "新手引导",
+                        detail = "重新查看导入、播放、队列与设置的使用说明",
+                        icon = Icons.Rounded.AutoStories,
+                        divider = true,
+                        onClick = { state.reopenOnboarding() },
+                    )
                     ListSectionItem(
                         title = "Follow 1.1.0",
                         detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
