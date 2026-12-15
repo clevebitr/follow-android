@@ -15,24 +15,29 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.follow.music.core.ImageThumbSmall
+import dev.follow.music.core.imageUrlFor
 import dev.follow.music.ui.theme.FollowRadius
 
 /**
  * 封面图。缺图时退成主题色的斜向渐变，不出现灰块。
  *
  * 形状与渐变都记住，列表滚动时同一张封面的重组不产生新的绘制对象。
+ * 默认请求小缩略图；需要看大图的封面传 `thumbnailSizePx = null` 取原图。
  */
 @Composable
 fun CoverArt(
     url: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = FollowRadius.medium,
+    thumbnailSizePx: Int? = ImageThumbSmall,
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val high = MaterialTheme.colorScheme.surfaceContainerHigh
     val low = MaterialTheme.colorScheme.surfaceContainer
     val placeholder = remember(high, low) { Brush.linearGradient(listOf(high, low)) }
     val missing = url.isNullOrBlank()
+    val requestUrl = remember(url, thumbnailSizePx) { imageUrlFor(url, thumbnailSizePx) }
     val background = if (missing) {
         modifier.clip(shape).background(placeholder)
     } else {
@@ -42,7 +47,7 @@ fun CoverArt(
     Box(modifier = background) {
         if (!missing) {
             AsyncImage(
-                model = url,
+                model = requestUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -6,7 +6,8 @@ import java.io.File
 
 /**
  * Android 侧实现：统计口径固定为三类——歌词、日志、曲库文件，
- * 图片占用单独取 Coil 的磁盘缓存，避免把同一批文件重复计算。
+ * 图片占用单独取 Coil 的磁盘缓存，避免把同一批文件重复计算；
+ * 音乐资料缓存体积不大，不单独列项，随「清理歌词与封面」一起删除。
  */
 actual object StorageAdmin {
 
@@ -41,10 +42,11 @@ actual object StorageAdmin {
     )
 
     actual fun clearMediaCaches(): Long {
-        val before = directorySize(File(root, "lyrics")) + imageCacheSize()
+        val before = directorySize(File(root, "lyrics")) + imageCacheSize() + remoteCatalogSize()
         File(root, "lyrics").deleteRecursively()
+        File(root, "remote").deleteRecursively()
         SingletonImageLoader.get(AppContextHolder.context).diskCache?.clear()
-        val after = directorySize(File(root, "lyrics")) + imageCacheSize()
+        val after = directorySize(File(root, "lyrics")) + imageCacheSize() + remoteCatalogSize()
         return (before - after).coerceAtLeast(0L)
     }
 
@@ -61,6 +63,9 @@ actual object StorageAdmin {
     private fun imageCacheSize(): Long =
         runCatching { SingletonImageLoader.get(AppContextHolder.context).diskCache?.size ?: 0L }
             .getOrDefault(0L)
+
+    /** 歌手、专辑与歌曲目录的缓存：并入「清理歌词与封面」一并清除。 */
+    private fun remoteCatalogSize(): Long = directorySize(File(root, "remote"))
 
     private fun directorySize(directory: File): Long {
         if (!directory.exists()) return 0L

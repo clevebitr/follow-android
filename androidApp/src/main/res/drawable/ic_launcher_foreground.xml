@@ -1,11 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 图标：一个八分音符，笔画权重沿用 M3 的 2dp 线性风格 -->
+<!--
+  图标前景：四条圆头声波线，靠长短、粗细与错落形成节奏。
+  自上而下：上横最长（41.5）、第二笔最短（17.5）、中横回升（33）、右下短波收尾（17），
+  右下短波与第二笔呼应，补住 F 右下空位、平衡上横带来的头重脚轻。
+  粗细依次为 9 / 6 / 8 / 6.5，间距约 3.5，同一套刻度下缩小也不粘连；
+  左缘起点 33.5 / 38.5 / 37 保留手写般的自然偏差，右下短波单独落在右下方。
+  所有元素先按水平坐标排好，再整体绕 (54,54) 逆时针倾斜 6 度（右端略高，像书写抬头），
+  最远点距圆心约 27.3，落在 66dp 安全圆内。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 第一条：最长最粗 -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M66,30 L66,62.5 A11.5,11.5 0 1,1 59,52.0 L59,42.5 L42,46.5 L42,71.5 A11.5,11.5 0 1,1 35,61.0 L35,40.5 Z" />
+        android:pathData="M36.44,40.01 L68.76,36.61"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round" />
+    <!-- 第二条：最短最细，左缘略靠右 -->
+    <path
+        android:pathData="M41.07,50.58 L52.51,49.38"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+    <!-- 第三条：中横回升，略向右移以求视觉平衡 -->
+    <path
+        android:pathData="M41.67,61.08 L66.54,58.46"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <!-- 右下短波：与第二条呼应，补足右下留白 -->
+    <path
+        android:pathData="M54.01,70.84 L64.45,69.74"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round" />
 </vector>

@@ -51,8 +51,9 @@ fun NoticeBar(
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 3.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp),
+                // 限宽必须在 fillMaxWidth 之前，否则平板上的提示条会被撑到整屏宽。
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),

@@ -1,0 +1,134 @@
+name: debug
+
+# 调试版只由带 -d 后缀的标签触发，只产出 debug 包并发布为 prerelease。
+# 已存在 Release 的标签不重复构建。
+on:
+  push:
+    tags: ["v*-d"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: debug-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: 解析标签
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      version: ${{ steps.check.outputs.version }}
+      code: ${{ steps.check.outputs.code }}
+      short: ${{ steps.check.outputs.short }}
+    steps:
+      - name: 判断是否为调试标签及 Release 是否已存在
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 约定：vX.Y.Z-d 为调试版；其余标签交给 release 流程。
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-d$ ]]; then
+            echo "标签 $TAG 不是调试标签，跳过"
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VERSION="${BASH_REMATCH[1]}"
+          CODE=$(echo "$VERSION" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG 已存在，跳过构建"
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "will build debug $VERSION ($CODE)"
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: 构建调试版
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # 标签构建只读复用 main 分支的缓存，不再写入，避免缓存分叉。
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      - name: 接受 Android SDK 许可
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      # 调试包使用调试签名，不依赖发布 keystore。
+      - name: 打包调试版
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          ./gradlew \
+            -PfollowVersionName="$VERSION" \
+            -PfollowVersionCode="$CODE" \
+            :androidApp:assembleDebug --console=plain
+
+      - name: 重命名产物
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          SHORT=$(git rev-parse --short=7 HEAD)
+          mkdir -p dist
+          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "dist/follow-$VERSION-$SHORT-d.apk"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-debug
+          path: dist/*.apk
+          retention-days: 14
+
+      - name: 生成版本说明
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 .github/scripts/release_notes.py \
+            --tag "$TAG" \
+            --kind debug \
+            --owner "$OWNER" \
+            --output "$RUNNER_TEMP/release-notes.md"
+
+      - name: 发布 prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Follow $VERSION (Debug)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --prerelease
+            gh release upload "$TAG" dist/*.apk --clobber
+          else
+            gh release create "$TAG" \
+              --title "Follow $VERSION (Debug)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --prerelease \
+              dist/*.apk
+          fi

@@ -1,0 +1,49 @@
+name: ai-review
+
+# BYOK 的 AI 代码评审：PR-Agent + OpenRouter 免费模型。
+# 未配置 OPENROUTER_API_KEY 时自动跳过，不阻断 PR 流程。
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: AI 代码评审
+    # PR 自动触发；评论命令只允许仓库维护者触发，避免外部用户消耗额度。
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        startsWith(github.event.comment.body, '/') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+    runs-on: ubuntu-latest
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - name: 未配置密钥时跳过
+        if: env.OPENROUTER_API_KEY == ''
+        run: |
+          echo "::notice::未配置 OPENROUTER_API_KEY，跳过 AI 评审。配置方法见 README。"
+
+      - name: PR-Agent 评审
+        if: env.OPENROUTER_API_KEY != ''
+        uses: the-pr-agent/pr-agent@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "true"
+          github_action_config.auto_improve: "false"
+          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review"]'

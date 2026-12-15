@@ -1,5 +1,6 @@
 package dev.follow.music.net
 
+import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.secureImageUrl
@@ -44,10 +45,11 @@ object NeteaseCharts {
     )
 
     @Serializable
-    private data class ChartArtist(val name: String = "")
+    private data class ChartArtist(val id: Long = 0, val name: String = "")
 
     @Serializable
     private data class ChartAlbum(
+        val id: Long = 0,
         val name: String = "",
         val picUrl: String = "",
     )
@@ -75,6 +77,8 @@ object NeteaseCharts {
                 artist = artists.joinToString("/") { it.name.trim() },
                 album = album?.name.orEmpty(),
                 coverUrl = secureImageUrl(album?.picUrl),
+                artists = artists.map { ArtistRef(it.id.takeIf { id -> id > 0L }, it.name.trim()) },
+                albumId = album?.id?.takeIf { it > 0L },
             )
         }.filter { it.title.isNotEmpty() }
     }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import dev.follow.music.platform.LocalAudioPicker
 import dev.follow.music.platform.SharedPlaylistPicker
 import dev.follow.music.playback.FollowPlaybackService
 
@@ -39,10 +40,17 @@ class MainActivity : ComponentActivity() {
             SharedPlaylistPicker.deliver(uri)
         }
 
+    // 本地歌曲导入：支持一次多选音频文件，返回时申请持久化读权限。
+    private val localAudioLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            LocalAudioPicker.deliver(uris)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SharedPlaylistPicker.attach(playlistFileLauncher)
+        LocalAudioPicker.attach(localAudioLauncher)
 
         // 只在新创建时消费意图：重建（进程恢复、主题切换）时重复解析同一条分享会很糟。
         if (savedInstanceState == null) {

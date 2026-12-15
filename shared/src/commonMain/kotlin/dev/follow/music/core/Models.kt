@@ -6,13 +6,16 @@ import kotlinx.serialization.Serializable
  * 一首可播放的曲目。
  *
  * 音频直链由哔哩哔哩接口临时签发，带有效期，因此只在会话内使用，不写入磁盘；
- * 需要重新播放时按 [bvid] 重新解析。
+ * 需要重新播放时按 [bvid] 重新解析。本地导入的曲目用 [localAudioUri] 引用原始文件，
+ * 不经过站内解析，`pageUrl` 留空。
  */
 @Serializable
 data class Track(
     val id: String,
     val bvid: String?,
     val pageUrl: String,
+    /** 本地音频的持久化 content URI；非空即本地曲目，播放时直接交给 ExoPlayer。 */
+    val localAudioUri: String? = null,
     val title: String,
     /** 原始艺人文本，各来源写法不一（「A/B」「A、B」「A feat. B」）。 */
     val artist: String,
@@ -54,6 +57,10 @@ data class Track(
      */
     val pendingSource: Boolean = false,
 ) {
+    /** 是否是本地导入的音频文件。 */
+    val isLocal: Boolean
+        get() = !localAudioUri.isNullOrBlank()
+
     /** 拆分后的作者名；字段为空（老数据）时现算一次。 */
     val artists: List<String>
         get() = artistNames.ifEmpty { ArtistNames.parse(artist) }
@@ -158,4 +165,19 @@ data class LyricQuery(
     val title: String,
     val artist: String,
     val durationMs: Long,
+)
+
+/**
+ * 按艺人聚合的收听统计。
+ *
+ * 以归一化名字为键单独保存，不依赖曲目记录：删掉某首歌后累计时长与首次收听仍保留。
+ * 随曲库落盘，并进入 WebDAV 同步载荷。
+ */
+@Serializable
+data class ArtistStat(
+    val name: String,
+    val listenedMs: Long = 0L,
+    val playCount: Int = 0,
+    val firstListenedAtMs: Long = 0L,
+    val lastListenedAtMs: Long = 0L,
 )

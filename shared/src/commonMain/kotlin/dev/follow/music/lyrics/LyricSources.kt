@@ -2,6 +2,7 @@ package dev.follow.music.lyrics
 
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.LyricLine
+import dev.follow.music.core.secureImageUrl
 import dev.follow.music.lyrics.LrcParser
 import dev.follow.music.net.FollowHttp
 import dev.follow.music.net.FollowJson
@@ -13,6 +14,8 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -28,6 +31,8 @@ data class LyricCandidate(
     val album: String = "",
     /** 部分源直接在搜索结果里给出封面，取不到的留空，选中时再补。 */
     val coverUrl: String = "",
+    /** 是否含逐字时间轴（yrc）；手动筛选歌词时用于特别标记。 */
+    val wordSync: Boolean = false,
 ) {
     val label: String
         get() = if (artist.isBlank()) title else "$artist · $title"
@@ -50,6 +55,9 @@ interface LyricProvider {
     suspend fun search(term: String, limit: Int = 8): List<LyricCandidate>
 
     suspend fun fetch(candidate: LyricCandidate): LyricDocument?
+
+    /** 这条候选是否含逐字歌词；默认没有，只有支持逐字的源覆盖。 */
+    suspend fun hasWordSync(candidate: LyricCandidate): Boolean = false
 }
 
 /** 网易云：优先取逐字歌词 yrc，退化为整行 LRC，并合并翻译。 */
@@ -104,7 +112,11 @@ object NeteaseProvider : LyricProvider {
         }.bodyAsText()
 
         val root = runCatching { FollowJson.decodeFromString<SearchRoot>(body) }.getOrNull()
-        return root?.result?.songs.orEmpty().map { song ->
+        val songs = root?.result?.songs.orEmpty()
+        if (songs.isEmpty()) return emptyList()
+
+        val covers = fetchCovers(songs.map { it.id })
+        return songs.map { song ->
             LyricCandidate(
                 provider = id,
                 id = song.id.toString(),
@@ -112,6 +124,7 @@ object NeteaseProvider : LyricProvider {
                 artist = song.artists.joinToString("/") { it.name },
                 durationMs = song.duration,
                 album = song.album?.name.orEmpty(),
+                coverUrl = covers[song.id.toString()].orEmpty(),
             )
         }
     }
@@ -120,28 +133,46 @@ object NeteaseProvider : LyricProvider {
     private data class DetailRoot(val songs: List<DetailSong> = emptyList())
 
     @Serializable
-    private data class DetailSong(val album: Album? = null)
+    private data class DetailSong(
+        val id: Long = 0,
+        val album: Album? = null,
+    )
 
-    /** 搜索接口只给 picId，封面要再查一次详情接口。 */
-    suspend fun coverFor(songId: String): String? {
-        if (songId.isBlank()) return null
+    // 网易云搜索封面走详情批量补，逐字标记探测 yrc
+    // agents see: .agents/memories/codes/lyrics-LyricSources.md#搜索封面与逐字探测
+    /**
+     * 搜索接口只给 picId，封面要再查一次详情接口。
+     *
+     * 一次批量查回当前页全部歌曲的封面，避免每条候选各发一次请求。
+     */
+    private suspend fun fetchCovers(songIds: List<Long>): Map<String, String> {
+        val valid = songIds.filter { it > 0L }
+        if (valid.isEmpty()) return emptyMap()
 
         val body = runCatching {
             FollowHttp.get("https://music.163.com/api/song/detail/") {
                 header("Referer", REFERER)
-                parameter("ids", "[$songId]")
+                parameter("ids", valid.joinToString(prefix = "[", postfix = "]", separator = ","))
             }.bodyAsText()
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyMap()
 
-        val root = runCatching { FollowJson.decodeFromString<DetailRoot>(body) }.getOrNull() ?: return null
-        val url = root.songs.firstOrNull()?.album?.picUrl.orEmpty()
-        return url.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://")
+        val root = runCatching { FollowJson.decodeFromString<DetailRoot>(body) }.getOrNull()
+            ?: return emptyMap()
+        return root.songs.mapNotNull { song ->
+            val url = secureImageUrl(song.album?.picUrl) ?: return@mapNotNull null
+            song.id.toString() to url
+        }.toMap()
     }
 
-    override suspend fun fetch(candidate: LyricCandidate): LyricDocument? {
+    suspend fun coverFor(songId: String): String? {
+        val id = songId.toLongOrNull() ?: return null
+        return fetchCovers(listOf(id))[songId]
+    }
+
+    private suspend fun fetchLyricRoot(songId: String): LyricRoot? {
         val body = FollowHttp.get("https://music.163.com/api/song/lyric/v1") {
             header("Referer", REFERER)
-            parameter("id", candidate.id)
+            parameter("id", songId)
             parameter("lv", -1)
             parameter("kv", -1)
             parameter("tv", -1)
@@ -152,7 +183,18 @@ object NeteaseProvider : LyricProvider {
             parameter("csrf_token", "")
         }.bodyAsText()
 
-        val root = runCatching { FollowJson.decodeFromString<LyricRoot>(body) }.getOrNull() ?: return null
+        return runCatching { FollowJson.decodeFromString<LyricRoot>(body) }.getOrNull()
+    }
+
+    override suspend fun hasWordSync(candidate: LyricCandidate): Boolean {
+        if (candidate.id.isBlank()) return false
+        val root = runCatching { fetchLyricRoot(candidate.id) }.getOrNull() ?: return false
+        val yrc = root.yrc?.lyric.orEmpty()
+        return yrc.isNotBlank() && yrc.contains('(')
+    }
+
+    override suspend fun fetch(candidate: LyricCandidate): LyricDocument? {
+        val root = fetchLyricRoot(candidate.id) ?: return null
 
         val yrc = root.yrc?.lyric.orEmpty()
         val lrc = root.lrc?.lyric.orEmpty()
@@ -271,10 +313,88 @@ object QqMusicProvider : LyricProvider {
         }
     }
 
+    /** QRC 解密后的结果缓存：逐字探测与选中取词共用一份，避免重复请求与解密。 */
+    private val qrcCache = mutableMapOf<String, QrcPayload?>()
+
+    private data class QrcPayload(val content: String, val wordSync: Boolean)
+
+    override suspend fun hasWordSync(candidate: LyricCandidate): Boolean {
+        if (candidate.id.isBlank()) return false
+        return loadQrcPayload(candidate.id)?.wordSync == true
+    }
+
+    private suspend fun loadQrcPayload(songMid: String): QrcPayload? {
+        if (qrcCache.containsKey(songMid)) return qrcCache[songMid]
+        val payload = runCatching { requestQrcPayload(songMid) }.getOrNull()
+        if (qrcCache.size >= 48) qrcCache.clear()
+        qrcCache[songMid] = payload
+        return payload
+    }
+
+    // QQ 逐字走 QRC 密文，占位密文与缓存规则见文档
+    // agents see: .agents/memories/codes/lyrics-LyricSources.md#QQ 逐字与 QRC 解密
+    /**
+     * 取 QRC 逐字歌词：接口给十六进制密文，解密解压后从 XML 属性里取出 LyricContent。
+     * 无逐字歌词的歌会返回占位密文或空内容，解不出来一律按没有处理，交由调用方退回整行 LRC。
+     */
+    private suspend fun requestQrcPayload(songMid: String): QrcPayload? {
+        val payload = """
+            {"comm":{"ct":24,"cv":0},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$songMid","songID":0,"crypt":1,"lrc_t":0,"qrc":1,"qrc_t":0,"trans":1,"roma":0}}}
+        """.trimIndent()
+
+        val body = runCatching {
+            FollowHttp.post("https://u.y.qq.com/cgi-bin/musicu.fcg") {
+                header("Referer", REFERER)
+                header("Origin", "https://y.qq.com")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }.bodyAsText()
+        }.getOrNull() ?: return null
+
+        val root = runCatching { FollowJson.decodeFromString<MusicuRoot>(stripWrapper(body)) }.getOrNull()
+            ?: return null
+        val encrypted = root.req?.data?.lyric?.trim().orEmpty()
+        if (encrypted.length < 128) return null
+
+        val decrypted = withContext(Dispatchers.Default) { QrcDecryptor.decrypt(encrypted) } ?: return null
+        val content = extractQrcContent(decrypted) ?: return null
+        val wordSync = withContext(Dispatchers.Default) {
+            LrcParser.parse(content, "QQ 音乐").lines.any { it.hasWordTiming }
+        }
+        return if (wordSync) QrcPayload(content = content, wordSync = true) else null
+    }
+
+    /** QRC 的 XML 把歌词放在 LyricContent 属性里，换行与引号等实体要先还原。 */
+    private fun extractQrcContent(xml: String): String? {
+        val marker = "LyricContent=\""
+        val start = xml.indexOf(marker)
+        if (start < 0) return null
+        val from = start + marker.length
+        val end = xml.indexOf('"', from)
+        if (end <= from) return null
+        return unescapeHtml(xml.substring(from, end))
+    }
+
     override suspend fun fetch(candidate: LyricCandidate): LyricDocument? {
         if (candidate.id.isBlank()) return null
 
-        // 老接口给明文 LRC，新接口给 base64；老接口失效时还有一条退路。
+        // 优先取逐字 QRC，再退回整行 LRC；整行接口顺带取翻译，QRC 命中时也用它补译文。
+        val qrc = loadQrcPayload(candidate.id)
+        if (qrc != null) {
+            val parsed = LrcParser.parse(qrc.content, "QQ 音乐 · 逐字")
+            if (parsed.lines.isNotEmpty()) {
+                val translationText = runCatching { fetchPlainLyric(candidate.id)?.second }
+                    .getOrNull()
+                    .orEmpty()
+                val translation = LrcParser.parseTranslation(unescapeHtml(translationText))
+                return if (translation.isEmpty()) {
+                    parsed
+                } else {
+                    parsed.copy(lines = LrcParser.attachTranslation(parsed.lines, translation))
+                }
+            }
+        }
+
         val source = fetchPlainLyric(candidate.id) ?: fetchMusicuLyric(candidate.id) ?: return null
         val (lyricText, translationText) = source
 

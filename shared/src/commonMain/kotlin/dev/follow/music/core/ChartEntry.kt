@@ -12,7 +12,13 @@ data class ChartEntry(
     val artist: String,
     val album: String = "",
     val coverUrl: String? = null,
-)
+    val artists: List<ArtistRef> = emptyList(),
+    val albumId: Long? = null,
+) {
+    /** 可点的艺人引用：接口给了拆分结果就用它，老数据按分隔符现拆。 */
+    val artistRefs: List<ArtistRef>
+        get() = artists.ifEmpty { ArtistNames.parse(artist).map { ArtistRef(name = it) } }
+}
 
 /** 可供切换的榜单；地区固定为中国大陆，榜单标识沿用网易云的歌单 id。 */
 enum class MusicChart(val remoteId: Long, val title: String) {
@@ -27,12 +33,16 @@ enum class MusicChart(val remoteId: Long, val title: String) {
  * 先比「标题 + 艺人」的归一化文本，再退到只比标题：榜单里的艺人栏位常带多位合作者，
  * 而曲库标题来自哔哩哔哩投稿标题，两者很难完全一致，因此用包含关系兜底。
  */
-fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? {
+fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? =
+    matchLocalTrack(tracks, entry.title, entry.artist)
+
+/** 按标题与艺人匹配本地曲库；榜单条目与远程目录歌曲共用这条规则。 */
+fun matchLocalTrack(tracks: List<Track>, rawTitle: String, rawArtist: String): Track? {
     if (tracks.isEmpty()) return null
 
-    val title = normalizeChartText(entry.title)
+    val title = normalizeChartText(rawTitle)
     if (title.isEmpty()) return null
-    val artist = normalizeChartText(entry.artist)
+    val artist = normalizeChartText(rawArtist)
 
     val exact = tracks.firstOrNull { track ->
         normalizeChartText(track.title) == title &&

@@ -81,12 +81,35 @@ object ArtistProfiles {
         return qqArtist(name, netease) ?: netease
     }
 
+    /** 已有歌手 id 时直接取详情，跳过按名字搜索；详情失败再退回按名字搜。 */
+    suspend fun fetchById(artistId: Long, nameHint: String = ""): ArtistProfile? {
+        val detail = runCatching { detail(artistId) }.getOrNull()
+        if (detail != null) {
+            return ArtistProfile(
+                name = detail.name.takeIf { it.isNotBlank() } ?: nameHint,
+                artistId = artistId,
+                avatarUrl = secureImageUrl(
+                    detail.avatar.takeIf { it.isNotBlank() }
+                        ?: detail.cover.takeIf { it.isNotBlank() },
+                ),
+                brief = detail.briefDesc.trim(),
+                alias = detail.alias.joinToString(" / "),
+                albumCount = detail.albumSize,
+                musicCount = detail.musicSize,
+            )
+        }
+
+        if (nameHint.isBlank()) return null
+        return fetch(nameHint)?.copy(artistId = artistId)
+    }
+
     /** 网易云搜索结果与详情合并成一个资料。 */
     private suspend fun buildFromNetease(best: SearchArtist): ArtistProfile {
         val detail = runCatching { detail(best.id) }.getOrNull()
 
         return ArtistProfile(
             name = detail?.name?.takeIf { it.isNotBlank() } ?: best.name,
+            artistId = best.id,
             avatarUrl = secureImageUrl(
                 detail?.avatar?.takeIf { it.isNotBlank() }
                     ?: detail?.cover?.takeIf { it.isNotBlank() }

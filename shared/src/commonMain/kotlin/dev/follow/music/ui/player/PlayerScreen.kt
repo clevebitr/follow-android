@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -87,13 +88,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.follow.music.core.ArtistRef
+import dev.follow.music.core.ImageThumbSmall
 import dev.follow.music.core.LyricLine
+import dev.follow.music.core.imageUrlFor
 import dev.follow.music.core.Track
 import dev.follow.music.core.formatClock
 import dev.follow.music.core.formatDate
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.player.Playback
 import dev.follow.music.player.RepeatMode
+import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.InfoCard
 import dev.follow.music.ui.components.MetricCell
@@ -414,6 +419,8 @@ private fun TabSwitcher(
     }
 }
 
+// 信息视图只读，改信息走右上角菜单；艺人、专辑可点进详情
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
 /**
  * 信息视图：封面、曲目信息、收听统计与艺人卡片。
  *
@@ -446,6 +453,8 @@ private fun TrackInfoPanel(
                 .fillMaxWidth(0.82f)
                 .aspectRatio(1f),
             cornerRadius = FollowRadius.largeIncreased,
+            // 信息页的封面是大图，取原图而不是缩略图。
+            thumbnailSizePx = null,
         )
 
         Spacer(Modifier.height(20.dp))
@@ -459,34 +468,88 @@ private fun TrackInfoPanel(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
-        Text(
-            text = track?.displayArtist.orEmpty(),
-            style = MaterialTheme.typography.titleSmall,
-            color = playerForeground(0.72f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        if (!track?.album.isNullOrBlank()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = track.album,
-                style = MaterialTheme.typography.bodySmall,
-                color = playerForeground(0.55f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
+        if (trackArtists.isNotEmpty()) {
+            ClickableArtistNames(
+                artists = trackArtists,
+                onSelect = { artist -> state.openArtist(artist.name, artist.id) },
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.titleSmall,
+                color = playerForeground(0.8f),
+                separatorColor = playerForeground(0.55f),
+                horizontalArrangement = Arrangement.Center,
             )
         }
 
-        Spacer(Modifier.height(18.dp))
+        if (!track?.album.isNullOrBlank()) {
+            val albumName = track.album
+            val primaryArtist = track.artists.firstOrNull().orEmpty()
+            Spacer(Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(FollowRadius.medium))
+                    .clickable { state.openAlbum(null, albumName, primaryArtist) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = albumName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = playerForeground(0.66f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "查看专辑",
+                    tint = playerForeground(0.55f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
 
-        InfoLine("时长", formatDuration(track?.durationMs ?: 0L))
-        InfoLine("曲目编号", track?.bvid ?: "—")
-        InfoLine("歌词来源", state.lyrics?.sourceLabel?.ifBlank { "—" } ?: "—")
-        InfoLine("元数据来源", track?.metadataSource ?: "哔哩哔哩")
-        InfoLine("歌词偏移", formatOffsetLabel(track?.lyricOffsetMs ?: 0L))
+        Spacer(Modifier.height(16.dp))
 
-        Spacer(Modifier.height(20.dp))
+        InfoCard(
+            title = "曲目信息",
+            containerColor = cardColors,
+            contentColor = playerForeground(),
+            border = cardBorder,
+        ) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InfoPair(
+                    label = "时长",
+                    value = formatDuration(track?.durationMs ?: 0L),
+                    modifier = Modifier.weight(1f),
+                )
+                InfoPair(
+                    label = "曲目编号",
+                    value = track?.bvid ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InfoPair(
+                    label = "歌词来源",
+                    value = state.lyrics?.sourceLabel?.ifBlank { "—" } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                InfoPair(
+                    label = "元数据来源",
+                    value = track?.metadataSource ?: "哔哩哔哩",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            InfoPair(
+                label = "歌词偏移",
+                value = formatOffsetLabel(track?.lyricOffsetMs ?: 0L),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         InfoCard(
             title = "收听统计",
@@ -542,6 +605,9 @@ private fun TrackInfoPanel(
                 artist = primaryArtist,
                 source = track?.metadataSource,
                 profileState = state.artistProfile,
+                allArtists = trackArtists,
+                onOpenArtist = { artist -> state.openArtist(artist.name, artist.id) },
+                onOpenAllArtists = { state.openArtistPicker(trackArtists) },
             )
         }
 
@@ -549,25 +615,21 @@ private fun TrackInfoPanel(
     }
 }
 
-/** 信息视图里的一行：左标签、右数值。 */
+/** 信息视图里的一个字段：小字标签在上、数值在下，两列并排时不会互相挤压。 */
 @Composable
-private fun InfoLine(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun InfoPair(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.padding(end = 8.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = playerForeground(0.5f),
-            modifier = Modifier.width(88.dp),
+            maxLines = 1,
         )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = playerForeground(0.85f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = playerForeground(0.9f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -585,12 +647,22 @@ private fun ArtistSummary(
     artist: String?,
     source: String?,
     profileState: ArtistProfileState,
+    allArtists: List<ArtistRef>,
+    onOpenArtist: (ArtistRef) -> Unit,
+    onOpenAllArtists: () -> Unit,
 ) {
     val name = artist?.takeIf { it.isNotBlank() }
     val profile = profileState.profile?.takeIf { profileState.artistName == artist }
     val avatarUrl = profile?.avatarUrl
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FollowRadius.medium))
+            .clickable(onClick = onOpenAllArtists)
+            .padding(vertical = 2.dp),
+    ) {
         if (avatarUrl != null) {
             Box(
                 modifier = Modifier
@@ -599,7 +671,7 @@ private fun ArtistSummary(
                     .background(playerForeground(0.12f)),
             ) {
                 AsyncImage(
-                    model = avatarUrl,
+                    model = imageUrlFor(avatarUrl, ImageThumbSmall),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -640,6 +712,30 @@ private fun ArtistSummary(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = "查看艺术家",
+            tint = playerForeground(0.55f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+
+    if (allArtists.size > 1) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "全部艺人",
+            style = MaterialTheme.typography.labelSmall,
+            color = playerForeground(0.5f),
+        )
+        Spacer(Modifier.height(4.dp))
+        ClickableArtistNames(
+            artists = allArtists,
+            onSelect = onOpenArtist,
+            style = MaterialTheme.typography.bodyMedium,
+            color = playerForeground(0.85f),
+            separatorColor = playerForeground(0.5f),
+        )
     }
 
     when {

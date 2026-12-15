@@ -1,13 +1,17 @@
 package dev.follow.music.core
 
+import kotlinx.serialization.Serializable
+
 /**
  * 歌手资料：头像、简介与作品数量。
  *
- * 数据来自网易云的歌手接口，按歌手名现查现用，不落盘：
- * 简介是长文本，缓存下来只为一屏展示，没必要占同步载荷与磁盘。
+ * 数据来自网易云的歌手接口，按歌手名现查现用，会话内与磁盘都缓存；
+ * 属于远端目录，不同步到 WebDAV，清理入口并入媒体缓存。
  */
+@Serializable
 data class ArtistProfile(
     val name: String,
+    val artistId: Long? = null,
     val avatarUrl: String? = null,
     val brief: String = "",
     val alias: String = "",

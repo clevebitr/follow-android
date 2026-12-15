@@ -1,0 +1,162 @@
+name: release
+
+# 正式版只由 vX.Y.Z 或 vX.Y.Z-r 标签触发，只产出 release 签名包。
+# 已存在 Release 的标签不重复构建。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  discussions: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: 解析标签
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      version: ${{ steps.check.outputs.version }}
+      code: ${{ steps.check.outputs.code }}
+      short: ${{ steps.check.outputs.short }}
+    steps:
+      - name: 判断是否为正式标签及 Release 是否已存在
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 约定：vX.Y.Z 与 vX.Y.Z-r 为正式版；带 -d 后缀的标签交给 debug 流程。
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-r)?$ ]]; then
+            echo "标签 $TAG 不是正式标签，跳过"
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VERSION="${BASH_REMATCH[1]}"
+          CODE=$(echo "$VERSION" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG 已存在，跳过构建"
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "will build release $VERSION ($CODE)"
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: 构建正式版
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    env:
+      FOLLOW_KEY_ALIAS: follow
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # 标签构建只读复用 main 分支的缓存，不再写入，避免缓存分叉。
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      - name: 接受 Android SDK 许可
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: 还原发布签名
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FOLLOW_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::未配置 FOLLOW_KEYSTORE_BASE64，release 产物将是未签名 APK"
+            exit 0
+          fi
+          mkdir -p androidApp/keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > androidApp/keystore/follow-release.jks
+
+      - name: 打包正式版
+        env:
+          FOLLOW_KEYSTORE_PASSWORD: ${{ secrets.FOLLOW_KEYSTORE_PASSWORD }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          ./gradlew \
+            -PfollowVersionName="$VERSION" \
+            -PfollowVersionCode="$CODE" \
+            :androidApp:assembleRelease --console=plain
+
+      - name: 重命名产物
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          SHORT=$(git rev-parse --short=7 HEAD)
+          mkdir -p dist
+          cp androidApp/build/outputs/apk/release/androidApp-release.apk "dist/follow-$VERSION-$SHORT-r.apk"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-release
+          path: dist/*.apk
+          retention-days: 14
+
+      - name: 生成版本说明
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 .github/scripts/release_notes.py \
+            --tag "$TAG" \
+            --kind release \
+            --owner "$OWNER" \
+            --output "$RUNNER_TEMP/release-notes.md"
+
+      - name: 发布到标签
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "Follow $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release upload "$TAG" dist/*.apk --clobber
+          else
+            gh release create "$TAG" \
+              --title "Follow $VERSION" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              dist/*.apk
+          fi
+
+      # Issue/PR 之外，只有 Discussions 是官方支持 @mention 通知的公告场景。
+      # Announcements 分类可能要求 maintain 权限，失败时自动回退到 General。
+      - name: 发布公告到 Discussions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          cp "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/discussion.md"
+          printf '\n\n---\n发布页：https://github.com/%s/releases/tag/%s\n' "$REPO" "$TAG" >> "$RUNNER_TEMP/discussion.md"
+          python3 .github/scripts/create_discussion.py \
+            --repo "$REPO" \
+            --category Announcements \
+            --fallback-category General \
+            --title "Follow $VERSION 已发布" \
+            --body-file "$RUNNER_TEMP/discussion.md"

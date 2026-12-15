@@ -1,0 +1,48 @@
+name: cache-maintenance
+
+# 每周滚动清理 Actions 缓存：每组保留最近条目，清理过期缓存，并把总量压到预算内。
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅列出待清理缓存，不实际删除
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cache-maintenance
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: 滚动清理缓存
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 清理过期与超额缓存
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          KEEP_PER_GROUP: "3"
+          MAX_AGE_DAYS: "30"
+          MAX_TOTAL_GB: "8"
+        run: |
+          args=(
+            --repo "$REPO"
+            --keep-per-group "$KEEP_PER_GROUP"
+            --max-age-days "$MAX_AGE_DAYS"
+            --max-total-gb "$MAX_TOTAL_GB"
+          )
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            args+=(--dry-run)
+          else
+            args+=(--apply)
+          fi
+          python3 .github/scripts/prune_caches.py "${args[@]}"

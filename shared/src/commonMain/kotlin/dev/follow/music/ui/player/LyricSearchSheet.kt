@@ -1,6 +1,5 @@
 package dev.follow.music.ui.player
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -20,8 +18,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -30,16 +26,17 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ArtistNames
-import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.lyrics.lyricProvider
+import dev.follow.music.ui.components.SearchCandidateItem
+import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.ui.state.FollowAppState
-import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
 
+// 歌词候选标高源与逐字标记，逐字用主色容器强调
+// agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
 /**
  * 歌词搜索面板。
  *
@@ -114,46 +111,34 @@ fun LyricSearchSheet(state: FollowAppState) {
                     .fillMaxWidth()
                     // 结果列表高度跟着窗口走：矮窗口不顶破面板，高窗口不空出一截。
                     .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(search.results) { candidate ->
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = candidate.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    SearchCandidateItem(
+                        title = candidate.title,
+                        subtitle = buildString {
+                            append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
+                            if (candidate.album.isNotBlank()) {
+                                append(" · ")
+                                append(candidate.album)
+                            }
+                        },
+                        coverUrl = candidate.coverUrl,
+                        durationMs = candidate.durationMs,
+                        onClick = { state.applyCandidate(candidate) },
+                        badges = {
+                            if (candidate.wordSync) {
+                                TagBadge(
+                                    text = "逐字歌词",
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            TagBadge(
+                                text = lyricProvider(candidate.provider)?.displayName
+                                    ?: candidate.provider,
                             )
                         },
-                        supportingContent = {
-                            Text(
-                                text = buildString {
-                                    append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
-                                    if (candidate.album.isNotBlank()) {
-                                        append(" · ")
-                                        append(candidate.album)
-                                    }
-                                    append(" · ")
-                                    append(if (candidate.provider == "netease") "网易云" else "QQ 音乐")
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        trailingContent = {
-                            Text(
-                                text = formatDuration(candidate.durationMs),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        colors = ListItemDefaults.colors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(FollowRadius.medium))
-                            .clickable { state.applyCandidate(candidate) },
                     )
                 }
             }

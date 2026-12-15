@@ -1,5 +1,6 @@
 package dev.follow.music
 
+import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.SyncedTrackStats
@@ -32,6 +33,41 @@ class SyncMergeTest {
         lastPlayedAtMs = lastPlayedAtMs,
         lyricOffsetMs = lyricOffsetMs,
     )
+
+    @Test
+    fun artistStatsMergeTakesLargerTotalsAndEarlierFirstListen() {
+        val local = listOf(ArtistStat(name = "周杰伦", listenedMs = 60_000L, playCount = 2, firstListenedAtMs = 500L, lastListenedAtMs = 800L))
+        val remote = SyncPayload(
+            artists = listOf(
+                ArtistStat(name = "周杰伦", listenedMs = 90_000L, playCount = 3, firstListenedAtMs = 300L, lastListenedAtMs = 600L),
+                ArtistStat(name = "温岚", listenedMs = 10_000L, playCount = 1, firstListenedAtMs = 400L),
+            ),
+        )
+
+        val merged = mergeSyncPayload(emptyList(), emptyList(), emptyList(), remote, historyLimit = 300, localArtists = local)
+        val jay = merged.artists.first { it.name == "周杰伦" }
+
+        assertEquals(90_000L, jay.listenedMs)
+        assertEquals(3, jay.playCount)
+        assertEquals(300L, jay.firstListenedAtMs)
+        assertEquals(800L, jay.lastListenedAtMs)
+        assertEquals(setOf("周杰伦", "温岚"), merged.artists.map { it.name }.toSet())
+    }
+
+    @Test
+    fun payloadCarriesArtistStats() {
+        val payload = syncPayloadOf(
+            tracks = emptyList(),
+            playlists = emptyList(),
+            history = emptyList(),
+            nowMs = 1L,
+            artistStats = listOf(ArtistStat(name = "周杰伦", listenedMs = 1000L)),
+        )
+
+        assertEquals(1, payload.artists.size)
+        assertEquals(1000L, payload.artists.single().listenedMs)
+        assertEquals(SyncPayload.SYNC_VERSION, payload.version)
+    }
 
     @Test
     fun statsTakeLargerValueInsteadOfSumming() {

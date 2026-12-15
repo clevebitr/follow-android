@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360">
+  <defs>
+    <linearGradient id="bannerBg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#202026"/>
+      <stop offset="0.55" stop-color="#111114"/>
+      <stop offset="1" stop-color="#08080A"/>
+    </linearGradient>
+    <radialGradient id="bannerGlowA" cx="170" cy="60" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A78BFA" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#A78BFA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bannerGlowB" cx="1040" cy="330" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DD3FC" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#7DD3FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="logoBg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#26262B"/>
+      <stop offset="0.55" stop-color="#151518"/>
+      <stop offset="1" stop-color="#0A0A0C"/>
+    </linearGradient>
+    <radialGradient id="logoGlowTop" cx="30" cy="28" r="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.025"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="logoGlowBottom" cx="86" cy="88" r="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="bannerClip">
+      <rect width="1200" height="360" rx="28"/>
+    </clipPath>
+    <clipPath id="logoClip">
+      <rect width="108" height="108" rx="25"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#bannerClip)">
+    <rect width="1200" height="360" fill="url(#bannerBg)"/>
+    <rect width="1200" height="360" fill="url(#bannerGlowA)"/>
+    <rect width="1200" height="360" fill="url(#bannerGlowB)"/>
+    <rect x="0.5" y="0.5" width="1199" height="359" rx="27.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+    <g transform="translate(72 94) scale(1.5926)">
+      <g clip-path="url(#logoClip)">
+        <rect width="108" height="108" fill="url(#logoBg)"/>
+        <rect width="108" height="108" fill="url(#logoGlowTop)"/>
+        <rect width="108" height="108" fill="url(#logoGlowBottom)"/>
+        <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+          <path d="M36.44,40.01 L68.76,36.61" stroke-width="9"/>
+          <path d="M41.07,50.58 L52.51,49.38" stroke-width="6"/>
+          <path d="M41.67,61.08 L66.54,58.46" stroke-width="8"/>
+          <path d="M54.01,70.84 L64.45,69.74" stroke-width="6.5"/>
+        </g>
+      </g>
+    </g>
+
+    <text x="292" y="176" fill="#F5F5F7" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="78" font-weight="700" letter-spacing="-1">Follow</text>
+    <text x="294" y="220" fill="#C8C8D2" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="27" font-weight="500">本地优先的 Android 音乐播放器</text>
+    <text x="294" y="264" fill="#8C8C99" font-family="Noto Sans CJK SC, Noto Sans, sans-serif" font-size="18">Kotlin Multiplatform · Compose Multiplatform · Material 3 Expressive</text>
+  </g>
+</svg>
