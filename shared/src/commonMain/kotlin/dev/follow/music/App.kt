@@ -101,6 +101,7 @@ import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CapsuleProgressBackground
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.MiniQueueMaxRows
 import dev.follow.music.ui.components.NoticeBar
@@ -267,7 +268,9 @@ fun App(
                     ) + fadeOut(tween(durationMillis = 200)),
                     label = "player",
                 ) {
-                    PlayerScreen(state = state)
+                    CompositionLocalProvider(LocalTabContentVisible provides true) {
+                        PlayerScreen(state = state)
+                    }
                 }
     
                 QueueSheet(state = state, playback = playback)
@@ -452,7 +455,10 @@ private fun MainShell(
     // 实测值要回传给根组合：提示条与列表留白用的是同一份数字。
     LaunchedEffect(barsHeight) { onBarsHeightChanged(barsHeight) }
 
-    CompositionLocalProvider(LocalBottomBarsInset provides barsHeight) {
+    CompositionLocalProvider(
+        LocalBottomBarsInset provides barsHeight,
+        LocalTabContentVisible provides (state.screen !is Screen.Player),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -495,7 +501,12 @@ private fun MainShell(
                 ) { index ->
                     // 只让分页做平移：整屏的 alpha 与缩放都会强制离屏合成，
                     // 每帧多一次 1440×3216 的纹理拷贝，动画反而掉帧。
-                    content(tabs[index])
+                    // 被播放页盖住或不在当前分区的页面停掉可见性驱动的动画与进度重绘。
+                    CompositionLocalProvider(
+                        LocalTabContentVisible provides (state.screen !is Screen.Player && tabs[index] == activeScreen),
+                    ) {
+                        content(tabs[index])
+                    }
                 }
 
                 // 歌单详情这类非分区页面盖在分页之上，返回后仍停在被盖住的那一页。

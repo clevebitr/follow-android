@@ -11,3 +11,11 @@ import androidx.compose.ui.unit.dp
  * 反过来，列表的绘制区域仍然延伸到屏幕底部，控件两侧与内部的空白才会透出后面的内容。
  */
 val LocalBottomBarsInset = compositionLocalOf { 0.dp }
+
+/**
+ * 分区内容当前是否真的显示在屏幕上。
+ *
+ * 分区页面为了保留状态一直留在组合里，被播放页盖住或停在别的分区时仍会参与绘制。
+ * 只为“看得见”服务的动画与进度重绘读取这个值，不可见时停掉。
+ */
+val LocalTabContentVisible = compositionLocalOf { true }

@@ -2,17 +2,12 @@ package dev.follow.music.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -23,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,13 +68,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipboardManager
@@ -93,6 +92,7 @@ import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowTopBarState
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
@@ -101,7 +101,6 @@ import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
-import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
@@ -886,40 +885,74 @@ private fun TrackRow(
     }
 }
 
-/** 正在播放的跳动条，用无限过渡的三根高低柱表示播放状态。 */
+/**
+ * 正在播放的律动条。
+ *
+ * 只在绘制阶段推进相位，不逐帧触发布局；分区不可见时停掉帧循环，
+ * 否则它会在被播放页盖住时仍以屏幕帧率重绘。
+ */
 @Composable
 private fun PlayingBars(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "playing-bars")
-    val phases = listOf(0, 160, 320)
+    val visible = LocalTabContentVisible.current
+    val timeMs = remember { mutableLongStateOf(0L) }
 
-    Row(
-        modifier = modifier.height(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        val base = timeMs.longValue
+        var startNanos = 0L
+        var lastTickNanos = 0L
+        while (true) {
+            withFrameNanos { nanos ->
+                if (startNanos == 0L) {
+                    startNanos = nanos
+                    lastTickNanos = nanos
+                }
+                if (nanos - lastTickNanos >= BarsFrameIntervalNanos) {
+                    timeMs.longValue = base + (nanos - startNanos) / 1_000_000L
+                    lastTickNanos = nanos
+                }
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .width(PlayingBarsWidth)
+            .height(PlayingBarsHeight),
     ) {
-        phases.forEach { delayMs ->
-            val scale by transition.animateFloat(
-                initialValue = 0.35f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 520, easing = LinearEasing, delayMillis = delayMs),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "bar-$delayMs",
-            )
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight(scale)
-                    .clip(CapsuleShape)
-                    .background(color),
+        val now = timeMs.longValue
+        val barWidth = PlayingBarWidth.toPx()
+        val gap = PlayingBarGap.toPx()
+        val radius = CornerRadius(barWidth / 2f)
+        for (index in PlayingBarDelaysMs.indices) {
+            val period = PlayingBarPeriodMs
+            val raw = (now - PlayingBarDelaysMs[index]) % period
+            val phase = (if (raw < 0) raw + period else raw) / PlayingBarUpMs
+            val up = if (phase <= 1f) phase else 2f - phase
+            val height = size.height * (PlayingBarMinScale + (1f - PlayingBarMinScale) * up)
+            val left = index * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, (size.height - height) / 2f),
+                size = Size(barWidth, height),
+                cornerRadius = radius,
             )
         }
     }
 }
+
+private val PlayingBarsWidth = 15.dp
+private val PlayingBarsHeight = 18.dp
+private val PlayingBarWidth = 3.dp
+private val PlayingBarGap = 3.dp
+private val PlayingBarDelaysMs = longArrayOf(0L, 160L, 320L)
+private const val PlayingBarUpMs = 520f
+private const val PlayingBarPeriodMs = 1_040L
+private const val PlayingBarMinScale = 0.35f
+private const val BarsFrameIntervalNanos = 33_000_000L
 
 @Composable
 private fun EmptyLibraryHint() {
