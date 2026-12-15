@@ -8,8 +8,10 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
 import io.ktor.util.encodeBase64
 
@@ -19,9 +21,10 @@ import io.ktor.util.encodeBase64
  * 极简 WebDAV 客户端。
  *
  * 只用到四个动作：PROPFIND 验证连接、GET 下载、PUT 上传、MKCOL 补建目录。
- * 认证用 Basic；匿名服务器可以不填用户名与密码。
+ * 认证用 Basic；匿名服务器可以不填用户名与密码；局域网 NAS 的 HTTP 地址同样可用。
  *
  * 全部方法只在成功时返回，失败一律抛出带中文说明的异常，由状态中枢转成界面提示。
+ * 内部 HttpClient 占着连接与线程，单次操作结束后必须调用 [close]。
  */
 class WebDavClient(private val config: WebDavConfig) {
 
@@ -29,7 +32,7 @@ class WebDavClient(private val config: WebDavConfig) {
         expectSuccess = false
         install(HttpTimeout) {
             requestTimeoutMillis = SYNC_TIMEOUT_MS
-            connectTimeoutMillis = 8_000
+            connectTimeoutMillis = CONNECT_TIMEOUT_MS
             socketTimeoutMillis = SYNC_TIMEOUT_MS
         }
     }
@@ -39,35 +42,43 @@ class WebDavClient(private val config: WebDavConfig) {
         else -> "Basic " + "${config.userName}:${config.password}".encodeToByteArray().encodeBase64()
     }
 
-    /** 验证地址与凭据：拿到 207 或 200 即视为可用。 */
-    suspend fun verify(): Result<Unit> = runCatching {
-        val response = http.request(config.normalizedUrl) {
-            method = PROPFIND
-            header("Depth", "0")
-            applyAuth()
-        }
+    /** 释放底层连接；调用方在单次操作结束后必须调用。 */
+    fun close() {
+        http.close()
+    }
+
+    /** 验证地址与凭据：拿到 207 或 200 即视为可用，失败时抛出带说明的异常。 */
+    suspend fun verify() {
+        // PROPFIND 目录时带末尾斜杠，避免服务器先返回 301 再跳一次。
+        val response = send(PROPFIND, "${config.normalizedUrl}/", depth = "0")
+        val code = response.status.value
+        response.bodyAsText()
 
         when {
-            response.status.value == 401 || response.status.value == 403 ->
-                error("用户名或密码不正确")
-
-            response.status.isSuccess() || response.status.value == MULTI_STATUS -> Unit
-            else -> error("服务器返回 HTTP ${response.status.value}")
+            code == 401 || code == 403 -> error("用户名或密码不正确")
+            response.status.isSuccess() || code == MULTI_STATUS -> Unit
+            else -> error("服务器返回 HTTP $code")
         }
     }
 
     /** 读取文件；不存在时返回 null。 */
     suspend fun read(path: String): String? {
-        val response = http.request(url(path)) {
-            method = HttpMethod.Get
-            applyAuth()
-        }
-
+        val response = send(HttpMethod.Get, url(path))
+        val code = response.status.value
         return when {
             response.status.isSuccess() -> response.bodyAsText()
-            response.status.value == 404 -> null
-            response.status.value == 401 || response.status.value == 403 -> error("认证失败，无法下载")
-            else -> error("下载失败：HTTP ${response.status.value}")
+            code == 404 -> {
+                response.bodyAsText()
+                null
+            }
+            code == 401 || code == 403 -> {
+                response.bodyAsText()
+                error("认证失败，请检查用户名与密码")
+            }
+            else -> {
+                response.bodyAsText()
+                error("下载失败：HTTP $code")
+            }
         }
     }
 
@@ -75,32 +86,80 @@ class WebDavClient(private val config: WebDavConfig) {
     suspend fun write(path: String, content: String) {
         var response = put(path, content)
         if (response.status.value == 409 || response.status.value == 404) {
+            response.bodyAsText()
             mkcol(parentOf(path))
             response = put(path, content)
         }
 
-        if (!response.status.isSuccess()) {
-            error("上传失败：HTTP ${response.status.value}")
+        val code = response.status.value
+        response.bodyAsText()
+        when {
+            response.status.isSuccess() -> Unit
+            code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
+            else -> error("上传失败：HTTP $code")
         }
     }
 
-    private suspend fun put(path: String, content: String): HttpResponse = http.request(url(path)) {
-        method = HttpMethod.Put
-        applyAuth()
-        header(HttpHeaders.ContentType, "application/json; charset=utf-8")
-        setBody(content)
-    }
+    private suspend fun put(path: String, content: String): HttpResponse = send(
+        method = HttpMethod.Put,
+        target = url(path),
+        body = content,
+        contentType = ContentType.Application.Json,
+    )
 
-    /** 建目录；多数服务器在目录已存在时返回 405，按成功处理。 */
+    /** 逐级建目录；多数服务器在目录已存在时返回 405，按成功处理。 */
     private suspend fun mkcol(path: String) {
-        if (path.isBlank()) return
-        val response = http.request(url(path)) {
-            method = MKCOL
-            applyAuth()
+        val segments = path.trim('/').split('/').filter { it.isNotBlank() }
+        if (segments.isEmpty()) return
+
+        var current = ""
+        for (segment in segments) {
+            current = if (current.isEmpty()) segment else "$current/$segment"
+            val response = send(MKCOL, url(current))
+            val code = response.status.value
+            response.bodyAsText()
+            when {
+                response.status.isSuccess() || code == 405 -> Unit
+                code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
+                else -> error("创建目录失败：HTTP $code")
+            }
         }
-        if (!response.status.isSuccess() && response.status.value != 405) {
-            error("创建目录失败：HTTP ${response.status.value}")
+    }
+
+    /**
+     * 发送请求并手动跟随重定向。
+     *
+     * 引擎对 PROPFIND、PUT 这类方法不保证跟随 301/302，跟随也可能改掉方法；
+     * 这里按原方法重放，最多跳 [MAX_REDIRECTS] 次。
+     */
+    private suspend fun send(
+        method: HttpMethod,
+        target: String,
+        body: String? = null,
+        contentType: ContentType? = null,
+        depth: String? = null,
+    ): HttpResponse {
+        var current = target
+        repeat(MAX_REDIRECTS + 1) { hop ->
+            val response = http.request(current) {
+                this.method = method
+                applyAuth()
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                depth?.let { header("Depth", it) }
+                // 显式用 TextContent：正文长度与 Content-Type 一起交给引擎，避免重复头。
+                if (body != null) setBody(TextContent(body, contentType ?: ContentType.Text.Plain))
+            }
+            if (response.status.value in REDIRECT_CODES) {
+                val location = response.headers[HttpHeaders.Location]
+                response.bodyAsText()
+                if (!location.isNullOrBlank() && hop < MAX_REDIRECTS) {
+                    current = resolveUrl(current, location)
+                    return@repeat
+                }
+            }
+            return response
         }
+        error("重定向次数过多")
     }
 
     private fun url(path: String): String = if (path.isBlank()) {
@@ -119,10 +178,29 @@ class WebDavClient(private val config: WebDavConfig) {
         return if (index <= 0) "" else trimmed.substring(0, index)
     }
 
+    /** 把 Location 解析成绝对地址；只处理绝对、协议相对、站内绝对与相对四种常见写法。 */
+    private fun resolveUrl(base: String, location: String): String = when {
+        location.startsWith("http://") || location.startsWith("https://") -> location
+        location.startsWith("//") -> base.substringBefore("://") + ":" + location
+        location.startsWith("/") -> originOf(base) + location
+        else -> base.substringBeforeLast('/') + "/" + location
+    }
+
+    private fun originOf(url: String): String {
+        val schemeEnd = url.indexOf("://")
+        if (schemeEnd < 0) return url
+        val pathStart = url.indexOf('/', schemeEnd + 3)
+        return if (pathStart < 0) url else url.substring(0, pathStart)
+    }
+
     private companion object {
         val PROPFIND = HttpMethod("PROPFIND")
         val MKCOL = HttpMethod("MKCOL")
         const val MULTI_STATUS = 207
-        const val SYNC_TIMEOUT_MS = 20_000L
+        const val SYNC_TIMEOUT_MS = 60_000L
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        const val MAX_REDIRECTS = 3
+        const val USER_AGENT = "Follow-Android"
+        val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

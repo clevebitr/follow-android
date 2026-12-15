@@ -14,14 +14,22 @@ data class WebDavConfig(
     val baseUrl: String = "",
     val userName: String = "",
     val password: String = "",
-    /** 上次同步成功的时刻，0 表示从未同步。 */
+    /** 上次上传或恢复成功的时刻，0 表示尚未同步。 */
     val lastSyncedAtMs: Long = 0L,
 ) {
     /** 只有地址填了才能发起请求；用户名密码允许留空（匿名 WebDAV）。 */
     val isUsable: Boolean get() = baseUrl.isNotBlank()
 
-    /** 展示用的地址：去掉末尾斜杠，避免与追加的路径拼出双斜杠。 */
-    val normalizedUrl: String get() = baseUrl.trim().trimEnd('/')
+    /** 请求用的地址：去掉末尾斜杠，未写协议时补 https，避免双斜杠与缺协议导致的连接失败。 */
+    val normalizedUrl: String
+        get() {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            return when {
+                trimmed.isBlank() -> ""
+                trimmed.contains("://") -> trimmed
+                else -> "https://$trimmed"
+            }
+        }
 }
 
 private const val WEBDAV_FILE = "webdav.json"
@@ -33,6 +41,6 @@ object WebDavStore {
     }
 
     fun save(config: WebDavConfig) {
-        LocalFiles.write(WEBDAV_FILE, FollowJson.encodeToString(WebDavConfig.serializer(), config))
+        LocalFiles.writeAtomic(WEBDAV_FILE, FollowJson.encodeToString(WebDavConfig.serializer(), config))
     }
 }
