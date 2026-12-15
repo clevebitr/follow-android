@@ -206,6 +206,8 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
  * 预览区：画在一块与真实桌面等高的深色底上。
  *
  * 预览用的是浮层同一个 [FloatingLyricsCanvas]，因此字号、圆角、高亮的观感就是最终效果。
+ * 底色固定为深色，不随应用主题走：浮层多半盖在深色桌面或其他应用上，
+ * 白字预设放在浅底上会看不见。
  */
 @Composable
 private fun StylePreview(style: FloatingLyricsStyle) {
@@ -223,7 +225,7 @@ private fun StylePreview(style: FloatingLyricsStyle) {
                 .fillMaxWidth()
                 .height(180.dp)
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = PreviewBackdrop,
                     shape = RoundedCornerShape(FollowRadius.extraLarge),
                 ),
             contentAlignment = Alignment.Center,
@@ -239,6 +241,9 @@ private fun StylePreview(style: FloatingLyricsStyle) {
         }
     }
 }
+
+/** 预览底板的固定深色，与浮层默认底板同族。 */
+private val PreviewBackdrop = Color(0xFF141218)
 
 /** 预览循环一圈的时长：三行唱完再来一遍。 */
 private const val PreviewLoopMs = 9_000L

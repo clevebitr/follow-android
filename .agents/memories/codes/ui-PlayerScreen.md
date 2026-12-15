@@ -20,5 +20,7 @@
 # 播放页的内容色
 
 - 播放页直接铺在封面模糊层上，外层没有 Surface，`LocalContentColor` 会退成黑色，
-  返回、更多这类不着色的图标就会是黑的。整页用 `CompositionLocalProvider` 给白色，
-  需要别的颜色的控件照旧自己指定即可。
+  返回、更多这类不着色的图标就会是黑的。整页用 `CompositionLocalProvider` 给
+  `onSurface`，需要别的颜色的控件照旧自己指定即可。
+- 文字与图标统一走 `playerForeground(alpha)`（即 `onSurface.copy`），不写死白色：
+  浅色主题下背景遮罩被压成淡色，白字会看不见；播放键用 `onSurface` 底配 `surface` 图标。

@@ -44,6 +44,7 @@ import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
 import dev.follow.music.ui.theme.PresetPalette
+import dev.follow.music.ui.theme.ThemeMode
 import dev.follow.music.platform.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -227,7 +228,9 @@ class FollowAppState(
     private val prepared = mutableSetOf<String>()
 
     /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
-    private var playContext: List<String> = emptyList()
+    // 必须是 Compose 状态：拖动排序每挪一格都要立刻反映到队列列表，
+    // 否则列表顺序在松手前不动，行位移与数据错位后表现为来回跳变。
+    private var playContext by mutableStateOf<List<String>>(emptyList())
 
     /** 本次播放里被用户屏蔽的曲目，只在当前会话有效，不动曲库。 */
     var hiddenFromQueue by mutableStateOf<Set<String>>(emptySet())
@@ -672,6 +675,11 @@ class FollowAppState(
     }
 
     // ---------------------------------------------------------------- 外观
+
+    fun selectThemeMode(mode: ThemeMode) {
+        if (appearance.themeMode == mode) return
+        updateAppearance(appearance.copy(themeMode = mode))
+    }
 
     fun selectColorSource(source: ColorSource) {
         if (appearance.colorSource == source) return

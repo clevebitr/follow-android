@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -62,8 +63,8 @@ fun AppleMusicLyrics(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     style: LyricStyle = LyricStyle.Default,
-    litColor: Color = Color.White,
-    baseColor: Color = Color.White,
+    litColor: Color = MaterialTheme.colorScheme.onSurface,
+    baseColor: Color = MaterialTheme.colorScheme.onSurface,
     positionKey: Any? = null,
     emptyContent: (@Composable () -> Unit)? = null,
 ) {

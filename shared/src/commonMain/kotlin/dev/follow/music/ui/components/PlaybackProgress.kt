@@ -45,6 +45,10 @@ fun CapsuleProgressBackground(
     durationMs: Long,
     color: Color,
     modifier: Modifier = Modifier,
+    /** 长按调整时的预览进度；非空时盖过实时进度，不随播放推进。 */
+    scrubFraction: Float? = null,
+    /** 取消态下把预览色压淡，提示松手不会生效。 */
+    scrubDimmed: Boolean = false,
 ) {
     val fraction = produceState(initialValue = 0f, key1 = durationMs) {
         Playback.controller.progress.collect { progress ->
@@ -58,9 +62,14 @@ fun CapsuleProgressBackground(
 
     Spacer(
         modifier = modifier.drawBehind {
-            val width = size.width * fraction.value
+            val width = size.width * (scrubFraction ?: fraction.value)
             if (width <= 0f) return@drawBehind
-            drawRect(color = color, size = Size(width, size.height))
+            val fill = if (scrubFraction != null && scrubDimmed) {
+                color.copy(alpha = color.alpha * 0.35f)
+            } else {
+                color
+            }
+            drawRect(color = fill, size = Size(width, size.height))
         },
     )
 }

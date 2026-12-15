@@ -2,6 +2,7 @@ package dev.follow.music.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -77,9 +78,10 @@ fun ListSection(
  *
  * 左边图标、中间标题与说明、右边尾部内容；带 [onClick] 时整行可点。
  * 说明文字可以是等宽字体，用于路径与文件名这类需要逐字核对的内容。
+ * 图标位也可以用 [leading] 放色点这类自绘图形，占位与图标相同，文字与分隔线自然对齐。
  *
- * 分隔线由条目自己画（[divider]），缩进随「有没有图标」变化：
- * 有图标的对齐到文字，没有图标的对齐到内边距，不会出现线头悬空的一截。
+ * 分隔线由条目自己画（[divider]），缩进随「有没有图标位」变化：
+ * 有图标位的对齐到文字，没有的则对齐到内边距，不会出现线头悬空的一截。
  */
 @Composable
 fun ListSectionItem(
@@ -88,6 +90,7 @@ fun ListSectionItem(
     detail: String? = null,
     monospaceDetail: Boolean = false,
     icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
     destructive: Boolean = false,
     divider: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
@@ -105,6 +108,7 @@ fun ListSectionItem(
     }
 
     val base = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    val hasLeading = icon != null || leading != null
 
     Column(modifier = base.fillMaxWidth()) {
         Row(
@@ -113,14 +117,23 @@ fun ListSectionItem(
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(14.dp))
+            when {
+                leading != null -> {
+                    Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        leading()
+                    }
+                    Spacer(Modifier.width(14.dp))
+                }
+
+                icon != null -> {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -154,7 +167,7 @@ fun ListSectionItem(
         }
 
         if (divider) {
-            ListSectionDivider(inset = if (icon != null) IconTextInset else PlainTextInset)
+            ListSectionDivider(inset = if (hasLeading) IconTextInset else PlainTextInset)
         }
     }
 }

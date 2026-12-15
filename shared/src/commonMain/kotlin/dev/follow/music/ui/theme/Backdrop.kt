@@ -56,14 +56,19 @@ fun FollowBackdrop(
     val context = LocalContext.current
     val surface = MaterialTheme.colorScheme.surface
     val fluid = style == BackdropStyle.Fluid
+    val dark = currentIsDarkTheme
     val field = if (fluid) rememberFluidField(rememberFluidColors(LocalArtworkPalette.current)) else null
-    val scrimShader = remember(scrim, fluid) {
-        if (fluid) fluidScrimBrush(scrim) else scrimBrush(scrim)
+    val scrimShader = remember(scrim, fluid, dark) {
+        when {
+            fluid -> fluidScrimBrush(scrim, dark)
+            dark -> scrimBrush(scrim)
+            else -> lightScrimBrush(scrim)
+        }
     }
 
     Box(modifier = modifier.fillMaxSize().background(surface)) {
         when {
-            field != null -> FluidBackdrop(field = field, surface = surface)
+            field != null -> FluidBackdrop(field = field, surface = surface, dark = dark)
 
             !coverUrl.isNullOrBlank() -> {
                 val request = remember(coverUrl) {
@@ -104,7 +109,7 @@ fun FollowBackdrop(
  * 触发频率由 [BackdropDefaults.DriftTickMs] 控制，不跟屏幕刷新率挂钩。
  */
 @Composable
-private fun BoxScope.FluidBackdrop(field: FluidField, surface: Color) {
+private fun BoxScope.FluidBackdrop(field: FluidField, surface: Color, dark: Boolean) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -112,12 +117,21 @@ private fun BoxScope.FluidBackdrop(field: FluidField, surface: Color) {
                 drawContent()
 
                 val colors = field.colors
+                // 浅色档把底层色场压淡：光斑与底色都按深色观感调过，不减淡会像蒙了一层灰。
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to colors.base.copy(alpha = 0.55f),
-                        0.45f to surface,
-                        1f to colors.accent.copy(alpha = 0.45f),
-                    ),
+                    brush = if (dark) {
+                        Brush.verticalGradient(
+                            0f to colors.base.copy(alpha = 0.55f),
+                            0.45f to surface,
+                            1f to colors.accent.copy(alpha = 0.45f),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to colors.base.copy(alpha = 0.22f),
+                            0.45f to surface,
+                            1f to colors.accent.copy(alpha = 0.18f),
+                        )
+                    },
                 )
 
                 val travel = field.phase * 2f * PI.toFloat()
@@ -243,13 +257,33 @@ private fun rememberFluidField(target: FluidColors): FluidField {
     return field
 }
 
-/** 流体模式下的遮罩：比静态版本薄得多，否则色场会被抹平。 */
-private fun fluidScrimBrush(surface: Color): Brush = Brush.verticalGradient(
-    0f to surface.copy(alpha = 0.16f),
-    0.45f to surface.copy(alpha = 0.34f),
-    0.8f to surface.copy(alpha = 0.62f),
-    1f to surface.copy(alpha = 0.78f),
+/** 浅色档的静态遮罩：比深色版厚得多，把封面压成淡底色才托得住深色文字。 */
+private fun lightScrimBrush(base: Color): Brush = Brush.verticalGradient(
+    0f to base.copy(alpha = 0.72f),
+    0.42f to base.copy(alpha = 0.82f),
+    1f to base.copy(alpha = 0.94f),
 )
+
+/**
+ * 流体模式下的遮罩：比静态版本薄得多，否则色场会被抹平。
+ *
+ * 浅色档例外：光斑明度按深色主题调过，薄遮罩托不住深色文字与图标，必须加厚。
+ */
+private fun fluidScrimBrush(surface: Color, dark: Boolean): Brush = if (dark) {
+    Brush.verticalGradient(
+        0f to surface.copy(alpha = 0.16f),
+        0.45f to surface.copy(alpha = 0.34f),
+        0.8f to surface.copy(alpha = 0.62f),
+        1f to surface.copy(alpha = 0.78f),
+    )
+} else {
+    Brush.verticalGradient(
+        0f to surface.copy(alpha = 0.60f),
+        0.45f to surface.copy(alpha = 0.70f),
+        0.8f to surface.copy(alpha = 0.84f),
+        1f to surface.copy(alpha = 0.92f),
+    )
+}
 
 /** 背景层的默认参数，集中在一处便于以后调。 */
 object BackdropDefaults {

@@ -45,10 +45,25 @@
   主题色可能来自系统壁纸或预制方案，混进去背景就和当前封面无关了。
 - 只有封面一色都挑不出来时才整组回落到主题色，这条路同时兜住了「没有封面」与「取色失败」。
 
+# 明暗模式与配色来源
+
+- 明暗三档互斥，由 `AppearanceSettings.themeMode` 决定：跟随系统读 `isSystemInDarkTheme()`，
+  浅色与深色是显式指定。解析只在 `FollowTheme` 里做一次，结果通过 `LocalIsDarkTheme`
+  下发；页面需要按明暗选遮罩时读 `currentIsDarkTheme`，不再自己读系统开关。
+- 动态配色与系统取色都吃解析后的明暗：`dynamicColorScheme(isDark = dark)`、
+  `systemColorScheme(dark)` 在 Android 12 起取 `dynamicLightColorScheme` 或
+  `dynamicDarkColorScheme`。`produceState` 的键要带上 `dark`，否则切明暗后配色不重算。
+- 系统栏与窗口底色由 `systemBars(isDark, background)` 同步给平台：显式指定浅色时
+  系统深色开关可能仍是深色，交给系统默认判断会让状态栏图标与背景同色。
+- 浅色档不改光斑与封面的取色算法，只加厚遮罩：静态档 0.72→0.94、流体档 0.60→0.92，
+  并把流体底层色场压淡；否则按深色观感调的背景托不住深色文字。
+- 播放页前景色统一走 `playerForeground(alpha)`（即 `onSurface.copy`），
+  不再写死白色；播放键取 `onSurface` 底、`surface` 图标，深浅两档都成立。
+
 # 配色来源与背景
 
 - 三套来源互斥，由 `AppearanceSettings.colorSource` 决定：
-  封面取色（按封面现算）、系统取色（`dynamicDarkColorScheme`，Android 12 起）、
+  封面取色（按封面现算）、系统取色（`dynamicDarkColorScheme`/`dynamicLightColorScheme`，Android 12 起）、
   预制调色板（几组 seed 常量）。系统取色在低版本返回 null，主题自动回落，不能直接崩。
 - 系统取色与预制方案都是四十来个颜色的常量替换，不需要 `Dispatchers.Default`；
   只有封面取色要按封面现算，才放到后台线程。
