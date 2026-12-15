@@ -3,7 +3,9 @@
 - Ktor 没有内置 PROPFIND 与 MKCOL，用 `HttpMethod("PROPFIND")` 自建，
   并且必须显式设 `Depth: 0`，否则部分服务器会返回整棵目录树。
 - 上传前不保证父目录存在：PUT 返回 409 或 404 时先 MKCOL 再重试一次，按路径逐级建目录；
-  目录已存在时多数服务器返回 405，按成功处理。
+  目录已存在时多数服务器返回 405，坚果云返回 409，两种都按已存在处理。
+- 坚果云对父目录不存在的 GET 和 PROPFIND 也返回 409 而不是 404：GET 的 409 按「远端还没数据」
+  处理，否则首次上传在 MKCOL 之前就被读文件拦下；PROPFIND 的 409 提示地址路径不存在。
 - 认证用 Basic，凭据由 `io.ktor.util.encodeBase64()` 编码；
   匿名服务器可以不填用户名与密码，此时不发 Authorization 头。
 - `verify()` 只认 200 与 207（Multi-Status）：PROPFIND 对 WebDAV 服务器返回 207，

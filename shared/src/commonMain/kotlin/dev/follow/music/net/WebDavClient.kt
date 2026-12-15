@@ -57,17 +57,22 @@ class WebDavClient(private val config: WebDavConfig) {
         when {
             code == 401 || code == 403 -> error("用户名或密码不正确")
             response.status.isSuccess() || code == MULTI_STATUS -> Unit
+            code == 409 -> error("服务器地址路径不存在（HTTP 409）")
             else -> error("服务器返回 HTTP $code")
         }
     }
 
-    /** 读取文件；不存在时返回 null。 */
+    /**
+     * 读取文件；不存在时返回 null。
+     *
+     * 坚果云对父目录不存在的 GET 返回 409 而不是 404，两种都按「远端还没有数据」处理。
+     */
     suspend fun read(path: String): String? {
         val response = send(HttpMethod.Get, url(path))
         val code = response.status.value
         return when {
             response.status.isSuccess() -> response.bodyAsText()
-            code == 404 -> {
+            code == 404 || code == 409 -> {
                 response.bodyAsText()
                 null
             }
@@ -96,6 +101,7 @@ class WebDavClient(private val config: WebDavConfig) {
         when {
             response.status.isSuccess() -> Unit
             code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
+            code == 409 -> error("服务器拒绝该路径（HTTP 409），请检查目录是否存在或有无写入权限")
             else -> error("上传失败：HTTP $code")
         }
     }
@@ -107,7 +113,12 @@ class WebDavClient(private val config: WebDavConfig) {
         contentType = ContentType.Application.Json,
     )
 
-    /** 逐级建目录；多数服务器在目录已存在时返回 405，按成功处理。 */
+    /**
+     * 逐级建目录。
+     *
+     * 目录已存在时多数服务器返回 405，坚果云返回 409，两种都按已存在处理；
+     * 真正没建成时随后的 PUT 仍会报错，不在这里误报成功。
+     */
     private suspend fun mkcol(path: String) {
         val segments = path.trim('/').split('/').filter { it.isNotBlank() }
         if (segments.isEmpty()) return
@@ -119,7 +130,7 @@ class WebDavClient(private val config: WebDavConfig) {
             val code = response.status.value
             response.bodyAsText()
             when {
-                response.status.isSuccess() || code == 405 -> Unit
+                response.status.isSuccess() || code == 405 || code == 409 -> Unit
                 code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
                 else -> error("创建目录失败：HTTP $code")
             }
