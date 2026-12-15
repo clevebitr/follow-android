@@ -19,4 +19,4 @@ extra_instructions = """
 """
 
 [ignore]
-glob = ["**/build/**", "**/.gradle/**", "**/.kotlin/**", "docs/screenshots/**"]
+glob = ["**/build/**", "**/.gradle/**", "**/.kotlin/**", "docs/assets/**"]
