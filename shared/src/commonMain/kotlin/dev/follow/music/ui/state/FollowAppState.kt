@@ -14,7 +14,15 @@ import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.SyncPayload
+import dev.follow.music.core.SharedPlaylistTrack
 import dev.follow.music.core.Track
+import dev.follow.music.core.decodeSharedPlaylistFile
+import dev.follow.music.core.encodeSharedPlaylistFile
+import dev.follow.music.core.findLibraryMatchFor
+import dev.follow.music.core.findPlaceholderToClaim
+import dev.follow.music.core.importedSharedPlaylistOf
+import dev.follow.music.core.replacePlaylistTrackId
+import dev.follow.music.core.sharedPlaylistFileOf
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.mergeSyncPayload
@@ -46,6 +54,8 @@ import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.platform.StorageAdmin
+import dev.follow.music.platform.pickSharedPlaylistFile
+import dev.follow.music.platform.shareSharedPlaylistFile
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
@@ -132,12 +142,20 @@ data class OffsetPanelState(
     val trackId: String? = null,
 )
 
+/** 歌单导出的选择面板：导出前先勾选要分享的歌单。 */
+data class PlaylistExportState(
+    val visible: Boolean = false,
+    val selectedIds: Set<String> = emptySet(),
+)
+
 /** 歌单新建/重命名/加入选择。 */
 data class PlaylistDialogState(
     val visible: Boolean = false,
     /** 非空表示重命名既有歌单。 */
     val playlistId: String? = null,
     val name: String = "",
+    /** 歌单简介，只在编辑既有歌单时随表单一起保存。 */
+    val description: String = "",
     /** 非空表示正在为某首曲目挑选歌单。 */
     val pickerTrackId: String? = null,
     /** 从选择面板新建歌单时带上的曲目，创建完成后自动加入。 */
@@ -254,6 +272,8 @@ class FollowAppState(
     private var listenAccumMs = 0L
     /** 当前播放记录的起始时间，用于把收听时长记到对应记录上。 */
     private var activeRecordAtMs: Long? = null
+    /** 当前播放上下文来自哪张歌单；非空时本次收听单独计到该歌单上。 */
+    private var listeningPlaylistId: String? = null
 
     /** 一次性轻提示：界面用 Snackbar 展示，展示后即弃，不参与重组状态。 */
     private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
@@ -300,6 +320,13 @@ class FollowAppState(
     var playlistDialog by mutableStateOf(PlaylistDialogState())
         private set
 
+    var playlistExport by mutableStateOf(PlaylistExportState())
+        private set
+
+    /** 正在获取元数据的预处理歌单 id；非空时入口显示进度并禁用。 */
+    var playlistMetadataBusy by mutableStateOf<String?>(null)
+        private set
+
     var offsetPanel by mutableStateOf(OffsetPanelState())
         private set
 
@@ -338,6 +365,8 @@ class FollowAppState(
     private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
 
     private var batchJob: Job? = null
+
+    private var playlistMetadataJob: Job? = null
 
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
@@ -387,18 +416,48 @@ class FollowAppState(
                     resolved[playable.track.id] = playable
 
                     val existing = library.tracks.firstOrNull { it.id == playable.track.id }
-                    if (existing == null) {
-                        library = library.copy(tracks = library.tracks + playable.track.copy(addedAtMs = nowMs()))
-                        persistLibrary()
+                    // 分享歌单里的占位等着用户自己准备音频：导入的链接对得上就直接认领它。
+                    val claimed = if (existing == null) {
+                        findPlaceholderToClaim(library.tracks, playable.track.title, playable.track.artist)
+                    } else {
+                        null
+                    }
+
+                    when {
+                        existing != null -> Unit
+                        claimed != null -> {
+                            library = library.copy(
+                                tracks = library.tracks.filterNot { it.id == claimed.id } +
+                                    playable.track.copy(addedAtMs = nowMs()),
+                                playlists = replacePlaylistTrackId(
+                                    library.playlists,
+                                    fromId = claimed.id,
+                                    toId = playable.track.id,
+                                ),
+                            )
+                            persistLibrary()
+                        }
+
+                        else -> {
+                            library = library.copy(tracks = library.tracks + playable.track.copy(addedAtMs = nowMs()))
+                            persistLibrary()
+                        }
                     }
                     AppLog.info("import", "解析成功：${playable.track.title}")
 
                     importState = ImportState.Idle
                     input = ""
-                    notify("已加入：${existing?.title ?: playable.track.title}")
+                    notify(
+                        when {
+                            existing != null -> "已加入：${existing.title}"
+                            claimed != null -> "已补齐歌单占位：${playable.track.title}"
+                            else -> "已加入：${playable.track.title}"
+                        },
+                    )
 
                     val track = existing ?: playable.track
-                    playContext = library.tracks.map { it.id }
+                    listeningPlaylistId = null
+                    playContext = tracksWithSource().map { it.id }
                     Playback.controller.playQueue(listOf(playable), 0, 0L)
                     navigateTo(Screen.Player)
                     loadLyrics(track, result.subtitleUrl)
@@ -437,6 +496,8 @@ class FollowAppState(
      * 想接着听走显式入口 [resumeFrom]。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
+        // 通用入口默认不算在歌单头上；从歌单起播的路径会在调用后再标回去。
+        listeningPlaylistId = null
         val currentId = playback.value.trackId
         if (!restart && currentId == track.id) {
             navigateTo(Screen.Player)
@@ -464,6 +525,7 @@ class FollowAppState(
 
     /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 起播。 */
     private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
+        listeningPlaylistId = null
         navigateTo(Screen.Player)
         // 没有显式上下文（用户只是点了某一首）时，按曲库随机铺一条队列，
         // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
@@ -504,7 +566,7 @@ class FollowAppState(
     /** 队列里当前曲目之后的曲目，按播放顺序，已去掉屏蔽项。 */
     fun upcomingQueue(): List<Track> {
         val currentId = playback.value.trackId
-        val order = playContext.ifEmpty { library.tracks.map { it.id } }
+        val order = playContext.ifEmpty { tracksWithSource().map { it.id } }
         val start = order.indexOf(currentId).let { if (it < 0) -1 else it }
         return order.drop(start + 1)
             .filterNot { it in hiddenFromQueue }
@@ -564,7 +626,7 @@ class FollowAppState(
 
     /** 当前曲目打头，其余曲目随机排列。 */
     private fun shuffledQueueAround(trackId: String): List<String> {
-        val others = library.tracks.map { it.id }
+        val others = tracksWithSource().map { it.id }
             .filter { it != trackId }
             .shuffled()
         return listOf(trackId) + others
@@ -590,17 +652,32 @@ class FollowAppState(
         playback.value.trackId?.let { prepareNext(it) }
     }
 
-    /** 从曲库第一首开始，按曲库顺序播放。 */
+    /** 从曲库第一首开始，按曲库顺序播放；占位曲目不算曲库内容。 */
     fun playAll() {
-        val first = library.tracks.firstOrNull() ?: return
-        play(first, context = library.tracks.map { it.id })
+        val tracks = tracksWithSource()
+        val first = tracks.firstOrNull() ?: return
+        play(first, context = tracks.map { it.id })
     }
 
     fun playPlaylist(playlist: Playlist) {
-        val tracks = playlist.trackIds.mapNotNull { id -> trackById(id) }
+        val tracks = playlist.trackIds
+            .mapNotNull { id -> trackById(id) }
+            .filterNot { it.pendingSource }
         val first = tracks.firstOrNull() ?: return
-        val order = tracks.map { it.id }
-        play(first, context = order)
+        play(first, context = tracks.map { it.id })
+        // 这次收听记到歌单上，与曲库逐曲时长分开累计。
+        listeningPlaylistId = playlist.id
+    }
+
+    /** 在歌单详情里点某一首：队列按歌单顺序铺，收听时长同样记在这张歌单上。 */
+    fun playFromPlaylist(playlist: Playlist, track: Track) {
+        if (track.pendingSource) return
+        val order = playlist.trackIds
+            .mapNotNull { id -> trackById(id) }
+            .filterNot { it.pendingSource }
+            .map { it.id }
+        play(track, context = order.takeIf { it.isNotEmpty() })
+        listeningPlaylistId = playlist.id
     }
 
     /** 调整曲库内顺序，歌单顺序不受影响。 */
@@ -645,7 +722,7 @@ class FollowAppState(
     fun navigateTo(target: Screen) {
         // 空曲库时播放页没有可播内容；有曲目就放行，
         // 因为刚提交导入的那一刻播放快照还没跟上。
-        if (target is Screen.Player && library.tracks.isEmpty()) return
+        if (target is Screen.Player && tracksWithSource().isEmpty()) return
         // 歌单是曲库的子页面，从播放页回来时也应回到进入播放页之前的那一屏。
         if (target !is Screen.Player) lastTab = target
         screen = target
@@ -912,7 +989,7 @@ class FollowAppState(
      * 榜单不含可播放地址，找不到就明确告知需要数据来源，不在后台擅自去搜索下载。
      */
     fun playChartEntry(entry: ChartEntry) {
-        val matched = matchLocalTrack(library.tracks, entry)
+        val matched = matchLocalTrack(tracksWithSource(), entry)
         if (matched == null) {
             notify("需要数据来源：先在曲库导入《${entry.title}》的链接")
             return
@@ -1169,6 +1246,7 @@ class FollowAppState(
             visible = true,
             playlistId = playlist?.id,
             name = playlist?.name.orEmpty(),
+            description = playlist?.description.orEmpty(),
         )
     }
 
@@ -1187,6 +1265,10 @@ class FollowAppState(
 
     fun updatePlaylistName(value: String) {
         playlistDialog = playlistDialog.copy(name = value)
+    }
+
+    fun updatePlaylistDescription(value: String) {
+        playlistDialog = playlistDialog.copy(description = value)
     }
 
     fun closePlaylistDialog() {
@@ -1212,7 +1294,13 @@ class FollowAppState(
             library = library.copy(playlists = library.playlists + playlist)
         } else {
             library = library.copy(
-                playlists = library.playlists.map { if (it.id == editingId) it.copy(name = name) else it },
+                playlists = library.playlists.map {
+                    if (it.id == editingId) {
+                        it.copy(name = name, description = playlistDialog.description.trim())
+                    } else {
+                        it
+                    }
+                },
             )
         }
 
@@ -1220,8 +1308,23 @@ class FollowAppState(
         playlistDialog = PlaylistDialogState()
     }
 
+    /** 指定歌单封面；传 null 表示改回自动，即取第一首带封面的曲目。 */
+    fun setPlaylistCover(playlistId: String, coverUrl: String?) {
+        val playlist = playlistById(playlistId) ?: return
+        if (playlist.coverUrl == coverUrl) return
+
+        library = library.copy(
+            playlists = library.playlists.map {
+                if (it.id == playlistId) it.copy(coverUrl = coverUrl) else it
+            },
+        )
+        persistLibrary()
+        notify(if (coverUrl == null) "已改回自动封面" else "已更换歌单封面")
+    }
+
     fun deletePlaylist(playlist: Playlist) {
         library = library.copy(playlists = library.playlists.filterNot { it.id == playlist.id })
+        pruneUnusedPlaceholders()
         persistLibrary()
         if (screen == Screen.PlaylistDetail(playlist.id)) {
             screen = Screen.Library
@@ -1250,7 +1353,182 @@ class FollowAppState(
                 else playlist.copy(trackIds = playlist.trackIds.filterNot { it == trackId })
             },
         )
+        pruneUnusedPlaceholders()
         persistLibrary()
+    }
+
+    // ---------------------------------------------------------------- 歌单分享
+
+    /** 曲库里带音频源的曲目；占位曲目只出现在所属歌单里，不进曲库。 */
+    fun tracksWithSource(): List<Track> = library.tracks.filterNot { it.pendingSource }
+
+    /** 打开导出选择面板，默认全选，用户再取消不要的。 */
+    fun openPlaylistExport() {
+        if (library.playlists.isEmpty()) {
+            notify("还没有歌单可导出")
+            return
+        }
+        playlistExport = PlaylistExportState(
+            visible = true,
+            selectedIds = library.playlists.map { it.id }.toSet(),
+        )
+    }
+
+    fun togglePlaylistExport(playlistId: String) {
+        val selected = playlistExport.selectedIds
+        playlistExport = playlistExport.copy(
+            selectedIds = if (playlistId in selected) selected - playlistId else selected + playlistId,
+        )
+    }
+
+    fun closePlaylistExport() {
+        playlistExport = PlaylistExportState()
+    }
+
+    /** 把勾选的歌单写成分享文件，交给系统分享面板。 */
+    fun confirmPlaylistExport() {
+        val selected = library.playlists.filter { it.id in playlistExport.selectedIds }
+        if (selected.isEmpty()) {
+            notify("先勾选要导出的歌单")
+            return
+        }
+
+        val content = encodeSharedPlaylistFile(
+            sharedPlaylistFileOf(selected, library.tracks.associateBy { it.id }),
+        )
+        val ok = shareSharedPlaylistFile("follow-playlists-${nowMs()}.json", content)
+        playlistExport = PlaylistExportState()
+
+        if (ok) {
+            AppLog.info("playlist", "导出歌单：${selected.size} 张")
+            notify("已准备分享：${selected.size} 张歌单")
+        } else {
+            AppLog.warn("playlist", "唤起分享面板失败")
+            notify("唤不起分享面板")
+        }
+    }
+
+    /** 从系统文件选择器读一份分享文件并导入；用户取消时保持安静。 */
+    fun pickSharedPlaylist() {
+        pickSharedPlaylistFile { text ->
+            if (text != null) importSharedPlaylist(text)
+        }
+    }
+
+    /** 解析分享文件文本，为每张歌单建一张只有标题、作者与专辑的预处理歌单。 */
+    fun importSharedPlaylist(text: String) {
+        val file = decodeSharedPlaylistFile(text)
+        if (file == null) {
+            notify("这个文件不是有效的歌单分享")
+            return
+        }
+
+        val stamp = nowMs()
+        val imported = file.playlists
+            .mapIndexed { index, shared ->
+                importedSharedPlaylistOf(shared, idPrefix = "pl-$stamp-$index", createdAtMs = stamp)
+            }
+            .filterNotNull()
+        if (imported.isEmpty()) {
+            notify("分享文件里没有可导入的曲目")
+            return
+        }
+
+        library = library.copy(
+            tracks = library.tracks + imported.flatMap { it.placeholders },
+            playlists = library.playlists + imported.map { it.playlist },
+        )
+        persistLibrary()
+
+        AppLog.info("playlist", "导入分享歌单：${imported.size} 张")
+        // 导入后直接落到新歌单：从文件「打开方式」进来时用户不在歌单页，不必自己再找。
+        val single = imported.singleOrNull()
+        if (single != null) {
+            navigateTo(Screen.PlaylistDetail(single.playlist.id))
+            notify("已导入《${single.playlist.name}》：${single.playlist.trackIds.size} 首，先获取元数据")
+        } else {
+            libraryPage = LibraryPage.Playlists
+            navigateTo(Screen.Library)
+            notify("已导入 ${imported.size} 张歌单，先获取元数据")
+        }
+    }
+
+    /**
+     * 获取预处理歌单的元数据。
+     *
+     * 先按标题与作者对一遍本机曲库：已有音频源的曲目直接换成正式条目，占位从曲库删掉；
+     * 对不上的联网查一次元数据（专辑与封面），查不到就保持占位，等用户自行准备音频后认领。
+     * 逐首串行并留间隔，与批量任务同一套限流思路。
+     */
+    fun resolvePlaylistMetadata(playlistId: String) {
+        if (playlistMetadataBusy != null) return
+        val playlist = playlistById(playlistId) ?: return
+        if (!playlist.pendingMetadata) return
+
+        val placeholders = playlistTracks(playlist).filter { it.pendingSource }
+        playlistMetadataBusy = playlistId
+        AppLog.info("playlist", "获取歌单元数据：${playlist.name}，占位 ${placeholders.size} 首")
+
+        playlistMetadataJob = scope.launch {
+            var matched = 0
+            var enriched = 0
+
+            for (placeholder in placeholders) {
+                ensureActive()
+
+                val local = findLibraryMatchFor(
+                    SharedPlaylistTrack(placeholder.title, placeholder.artist, placeholder.album),
+                    library.tracks,
+                )
+                if (local != null) {
+                    library = library.copy(
+                        tracks = library.tracks.filterNot { it.id == placeholder.id },
+                        playlists = replacePlaylistTrackId(library.playlists, placeholder.id, local.id),
+                    )
+                    matched++
+                    continue
+                }
+
+                val term = "${placeholder.artists.firstOrNull().orEmpty()} ${placeholder.title}".trim()
+                val candidates = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
+                val best = pickMetadataCandidate(candidates, placeholder)
+                if (best != null) {
+                    val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
+                    replaceTrack(
+                        placeholder.copy(
+                            title = best.title.ifBlank { placeholder.title },
+                            artist = best.artist.ifBlank { placeholder.artist },
+                            album = best.album.ifBlank { placeholder.album },
+                            coverUrl = cover ?: placeholder.coverUrl,
+                            metadataSource = best.provider,
+                        ).withParsedArtists(),
+                        persist = false,
+                    )
+                    enriched++
+                }
+                delay(BATCH_INTERVAL_MS)
+            }
+
+            library = library.copy(
+                playlists = library.playlists.map { item ->
+                    if (item.id == playlistId) item.copy(pendingMetadata = false) else item
+                },
+            )
+            playlistMetadataBusy = null
+            playlistMetadataJob = null
+            persistLibrary()
+
+            val waiting = placeholders.size - matched
+            AppLog.info("playlist", "元数据获取结束：匹配 $matched，补全 $enriched，待补音频源 $waiting")
+            notify("元数据获取完成：已有音频源 $matched 首，待补音频源 $waiting 首")
+        }
+    }
+
+    /** 清掉不再被任何歌单引用的占位曲目，避免删除歌单后它们还留在曲库文件里。 */
+    private fun pruneUnusedPlaceholders() {
+        val referenced = library.playlists.flatMap { it.trackIds }.toSet()
+        val kept = library.tracks.filterNot { it.pendingSource && it.id !in referenced }
+        if (kept.size != library.tracks.size) library = library.copy(tracks = kept)
     }
 
     // ---------------------------------------------------------------- 歌词
@@ -1642,6 +1920,14 @@ class FollowAppState(
                     )
                 }
             },
+            // 歌单时长单独累计：只有播放上下文来自歌单时才计入，不动曲库逐曲时长。
+            playlists = if (listened > 0L && listeningPlaylistId != null) {
+                library.playlists.map {
+                    if (it.id == listeningPlaylistId) it.copy(listenedMs = it.listenedMs + listened) else it
+                }
+            } else {
+                library.playlists
+            },
             history = if (recordAt == null) {
                 library.history
             } else {
@@ -1672,7 +1958,7 @@ class FollowAppState(
      * 哔哩哔哩直链有有效期，只提前解析一首，不预取整张歌单。
      */
     private fun prepareNext(currentId: String) {
-        val order = playContext.ifEmpty { library.tracks.map { it.id } }
+        val order = playContext.ifEmpty { tracksWithSource().map { it.id } }
         val index = order.indexOf(currentId)
         if (index < 0) return
 

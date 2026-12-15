@@ -100,6 +100,53 @@ class SyncMergeTest {
     }
 
     @Test
+    fun playlistDescriptionAndCoverKeepLocalWhenPresent() {
+        val local = listOf(
+            Playlist(
+                id = "p1",
+                name = "本地",
+                createdAtMs = 10L,
+                description = "手写简介",
+                coverUrl = "https://local/cover.jpg",
+                listenedMs = 5_000L,
+            ),
+            Playlist(id = "p2", name = "空简介", createdAtMs = 20L),
+        )
+        val remote = SyncPayload(
+            playlists = listOf(
+                Playlist(
+                    id = "p1",
+                    name = "远端",
+                    createdAtMs = 10L,
+                    description = "远端简介",
+                    coverUrl = "https://remote/cover.jpg",
+                    listenedMs = 9_000L,
+                ),
+                Playlist(
+                    id = "p2",
+                    name = "空简介",
+                    createdAtMs = 20L,
+                    description = "远端补的简介",
+                    coverUrl = "https://remote/p2.jpg",
+                    listenedMs = 400L,
+                ),
+            ),
+        )
+
+        val merged = mergeSyncPayload(emptyList(), local, emptyList(), remote, historyLimit = 300)
+
+        val first = merged.playlists.first { it.id == "p1" }
+        assertEquals("手写简介", first.description, "本机有简介时不被远端冲掉")
+        assertEquals("https://local/cover.jpg", first.coverUrl)
+        assertEquals(9_000L, first.listenedMs, "歌单时长取较大值而不是相加")
+
+        val second = merged.playlists.first { it.id == "p2" }
+        assertEquals("远端补的简介", second.description)
+        assertEquals("https://remote/p2.jpg", second.coverUrl)
+        assertEquals(400L, second.listenedMs)
+    }
+
+    @Test
     fun historyDeduplicatesAndTrims() {
         val local = listOf(PlayRecord("a", 100L), PlayRecord("a", 200L))
         val remote = SyncPayload(

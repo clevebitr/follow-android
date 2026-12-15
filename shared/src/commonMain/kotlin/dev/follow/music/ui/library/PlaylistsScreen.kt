@@ -4,31 +4,49 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,24 +54,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.Playlist
+import dev.follow.music.core.Track
+import dev.follow.music.core.formatDate
+import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.playlistCoverOf
+import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.CoverArt
-import androidx.compose.foundation.layout.PaddingValues
+import dev.follow.music.ui.components.InfoCard
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.MediaActionSheet
+import dev.follow.music.ui.components.MediaSheetAction
+import dev.follow.music.ui.components.MetricCell
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 歌单页：自建歌单列表。
  *
  * 它是曲库分区里的一页，与曲目页通过顶部分类徽章和左右滑动切换，
- * 因此不再自带顶栏；新建入口由曲库页的顶栏给出。
- * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护。
+ * 因此不再自带顶栏；新建与导入导出入口由曲库页的顶栏给出。
+ * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护；
+ * 分享导入的歌单先以「预处理」形式存在，获取元数据后才转为普通歌单。
  */
 @Composable
 fun PlaylistsPage(
@@ -62,7 +93,10 @@ fun PlaylistsPage(
 ) {
     val playlists = state.playlists()
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
-    // 预览行提前算好，避免在列表项里反复线性查找曲目。
+    // 封面与预览行提前算好，避免在列表项里反复线性查找曲目。
+    val covers = remember(playlists, tracksById) {
+        playlists.associate { playlist -> playlist.id to playlistCoverOf(playlist, tracksById) }
+    }
     val previews = remember(playlists, tracksById) {
         playlists.associate { playlist ->
             playlist.id to playlist.trackIds.take(3)
@@ -73,7 +107,10 @@ fun PlaylistsPage(
 
     if (playlists.isEmpty()) {
         Column(modifier = modifier.fillMaxSize()) {
-            EmptyPlaylists()
+            EmptyPlaylists(
+                onCreate = { state.openPlaylistEditor() },
+                onImport = { state.pickSharedPlaylist() },
+            )
         }
         return
     }
@@ -90,8 +127,8 @@ fun PlaylistsPage(
     ) {
         items(playlists, key = { it.id }) { playlist ->
             PlaylistRow(
-                name = playlist.name,
-                count = playlist.trackIds.size,
+                playlist = playlist,
+                coverUrl = covers[playlist.id],
                 preview = previews[playlist.id].orEmpty(),
                 onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
                 onRename = { state.openPlaylistEditor(playlist) },
@@ -102,10 +139,42 @@ fun PlaylistsPage(
     }
 }
 
+/** 歌单页顶栏的更多菜单：导入与导出分享文件。 */
+@Composable
+fun PlaylistsMoreMenu(
+    hasPlaylists: Boolean,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(onClick = { menuOpen = true }) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "更多",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("导入歌单") },
+                onClick = { menuOpen = false; onImport() },
+            )
+            DropdownMenuItem(
+                text = { Text("导出歌单") },
+                enabled = hasPlaylists,
+                onClick = { menuOpen = false; onExport() },
+            )
+        }
+    }
+}
+
 @Composable
 private fun PlaylistRow(
-    name: String,
-    count: Int,
+    playlist: Playlist,
+    coverUrl: String?,
     preview: String,
     onClick: () -> Unit,
     onRename: () -> Unit,
@@ -114,6 +183,14 @@ private fun PlaylistRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
+    val count = playlist.trackIds.size
+    val createdLabel = if (playlist.createdAtMs > 0L) formatDate(playlist.createdAtMs) else null
+    val subtitle = buildString {
+        append("$count 首")
+        if (playlist.pendingMetadata) append(" · 待获取元数据")
+        if (createdLabel != null) append(" · 创建于 $createdLabel")
+    }
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
@@ -121,40 +198,45 @@ private fun PlaylistRow(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .then(Modifier),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlaylistPlay,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
+            CoverArt(
+                url = coverUrl,
+                modifier = Modifier.size(60.dp),
+                cornerRadius = FollowRadius.large,
+            )
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = playlist.name,
+                    style = FollowTypeEmphasized.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (preview.isBlank()) "$count 首" else "$count 首 · $preview",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (playlist.pendingMetadata) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (preview.isNotBlank()) {
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             Box {
@@ -167,7 +249,7 @@ private fun PlaylistRow(
                 }
 
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("编辑信息") }, onClick = { menuOpen = false; onRename() })
                     DropdownMenuItem(text = { Text("删除歌单") }, onClick = { menuOpen = false; onDelete() })
                 }
             }
@@ -176,7 +258,10 @@ private fun PlaylistRow(
 }
 
 @Composable
-private fun EmptyPlaylists() {
+private fun EmptyPlaylists(
+    onCreate: () -> Unit,
+    onImport: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -198,16 +283,147 @@ private fun EmptyPlaylists() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "新建一个歌单，然后在曲库里用「加入歌单」把歌放进来。",
+            text = "新建一个歌单把曲子收进来，或导入别人分享的歌单文件。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(onClick = onCreate) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("新建歌单")
+            }
+            OutlinedButton(onClick = onImport) {
+                Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("导入歌单")
+            }
+        }
     }
 }
 
-/** 歌单详情：顺序播放整张列表，支持单曲移出。 */
+/**
+ * 导出选择面板：勾选要分享的歌单后合成一份 JSON。
+ *
+ * 分享文件里只有歌单名、简介与每首歌的标题、作者、专辑，界面在此明示，
+ * 避免用户误以为会带音频或收听统计。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaylistExportSheet(state: FollowAppState) {
+    val dialog = state.playlistExport
+    if (!dialog.visible) return
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val playlists = state.playlists()
+    val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
+    val window = LocalWindowSize.current
+
+    ModalBottomSheet(
+        onDismissRequest = { state.closePlaylistExport() },
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = "导出歌单",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "只带歌单名、简介与每首歌的标题、作者、专辑，不含播放链接与收听统计。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = window.sheetListMaxHeight),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(playlists, key = { it.id }) { playlist ->
+                    val checked = playlist.id in dialog.selectedIds
+                    Surface(
+                        onClick = { state.togglePlaylistExport(playlist.id) },
+                        shape = RoundedCornerShape(FollowRadius.medium),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { state.togglePlaylistExport(playlist.id) },
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            CoverArt(
+                                url = playlistCoverOf(playlist, tracksById),
+                                modifier = Modifier.size(36.dp),
+                                cornerRadius = FollowRadius.small,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = playlist.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${playlist.trackIds.size} 首",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { state.closePlaylistExport() }) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = { state.confirmPlaylistExport() },
+                    enabled = dialog.selectedIds.isNotEmpty(),
+                ) {
+                    Text("导出并分享")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 歌单详情：头部是封面与信息区，下面是曲目列表。
+ *
+ * 封面默认取歌单里第一首带封面的曲目，点封面可从歌单内曲目的封面里另选一张；
+ * 没有音频源的占位曲目（分享导入留下的空站位）只显示标题、作者与专辑，
+ * 点开走通用操作面板提示自行准备音频，不在应用内提供来源。
+ */
 @Composable
 fun PlaylistDetailScreen(
     state: FollowAppState,
@@ -227,78 +443,431 @@ fun PlaylistDetailScreen(
         val byId = state.library.tracks.associateBy { it.id }
         playlist.trackIds.mapNotNull { byId[it] }
     }
+    val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
+    val coverUrl = remember(playlist, tracksById) { playlistCoverOf(playlist, tracksById) }
+    val playableTracks = tracks.filterNot { it.pendingSource }
+    val pendingCount = tracks.size - playableTracks.size
+
+    val clipboard = LocalClipboardManager.current
+    var selectedPlaceholder by remember { mutableStateOf<Track?>(null) }
+    var coverPickerOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        // 顶栏只放返回与更多：返回箭头显式跟主题，避免落在默认的纯黑上。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 20.dp, top = 8.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { state.back() }) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowBack,
                     contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = playlist.name,
-                    style = FollowTypeEmphasized.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${tracks.size} 首",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (tracks.isNotEmpty()) {
-                FilledTonalButton(onClick = { state.playPlaylist(playlist) }) {
+            Spacer(Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "更多",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("播放")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("编辑信息") },
+                        onClick = { menuOpen = false; state.openPlaylistEditor(playlist) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除歌单") },
+                        onClick = { menuOpen = false; state.deletePlaylist(playlist) },
+                    )
                 }
             }
         }
 
-        if (tracks.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "歌单里还没有歌",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            return@Column
-        }
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 12.dp,
+                top = 4.dp,
                 bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(tracks, key = { it.id }) { track ->
-                PlaylistTrackRow(
-                    track = track,
-                    onPlay = { state.play(track) },
-                    onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
-                    modifier = Modifier.animateItem(),
+            item(key = "header") {
+                PlaylistHeader(
+                    playlist = playlist,
+                    trackCount = tracks.size,
+                    pendingCount = pendingCount,
+                    coverUrl = coverUrl,
+                    metadataBusy = state.playlistMetadataBusy == playlist.id,
+                    metadataEnabled = state.playlistMetadataBusy == null,
+                    hasPlayable = playableTracks.isNotEmpty(),
+                    onPickCover = { coverPickerOpen = true },
+                    onResolveMetadata = { state.resolvePlaylistMetadata(playlist.id) },
+                    onPlay = { state.playPlaylist(playlist) },
+                )
+            }
+
+            if (tracks.isEmpty()) {
+                item(key = "empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "歌单里还没有歌",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            } else {
+                items(tracks, key = { it.id }) { track ->
+                    if (track.pendingSource) {
+                        PlaceholderTrackRow(
+                            track = track,
+                            pendingMetadata = playlist.pendingMetadata,
+                            onOpen = { selectedPlaceholder = track },
+                            onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    } else {
+                        PlaylistTrackRow(
+                            track = track,
+                            onPlay = { state.playFromPlaylist(playlist, track) },
+                            onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (coverPickerOpen) {
+        PlaylistCoverSheet(
+            playlist = playlist,
+            tracks = tracks,
+            onSelect = { cover ->
+                state.setPlaylistCover(playlist.id, cover)
+                coverPickerOpen = false
+            },
+            onDismiss = { coverPickerOpen = false },
+        )
+    }
+
+    selectedPlaceholder?.let { track ->
+        val subtitle = listOf(track.displayArtist, track.album)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .ifBlank { "未知作者" }
+        val searchKeyword = listOf(track.title, track.displayArtist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        val copyText = listOf(track.title, track.displayArtist, track.album)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+
+        MediaActionSheet(
+            title = track.title,
+            subtitle = subtitle,
+            coverUrl = track.coverUrl,
+            badge = if (playlist.pendingMetadata) {
+                "先点「获取元数据」补全信息，再到哔哩哔哩自行准备音频"
+            } else {
+                "本机没有音频源，请自行准备后在曲库导入链接"
+            },
+            actions = listOf(
+                MediaSheetAction(
+                    label = "在哔哩哔哩上搜索",
+                    icon = Icons.Rounded.OpenInNew,
+                    onClick = {
+                        openBilibiliSearch(searchKeyword)
+                        selectedPlaceholder = null
+                    },
+                ),
+                MediaSheetAction(
+                    label = "复制歌曲信息",
+                    icon = Icons.Rounded.ContentCopy,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(copyText))
+                        state.showNotice("已复制歌曲信息")
+                        selectedPlaceholder = null
+                    },
+                ),
+            ),
+            onDismiss = { selectedPlaceholder = null },
+        )
+    }
+}
+
+/** 歌单详情头部：封面、名称、简介、指标与操作按钮。 */
+@Composable
+private fun PlaylistHeader(
+    playlist: Playlist,
+    trackCount: Int,
+    pendingCount: Int,
+    coverUrl: String?,
+    metadataBusy: Boolean,
+    metadataEnabled: Boolean,
+    hasPlayable: Boolean,
+    onPickCover: () -> Unit,
+    onResolveMetadata: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            onClick = onPickCover,
+            shape = RoundedCornerShape(FollowRadius.extraLarge),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.size(168.dp),
+        ) {
+            Box {
+                CoverArt(
+                    url = coverUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = FollowRadius.extraLarge,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "更换封面",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(7.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Text(
+            text = playlist.name,
+            style = FollowTypeEmphasized.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (playlist.description.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = playlist.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+
+        if (playlist.createdAtMs > 0L) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "创建于 ${formatDate(playlist.createdAtMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        InfoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                MetricCell(
+                    value = "$trackCount 首",
+                    label = if (pendingCount > 0) "曲目 · 待补音频源 $pendingCount 首" else "曲目",
+                    modifier = Modifier.weight(1f),
+                )
+                MetricCell(
+                    value = formatListenDuration(playlist.listenedMs),
+                    label = "歌单收听时长",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        when {
+            playlist.pendingMetadata -> FilledTonalButton(
+                onClick = onResolveMetadata,
+                enabled = metadataEnabled,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (metadataBusy) "获取中…" else "获取元数据")
+            }
+
+            hasPlayable -> FilledTonalButton(onClick = onPlay) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("播放")
+            }
+        }
+    }
+}
+
+/** 封面选择面板：从歌单内已有曲目的封面里挑一张，或改回自动。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistCoverSheet(
+    playlist: Playlist,
+    tracks: List<Track>,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val window = LocalWindowSize.current
+    val candidates = remember(tracks) { tracks.filter { !it.coverUrl.isNullOrBlank() } }
+    val autoCover = remember(tracks) { tracks.firstNotNullOfOrNull { it.coverUrl?.takeIf { url -> url.isNotBlank() } } }
+    val selectedCover = playlist.coverUrl
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = window.sheetMaxWidth)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = "歌单封面",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "不指定时取歌单里第一首带封面的曲目。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp, max = window.sheetListMaxHeight),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item(key = "auto") {
+                    CoverOptionRow(
+                        title = "自动（第一首曲目）",
+                        coverUrl = autoCover,
+                        selected = selectedCover.isNullOrBlank(),
+                        onClick = { onSelect(null) },
+                    )
+                }
+                if (candidates.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            text = "歌单里还没有带封面的曲目，导入链接补齐后这里会自动取用。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                } else {
+                    items(candidates, key = { "track-${it.id}" }) { track ->
+                        CoverOptionRow(
+                            title = track.title,
+                            coverUrl = track.coverUrl,
+                            selected = selectedCover != null && selectedCover == track.coverUrl,
+                            onClick = { track.coverUrl?.let(onSelect) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverOptionRow(
+    title: String,
+    coverUrl: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(FollowRadius.medium),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(
+                url = coverUrl,
+                modifier = Modifier.size(44.dp),
+                cornerRadius = FollowRadius.small,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "当前封面",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -308,7 +877,7 @@ fun PlaylistDetailScreen(
 /** 歌单详情里的一行，与曲库行同形但不带菜单。 */
 @Composable
 private fun PlaylistTrackRow(
-    track: dev.follow.music.core.Track,
+    track: Track,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
@@ -356,27 +925,102 @@ private fun PlaylistTrackRow(
     }
 }
 
-/** 新建 / 重命名歌单对话框。 */
+/** 占位曲目的一行：只显示标题、作者与专辑，并按歌单阶段提示下一步做什么。 */
+@Composable
+private fun PlaceholderTrackRow(
+    track: Track,
+    pendingMetadata: Boolean,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(FollowRadius.largeIncreased),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 占位用空封面位，与正式行保持同样的左边界。
+            CoverArt(
+                url = null,
+                modifier = Modifier.size(52.dp),
+                cornerRadius = FollowRadius.medium,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = listOf(track.displayArtist, track.album)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { "未知作者" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (pendingMetadata) "需要获取元数据" else "需要音频源 · 点按自行准备",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+            IconButton(onClick = onRemove) {
+                Icon(
+                    imageVector = Icons.Rounded.RemoveCircleOutline,
+                    contentDescription = "移出歌单",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 新建 / 编辑歌单对话框；编辑既有歌单时一并改简介。 */
 @Composable
 fun PlaylistNameDialog(
     dialog: PlaylistDialogState,
     onNameChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!dialog.visible || dialog.pickerTrackId != null) return
 
+    val editing = dialog.playlistId != null
+
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (dialog.playlistId == null) "新建歌单" else "重命名歌单") },
+        title = { Text(if (editing) "编辑歌单" else "新建歌单") },
         text = {
             Column {
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = dialog.name,
                     onValueChange = onNameChange,
                     singleLine = true,
                     placeholder = { Text("歌单名") },
                 )
+                if (editing) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = dialog.description,
+                        onValueChange = onDescriptionChange,
+                        minLines = 2,
+                        maxLines = 4,
+                        placeholder = { Text("简介（可留空）") },
+                    )
+                }
                 dialog.message?.let { message ->
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -388,10 +1032,10 @@ fun PlaylistNameDialog(
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onConfirm) { Text("保存") }
+            TextButton(onClick = onConfirm) { Text("保存") }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
 }

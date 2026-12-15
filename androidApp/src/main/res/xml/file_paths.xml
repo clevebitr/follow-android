@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 歌单分享文件写进缓存目录的 share/，与 SharedPlaylistFiles.android.kt 的 SHARE_DIR 一致。 -->
+    <cache-path
+        name="share"
+        path="share/" />
+</paths>

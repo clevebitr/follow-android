@@ -144,8 +144,15 @@ fun LibraryScreen(
                         onToggle = { state.toggleLibraryGrid() },
                     )
 
-                    LibraryPage.Playlists -> IconButton(onClick = { state.openPlaylistEditor() }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                    LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { state.openPlaylistEditor() }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                        }
+                        PlaylistsMoreMenu(
+                            hasPlaylists = state.playlists().isNotEmpty(),
+                            onImport = { state.pickSharedPlaylist() },
+                            onExport = { state.openPlaylistExport() },
+                        )
                     }
                 }
             },
@@ -211,7 +218,10 @@ private fun TracksPage(
 ) {
     val clipboard = LocalClipboardManager.current
     val importState = state.importState
-    val tracks = state.library.tracks
+    // 分享导入的占位曲目只在所属歌单里出现，曲目页不拿它充数。
+    val tracks = remember(state.library.tracks) {
+        state.library.tracks.filterNot { it.pendingSource }
+    }
     val batch = state.batch
     val window = LocalWindowSize.current
 
