@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.LoudnessMath
 import dev.follow.music.core.LoudnessRecord
+import dev.follow.music.core.MusicRhythm
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
@@ -32,9 +33,14 @@ import kotlin.math.roundToInt
 internal class LoudnessNormalizerProcessor(
     private val settings: () -> AudioProcessingSettings,
     private val onMeasured: (trackId: String, record: LoudnessRecord) -> Unit,
+    publishesRhythm: Boolean = true,
 ) : BaseAudioProcessor() {
 
     private val lock = Any()
+    private val rhythmLock = Any()
+    private val rhythmAnalyzer = AudioRhythmAnalyzer()
+    @Volatile
+    private var publishesRhythm: Boolean = publishesRhythm
     private var boundTrackId: String? = null
     private var cachedRecord: LoudnessRecord? = null
     private var expectedDurationMs: Long = 0L
@@ -54,6 +60,7 @@ internal class LoudnessNormalizerProcessor(
     private var limiterGain: Float = 1f
     private var framePeaks = FloatArray(0)
     private var limiterEnvelope = FloatArray(0)
+    private var rhythmActive = false
 
     /** 换曲：结算上一首的测定记录，并切到新曲目的绑定与缓存记录。 */
     fun startTrack(trackId: String?, cached: LoudnessRecord?) {
@@ -89,6 +96,16 @@ internal class LoudnessNormalizerProcessor(
         synchronized(lock) { expectedDurationMs = durationMs }
     }
 
+    /** 只有当前活跃播放器才发布律动快照，避免交叉淡化时两个处理器互相覆盖。 */
+    fun setPublishesRhythm(enabled: Boolean) {
+        publishesRhythm = enabled
+    }
+
+    /** 暂停或结束时把律动快照清零并重置分析清洗状态。 */
+    fun resetRhythm() {
+        synchronized(rhythmLock) { rhythmAnalyzer.reset() }
+    }
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -97,6 +114,9 @@ internal class LoudnessNormalizerProcessor(
         }
         statsSampleRate = inputAudioFormat.sampleRate
         statsChannelCount = inputAudioFormat.channelCount
+        synchronized(rhythmLock) {
+            rhythmAnalyzer.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        }
         return inputAudioFormat
     }
 
@@ -120,7 +140,25 @@ internal class LoudnessNormalizerProcessor(
             else -> 0
         }
         val frameSize = format.channelCount * bytesPerSample
-        if (!setting.normalizeEnabled || config.trackId == null || frameSize <= 0 || inputSize < frameSize) {
+        val aligned = frameSize > 0 && inputSize >= frameSize
+        if (publishesRhythm && MusicRhythm.enabled && aligned) {
+            val rhythmFrames = inputSize / frameSize
+            synchronized(rhythmLock) {
+                if (!rhythmActive) {
+                    // 刚开声或从暂停/关闭恢复：清掉旧包络，避免上一次的高响度残留冲一下。
+                    rhythmAnalyzer.reset()
+                    rhythmActive = true
+                }
+                if (format.encoding == C.ENCODING_PCM_16BIT) {
+                    rhythmAnalyzer.feedPcm16(inputBuffer, rhythmFrames, format.channelCount)
+                } else {
+                    rhythmAnalyzer.feedFloat(inputBuffer, rhythmFrames, format.channelCount)
+                }
+            }
+        } else {
+            rhythmActive = false
+        }
+        if (!setting.normalizeEnabled || config.trackId == null || !aligned) {
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
             return

@@ -30,6 +30,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.follow.music.core.LoudnessMath
 import dev.follow.music.core.LoudnessRecord
+import dev.follow.music.core.MusicRhythm
+import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioProcessingRuntime
 import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.LoudnessStore
@@ -112,7 +114,11 @@ class FollowPlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady && crossfadePhase != CrossfadePhase.Idle) cancelCrossfade()
+            if (!playWhenReady) {
+                MusicRhythm.silence()
+                processor?.resetRhythm()
+                if (crossfadePhase != CrossfadePhase.Idle) cancelCrossfade()
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -138,6 +144,8 @@ class FollowPlaybackService : MediaSessionService() {
             if (playbackState == Player.STATE_ENDED) {
                 processor?.finishTrack()
                 boundActiveTrackId = null
+                MusicRhythm.silence()
+                processor?.resetRhythm()
             }
         }
 
@@ -152,6 +160,8 @@ class FollowPlaybackService : MediaSessionService() {
         super.onCreate()
         AppContextHolder.init(this)
         AudioProcessingRuntime.initialize { AudioSettingsStore.load() }
+        // 界面尚未创建时也要知道律动背景是否开启；否则关闭了还会白跑分析。
+        MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
         loudnessRecords.putAll(LoudnessStore.load())
 
         // 渠道先由本服务建好，媒体通知沿用同一个 id，就有了中文名与静音设置。
@@ -168,7 +178,7 @@ class FollowPlaybackService : MediaSessionService() {
                 .setUserAgent(FOLLOW_USER_AGENT),
         )
 
-        val (exoPlayer, exoProcessor) = createPlayer(handleAudioFocus = true)
+        val (exoPlayer, exoProcessor) = createPlayer(handleAudioFocus = true, publishesRhythm = true)
         player = exoPlayer
         processor = exoProcessor
         exoPlayer.addListener(playerListener)
@@ -204,6 +214,7 @@ class FollowPlaybackService : MediaSessionService() {
         session = null
         player?.release()
         player = null
+        MusicRhythm.silence()
         serviceScope.cancel()
         // ioScope 不立刻取消：finishTrack 触发的缓存写入要能跑完，
         // 否则退出服务前的最后一首响度会丢。
@@ -211,10 +222,14 @@ class FollowPlaybackService : MediaSessionService() {
     }
 
     /** 用统一的数据源、音频属性与响度处理器创建播放器。 */
-    private fun createPlayer(handleAudioFocus: Boolean): Pair<ExoPlayer, LoudnessNormalizerProcessor> {
+    private fun createPlayer(
+        handleAudioFocus: Boolean,
+        publishesRhythm: Boolean,
+    ): Pair<ExoPlayer, LoudnessNormalizerProcessor> {
         val exoProcessor = LoudnessNormalizerProcessor(
             settings = { AudioProcessingRuntime.settings },
             onMeasured = ::onRecordMeasured,
+            publishesRhythm = publishesRhythm,
         )
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -303,7 +318,7 @@ class FollowPlaybackService : MediaSessionService() {
         val nextItem = runCatching { active.getMediaItemAt(nextIndex) }.getOrNull() ?: return
         val nextId = nextItem.mediaId
 
-        val (secondary, secondaryProc) = createPlayer(handleAudioFocus = false)
+        val (secondary, secondaryProc) = createPlayer(handleAudioFocus = false, publishesRhythm = false)
         secondary.repeatMode = active.repeatMode
         secondary.shuffleModeEnabled = active.shuffleModeEnabled
         secondary.setMediaItem(nextItem)
@@ -412,6 +427,8 @@ class FollowPlaybackService : MediaSessionService() {
         oldPlayer.volume = 0f
         nextPlayer.volume = 1f
         oldPlayer.removeListener(playerListener)
+        oldProcessor?.setPublishesRhythm(false)
+        nextProcessor.setPublishesRhythm(true)
 
         player = nextPlayer
         processor = nextProcessor
@@ -435,10 +452,12 @@ class FollowPlaybackService : MediaSessionService() {
         crossfadeDurationMs = 0L
         crossfadeSourceIndex = C.INDEX_UNSET
         if (secondary != null) {
+            secondaryProc?.setPublishesRhythm(false)
             secondaryProc?.finishTrack()
             runCatching { secondary.release() }
         }
         player?.volume = 1f
+        processor?.setPublishesRhythm(true)
     }
 
     private fun buildMediaNotificationProvider(): DefaultMediaNotificationProvider {

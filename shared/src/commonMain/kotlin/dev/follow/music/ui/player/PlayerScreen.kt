@@ -305,6 +305,8 @@ fun PlayerScreen(
                         Playback.controller.seekTo((durationMs * scrubFraction).toLong())
                     },
                     onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
+                    rhythmEnabled = state.appearance.panelRhythmEnabled,
+                    rhythmIntensity = state.appearance.panelRhythmStrength,
                 )
             }
         }
@@ -708,17 +710,31 @@ private fun Controls(
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
     onOpenQueue: () -> Unit,
+    rhythmEnabled: Boolean,
+    rhythmIntensity: Float,
 ) {
+    val panelShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.74f),
+        shape = panelShape,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
         tonalElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (rhythmEnabled) {
+                ControlPanelStardustBackground(
+                    isPlaying = isPlaying,
+                    intensity = rhythmIntensity,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(panelShape),
+                )
+            }
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -869,6 +885,7 @@ private fun Controls(
             }
         }
     }
+}
 }
 
 @Composable

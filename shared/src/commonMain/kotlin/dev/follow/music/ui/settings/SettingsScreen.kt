@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
@@ -104,6 +105,7 @@ private val SettingsHelp = HelpContent(
         "「清空曲库与歌单」只删应用内的数据，不影响哔哩哔哩上的内容。",
         "音量均衡实时按目标响度调整，整首播完后记住响度，下次直接按固定增益处理。",
         "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
+        "控制面板律动背景的粒子颜色取自封面，亮度与扩散随播放音频的响度与低频变化；关闭后不再绘制也不再分析。",
         "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
     ),
 )
@@ -161,6 +163,9 @@ fun SettingsScreen(
                     onSelectSource = { state.selectColorSource(it) },
                     onSelectPreset = { state.selectPreset(it) },
                     onSelectBackdrop = { state.selectBackdrop(it) },
+                    onSetPanelRhythmEnabled = { state.setPanelRhythmEnabled(it) },
+                    onPreviewAppearance = { state.previewAppearance(it) },
+                    onCommitAppearance = { state.commitAppearance() },
                 )
             }
 
@@ -669,7 +674,7 @@ private fun formatBytes(bytes: Long): String = when {
  * 外观分组。
  *
  * 明暗模式三选一；配色来源三选一，预制方案各占一条标准条目、色点放图标位；
- * 背景样式两档互斥。所有选项都是同一套标准条目，分隔线才对齐得上。
+ * 背景样式两档互斥；最后是控制面板星尘律动背景的开关与强度。
  */
 @Composable
 private fun AppearanceGroup(
@@ -678,6 +683,9 @@ private fun AppearanceGroup(
     onSelectSource: (ColorSource) -> Unit,
     onSelectPreset: (PresetPalette) -> Unit,
     onSelectBackdrop: (BackdropStyle) -> Unit,
+    onSetPanelRhythmEnabled: (Boolean) -> Unit,
+    onPreviewAppearance: (AppearanceSettings) -> Unit,
+    onCommitAppearance: () -> Unit,
 ) {
     ListSection("外观") {
         ThemeMode.entries.forEach { mode ->
@@ -725,14 +733,46 @@ private fun AppearanceGroup(
             )
         }
 
-        BackdropStyle.entries.forEachIndexed { index, style ->
+        BackdropStyle.entries.forEach { style ->
             ListSectionItem(
                 title = style.label,
                 detail = style.detail,
                 icon = Icons.Rounded.BlurOn,
-                divider = index < BackdropStyle.entries.lastIndex,
+                divider = true,
                 trailing = { SelectedMark(selected = appearance.backdrop == style) },
                 onClick = { onSelectBackdrop(style) },
+            )
+        }
+
+        ListSectionItem(
+            title = "控制面板律动",
+            detail = "播放页控制面板的星尘粒子背景跟随音乐律动，颜色取自封面",
+            icon = Icons.Rounded.AutoAwesome,
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = appearance.panelRhythmEnabled,
+                    onCheckedChange = onSetPanelRhythmEnabled,
+                )
+            },
+            onClick = { onSetPanelRhythmEnabled(!appearance.panelRhythmEnabled) },
+        )
+        ListSectionContent {
+            AudioSliderRow(
+                label = "律动强度",
+                valueText = when {
+                    appearance.panelRhythmStrength < 0.35f -> "轻"
+                    appearance.panelRhythmStrength < 0.75f -> "标准"
+                    else -> "强"
+                },
+                value = appearance.panelRhythmStrength,
+                range = 0f..1f,
+                steps = 2,
+                enabled = appearance.panelRhythmEnabled,
+                onChange = { value ->
+                    onPreviewAppearance(appearance.copy(panelRhythmIntensity = value))
+                },
+                onChangeFinished = onCommitAppearance,
             )
         }
     }

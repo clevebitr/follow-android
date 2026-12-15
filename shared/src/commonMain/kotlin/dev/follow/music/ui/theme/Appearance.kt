@@ -78,15 +78,23 @@ enum class BackdropStyle(val label: String, val detail: String) {
     }
 }
 
-/** 外观设置：明暗模式、配色来源、预制方案与背景样式。 */
+/** 外观设置：明暗模式、配色来源、预制方案、背景样式与控制面板律动。 */
 @Serializable
 data class AppearanceSettings(
     val themeMode: ThemeMode = ThemeMode.Default,
     val colorSource: ColorSource = ColorSource.Default,
     val preset: PresetPalette = PresetPalette.Default,
     val backdrop: BackdropStyle = BackdropStyle.Default,
+    /** 播放页控制面板的星尘粒子背景是否跟随音乐律动。 */
+    val panelRhythmEnabled: Boolean = true,
+    /** 律动强度（0..1）：映射到粒子亮度、扩散幅度与尺寸。 */
+    val panelRhythmIntensity: Float = 0.5f,
 ) {
     /** 当前该用哪个种子色；只有预制模式读它。 */
     val presetSeed: androidx.compose.ui.graphics.Color
         get() = androidx.compose.ui.graphics.Color(preset.seedArgb)
+
+    /** 律动强度夹到 0..1。 */
+    val panelRhythmStrength: Float
+        get() = panelRhythmIntensity.coerceIn(0f, 1f)
 }

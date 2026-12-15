@@ -23,6 +23,7 @@ import dev.follow.music.core.withParsedArtists
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.FloatingLyricsStyle
 import dev.follow.music.core.AudioProcessingSettings
+import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioProcessingRuntime
 import dev.follow.music.data.AudioSettingsStore
@@ -336,6 +337,7 @@ class FollowAppState(
     init {
         // 后台播放服务可能先于界面启动，设置要在状态中枢创建时就推给运行时。
         AudioProcessingRuntime.update(audioSettings)
+        MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
@@ -717,6 +719,21 @@ class FollowAppState(
         updateAppearance(appearance.copy(themeMode = mode))
     }
 
+    /** 拖动外观类滑杆时只改内存，松手才写盘。 */
+    fun previewAppearance(settings: AppearanceSettings) {
+        if (appearance == settings) return
+        appearance = settings
+        syncPanelRhythm(settings)
+    }
+
+    fun commitAppearance() {
+        AppearanceStore.save(appearance)
+    }
+
+    fun setPanelRhythmEnabled(enabled: Boolean) {
+        updateAppearance(appearance.copy(panelRhythmEnabled = enabled))
+    }
+
     fun selectColorSource(source: ColorSource) {
         if (appearance.colorSource == source) return
         updateAppearance(appearance.copy(colorSource = source))
@@ -787,7 +804,14 @@ class FollowAppState(
 
     private fun updateAppearance(settings: AppearanceSettings) {
         appearance = settings
+        syncPanelRhythm(settings)
         AppearanceStore.save(settings)
+    }
+
+    /** 面板律动关掉时同时停掉音频侧的律动分析，避免白算。 */
+    private fun syncPanelRhythm(settings: AppearanceSettings) {
+        MusicRhythm.enabled = settings.panelRhythmEnabled
+        if (!settings.panelRhythmEnabled) MusicRhythm.silence()
     }
 
     // ---------------------------------------------------------------- 歌手资料
