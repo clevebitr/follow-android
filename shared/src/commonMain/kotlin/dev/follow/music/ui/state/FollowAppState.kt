@@ -389,8 +389,22 @@ class FollowAppState(
     var library by mutableStateOf(LibraryStore.load())
         private set
 
-    var screen by mutableStateOf<Screen>(Screen.Library)
-        private set
+    private var lastTab: Screen = Screen.Library
+
+    private var screenState by mutableStateOf<Screen>(Screen.Library)
+
+    // 切页必须同步最近停留分区
+    // agents see: .agents/memories/codes/state-FollowAppState.md#播放页返回时的最近分区
+    /**
+     * 顶层页面；切到非播放页时统一在这里刷新 [lastTab]，
+     * 防止 `back()` 或删除歌单等直接跳页后留下过期的播放页返回目标。
+     */
+    var screen: Screen
+        get() = screenState
+        private set(value) {
+            if (value !is Screen.Player) lastTab = value
+            screenState = value
+        }
 
     /**
      * 用户刚选中的曲目：播放器实际切歌回调到达前，界面先按它展示封面与曲目信息，
@@ -401,8 +415,6 @@ class FollowAppState(
 
     /** 异步解析音轨的会话号：连续选歌时旧的解析结果不得启动播放。 */
     private var playRequestToken: Long = 0L
-
-    private var lastTab: Screen = Screen.Library
 
     var libraryPage by mutableStateOf(LibraryPage.Tracks)
         private set
@@ -1142,8 +1154,6 @@ class FollowAppState(
         // 空曲库时播放页没有可播内容；有曲目就放行，
         // 因为刚提交导入的那一刻播放快照还没跟上。
         if (target is Screen.Player && tracksWithSource().isEmpty()) return
-        // 歌单是曲库的子页面，从播放页回来时也应回到进入播放页之前的那一屏。
-        if (target !is Screen.Player) lastTab = target
         screen = target
     }
 

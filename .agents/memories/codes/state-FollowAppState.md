@@ -85,3 +85,13 @@
   正在写旧快照，`tryLock` 失败后把空库请求排到队尾覆盖，不能让旧快照在清空之后落盘。
 - 取词请求带 `lyricRequestToken`：切曲、手动选词与清空曲库后，旧协程的缓存/网络结果
   不得回写 `lyrics` 与 `lyricState`。
+
+
+# 播放页返回时的最近分区
+
+- `lastTab` 只能由 `screen` 的 setter 在目标非 `Screen.Player` 时同步更新。
+  以前只有 `navigateTo` 会记最近分区，而 `back()` 的歌单详情/悬浮歌词分支与
+  `deletePlaylist` 直接改 `screen`，绕过了 `lastTab`：
+  歌单详情 → 点歌进播放页 → 退出回歌单详情 → 返回曲库后，`lastTab` 仍停在旧歌单详情；
+  之后点胶囊进播放页，`MainShell` 的 `activeScreen` 和退出目标都会回到旧歌单详情。
+- 回归路径：歌单详情 → 播放页 → 返回歌单详情 → 返回曲库 → 点胶囊展开播放页 → 收起应回曲库。
