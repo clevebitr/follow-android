@@ -19,6 +19,7 @@ import androidx.core.app.ServiceCompat
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.LyricClock
+import dev.follow.music.core.Track
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.player.Playback
@@ -52,6 +53,15 @@ class FloatingLyricsService : Service() {
     private var visible = true
     private var fadeJob: Job? = null
     private var lyricsRequestTrackId: String? = null
+    private var lastPlayWhenReady: Boolean? = null
+
+    // 通知内容只在可见性、锁定、曲目或歌词状态变化时重建，
+    // 不跟着 120ms 的进度上报反复 notify。
+    private var notificationInitialized = false
+    private var notificationTrack: Track? = null
+    private var notificationHasLyrics = false
+    private var notificationVisible = false
+    private var notificationLocked = false
 
     private val keyguardReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -169,12 +179,17 @@ class FloatingLyricsService : Service() {
                     isPlaying = playback.playWhenReady,
                     nowMs = SystemClock.uptimeMillis(),
                 )
+                host.setPlaybackActive(playback.playWhenReady)
+                if (!playback.playWhenReady) host.onClockReported()
 
                 val track = state.currentTrack(playback)
                 ensureLyrics(track?.id)
                 host.setLyrics(state.lyrics?.lines.orEmpty())
 
-                applyPauseFade(playback)
+                if (lastPlayWhenReady != playback.playWhenReady) {
+                    lastPlayWhenReady = playback.playWhenReady
+                    applyPauseFade(playback)
+                }
                 notifyState()
             }
         }
@@ -219,7 +234,8 @@ class FloatingLyricsService : Service() {
     private fun refreshFromStore() {
         settings = FloatingLyricsStore.load()
         host.update(settings)
-        notifyState()
+        applyPauseFade(Playback.controller.state.value)
+        notifyState(force = true)
     }
 
     /**
@@ -275,7 +291,25 @@ class FloatingLyricsService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
     }
 
-    private fun notifyState() {
+    private fun notifyState(force: Boolean = false) {
+        val state = AppState.get()
+        val playback = Playback.controller.state.value
+        val track = state.currentTrack(playback)
+        val hasLyrics = state.lyrics != null
+        if (!force &&
+            notificationInitialized &&
+            notificationTrack === track &&
+            notificationHasLyrics == hasLyrics &&
+            notificationVisible == visible &&
+            notificationLocked == settings.locked
+        ) {
+            return
+        }
+        notificationInitialized = true
+        notificationTrack = track
+        notificationHasLyrics = hasLyrics
+        notificationVisible = visible
+        notificationLocked = settings.locked
         val manager = getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.notify(NOTIFICATION_ID, buildNotification()) }
     }

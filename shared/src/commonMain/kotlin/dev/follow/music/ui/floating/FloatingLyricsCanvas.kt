@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -61,7 +62,6 @@ import dev.follow.music.core.preExpandLeadMs
 import dev.follow.music.ui.lyrics.charProgressTimes
 import dev.follow.music.ui.lyrics.charSweep
 import dev.follow.music.ui.lyrics.lineProgress
-import dev.follow.music.ui.lyrics.sweepBands
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
@@ -95,6 +95,8 @@ fun FloatingLyricsCanvas(
     positionProvider: () -> Long,
     modifier: Modifier = Modifier,
     emptyText: String = "暂无歌词",
+    /** 播放时钟是否在推进：暂停时停掉逐帧时钟，只靠宿主事件触发重绘。 */
+    isPlaying: Boolean = true,
     /** 歌曲播放进度（0..1），沿胶囊边缘画一圈描边；null 表示不画。 */
     progressProvider: (() -> Float)? = null,
     /**
@@ -160,11 +162,24 @@ fun FloatingLyricsCanvas(
             }
         }
 
-        // 帧时钟：只被 drawBehind 读，因此每帧只重画。
+        // 帧时钟：只在内容真的变化时写一次，播放中逐帧刷新，暂停时停掉逐帧循环。
         val frameMs = remember { mutableLongStateOf(0L) }
-        LaunchedEffect(Unit) {
+        val latestPositionProvider = rememberUpdatedState(positionProvider)
+        val latestProgressProvider = rememberUpdatedState(progressProvider)
+        LaunchedEffect(isPlaying) {
+            if (!isPlaying) return@LaunchedEffect
+            var lastPosition = Long.MIN_VALUE
+            var lastProgressBits = 0
             while (true) {
-                withFrameNanos { nanos -> frameMs.longValue = nanos / 1_000_000L }
+                withFrameNanos { nanos ->
+                    val position = latestPositionProvider.value()
+                    val progressBits = latestProgressProvider.value?.invoke()?.toRawBits() ?: 0
+                    if (position != lastPosition || progressBits != lastProgressBits) {
+                        lastPosition = position
+                        lastProgressBits = progressBits
+                        frameMs.longValue = nanos / 1_000_000L
+                    }
+                }
             }
         }
 
@@ -198,6 +213,7 @@ fun FloatingLyricsCanvas(
         val fontSizePx = style.textSizeSp * densityValue
         val featherPx = FloatingLyricsMotion.SweepFeatherEm * fontSizePx
         val cornerRadiusPx = style.cornerRadiusDp * densityValue
+        val drawScratch = remember { FloatingDrawScratch() }
 
         val previousRow = switching.value
         // 快唱完时把下一句也算进**宽度**：扩发生在换行之前，新句落地时宽度已经够了。
@@ -358,9 +374,9 @@ fun FloatingLyricsCanvas(
                                     y = panelTop + paddingVerticalPx - eased * travel,
                                 ),
                                 textScale = 1f,
-                                fontSizePx = fontSizePx,
                                 featherPx = featherPx,
                                 liftWords = false,
+                                scratch = drawScratch,
                             )
                         }
 
@@ -374,10 +390,10 @@ fun FloatingLyricsCanvas(
                             ),
                             textScale = FloatingLyricsMotion.LineEnterScale +
                                 (1f - FloatingLyricsMotion.LineEnterScale) * eased,
-                            fontSizePx = fontSizePx,
                             featherPx = featherPx,
                             liftWords = true,
-                        )
+                            scratch = drawScratch,
+)
                     }
                 },
         )
@@ -430,10 +446,40 @@ private class FloatingLyricsRow(
     val index: Int,
     val result: TextLayoutResult,
     val line: LyricLine?,
+    val charTimes: FloatArray?,
+    val rowTops: List<Float>,
+    val rowBottoms: List<Float>,
+    val liftEm: Float,
+    val liftWords: List<FloatingLiftWord>,
 )
 
-/** 一个需要上浮的词：屏幕矩形与浮起的像素。[settled] 为真表示已经停在高处。 */
-private class WordLift(val rect: Rect, val dyPx: Float, val settled: Boolean)
+/** 一个需要上浮的词及其按视觉行拆开的字形矩形，均在行内局部坐标。 */
+private class FloatingLiftWord(
+    val startMs: Long,
+    val endMs: Long,
+    val segments: List<FloatingLiftSegment>,
+)
+
+/** 字形矩形与已落位时的上移矩形；后者在排版时算好，逐帧不再平移分配。 */
+private class FloatingLiftSegment(val rect: Rect, val liftedRect: Rect)
+
+/** 绘制阶段复用的词级上浮列表、路径与羽化画刷。 */
+private class FloatingDrawScratch {
+    val lifts = ArrayList<FloatingWordLift>(8)
+    var liftCount = 0
+    val maskPath = Path()
+    val fullPath = Path()
+    val clipPath = Path()
+    val settledPath = Path()
+}
+
+/** 当前帧该抬起的词：字形矩形、抬起高度与是否已落位。 */
+private class FloatingWordLift(
+    var rect: Rect,
+    var liftedRect: Rect,
+    var dyPx: Float,
+    var settled: Boolean,
+)
 
 /** 整篇歌词排版后的最大尺寸（含内边距）；窗口就按它定，播放期间不再改。 */
 private class DocumentSize(val width: Float, val height: Float)
@@ -503,7 +549,72 @@ private fun measureFloatingRow(
         overflow = TextOverflow.Clip,
         constraints = Constraints(maxWidth = innerMaxWidth),
     )
-    return FloatingLyricsRow(index = index, result = result, line = line)
+    val liftEm = FloatingLyricsMotion.WordLiftEm * style.textSizeSp * density
+    return FloatingLyricsRow(
+        index = index,
+        result = result,
+        line = line,
+        charTimes = line?.let { charProgressTimes(it) },
+        rowTops = List(result.lineCount) { result.getLineTop(it) },
+        rowBottoms = List(result.lineCount) { result.getLineBottom(it) },
+        liftEm = liftEm,
+        liftWords = buildFloatingLiftWords(line, result, liftEm),
+    )
+}
+
+/** 预先量出每个词的字形矩形；量宽只在排版变化时做一次，逐帧只算上浮高度。 */
+private fun buildFloatingLiftWords(
+    line: LyricLine?,
+    result: TextLayoutResult,
+    liftEm: Float,
+): List<FloatingLiftWord> {
+    if (line == null) return emptyList()
+    val words = line.words
+    if (words.size < 2) return emptyList()
+    if (line.text.isEmpty()) return emptyList()
+    if (line.endMs <= line.startMs) return emptyList()
+    if (liftEm < 0.01f) return emptyList()
+
+    val lifts = ArrayList<FloatingLiftWord>(words.size)
+    var charStart = 0
+    for (word in words) {
+        val charEnd = (charStart + word.text.length).coerceAtMost(line.text.length)
+        if (charEnd <= charStart) continue
+
+        val segments = ArrayList<FloatingLiftSegment>(1)
+        var index = charStart
+        while (index < charEnd) {
+            val visualRow = result.getLineForOffset(index)
+            var last = index
+            while (last + 1 < charEnd && result.getLineForOffset(last + 1) == visualRow) last++
+
+            val head = result.getBoundingBox(index)
+            val tail = result.getBoundingBox(last)
+            val rect = Rect(
+                left = min(head.left, tail.left),
+                top = min(head.top, tail.top),
+                right = max(head.right, tail.right),
+                bottom = max(head.bottom, tail.bottom),
+            )
+            if (rect.width > 0f && rect.height > 0f) {
+                segments += FloatingLiftSegment(
+                    rect = rect,
+                    liftedRect = Rect(
+                        left = rect.left,
+                        top = rect.top - liftEm,
+                        right = rect.right,
+                        bottom = rect.bottom - liftEm,
+                    ),
+                )
+            }
+            index = last + 1
+        }
+        if (segments.isNotEmpty()) {
+            lifts += FloatingLiftWord(word.startMs, word.endMs, segments)
+        }
+        charStart = charEnd
+    }
+    return lifts
 }
 
 private fun FloatingLyricsAlignment.toTextAlign(): TextAlign = when (this) {
@@ -549,24 +660,12 @@ private fun DrawScope.drawLyricRow(
     textColor: Color,
     topLeft: Offset,
     textScale: Float,
-    fontSizePx: Float,
     featherPx: Float,
     liftWords: Boolean,
+    scratch: FloatingDrawScratch,
 ) {
     val unsung = textColor.copy(alpha = textColor.alpha * FloatingLyricsTone.Unsung)
     val sung = textColor.copy(alpha = textColor.alpha * FloatingLyricsTone.Sung)
-
-    val content: DrawScope.() -> Unit = {
-        drawRowContent(
-            row = row,
-            position = position,
-            textColor = textColor,
-            unsung = unsung,
-            sung = sung,
-            topLeft = topLeft,
-            featherPx = featherPx,
-        )
-    }
 
     // 缩放绕行的下沿中点：行像从底部长出来，与参考项目一致。
     val pivot = Offset(
@@ -574,92 +673,118 @@ private fun DrawScope.drawLyricRow(
         y = topLeft.y + row.result.size.height,
     )
     scale(scaleX = textScale, scaleY = textScale, pivot = pivot) {
-        val lifts = if (liftWords) wordLifts(row, position, topLeft, fontSizePx) else emptyList()
-        if (lifts.isEmpty()) {
-            content()
-            return@scale
-        }
-
-        // 先把没抬起来的字画掉，再把抬起来的词各画一遍。
-        // 不这么做就会在原地留一份没上浮的字，看着像重影。
-        val lifted = Path()
-        lifts.forEach { lifted.addRect(it.rect) }
-        val mask = Path().apply { addRect(Rect(0f, 0f, size.width, size.height)) }
-        mask.op(mask, lifted, PathOperation.Difference)
-        clipPath(mask) { content() }
-
-        // 已经落位的词位移相同，并成一次裁剪与一次重画。
-        val settled = lifts.filter { it.settled }
-        if (settled.isNotEmpty()) {
-            val dy = settled.first().dyPx
-            val clip = Path()
-            settled.forEach { clip.addRect(it.rect.translate(0f, -dy)) }
-            clipPath(clip) {
-                translate(top = -dy) { content() }
+        translate(left = topLeft.x, top = topLeft.y) {
+            val drawContent: DrawScope.() -> Unit = {
+                drawRowContent(
+                    row = row,
+                    position = position,
+                    textColor = textColor,
+                    unsung = unsung,
+                    sung = sung,
+                    featherPx = featherPx,
+                    scratch = scratch,
+                )
             }
-        }
 
-        lifts.filterNot { it.settled }.forEach { lift ->
-            clipPath(Path().apply { addRect(lift.rect.translate(0f, -lift.dyPx)) }) {
-                translate(top = -lift.dyPx) { content() }
+            val liftCount = if (liftWords) {
+                fillFloatingLifts(row, position, scratch)
+            } else {
+                0
+            }
+            if (liftCount == 0) {
+                drawContent()
+                return@translate
+            }
+
+            // 先把没抬起来的字画掉，再把抬起来的词各画一遍。
+            // 不这么做就会在原地留一份没上浮的字，看着像重影。
+            val lifted = scratch.maskPath
+            lifted.reset()
+            for (index in 0 until liftCount) lifted.addRect(scratch.lifts[index].rect)
+            val mask = scratch.fullPath
+            mask.reset()
+            mask.addRect(
+                Rect(
+                    left = -topLeft.x,
+                    top = -topLeft.y,
+                    right = size.width - topLeft.x,
+                    bottom = size.height - topLeft.y,
+                ),
+            )
+            val clipped = scratch.clipPath
+            clipped.reset()
+            clipped.op(mask, lifted, PathOperation.Difference)
+            clipPath(clipped) { drawContent() }
+
+            // 已经落位的词位移相同，并成一次裁剪与一次重画。
+            var settledDy = Float.NaN
+            for (index in 0 until liftCount) {
+                val lift = scratch.lifts[index]
+                if (lift.settled) {
+                    settledDy = lift.dyPx
+                    break
+                }
+            }
+            if (!settledDy.isNaN()) {
+                val clip = scratch.settledPath
+                clip.reset()
+                for (index in 0 until liftCount) {
+                    val lift = scratch.lifts[index]
+                    if (lift.settled) clip.addRect(lift.liftedRect)
+                }
+                clipPath(clip) {
+                    translate(top = -settledDy) { drawContent() }
+                }
+            }
+
+            for (index in 0 until liftCount) {
+                val lift = scratch.lifts[index]
+                if (lift.settled) continue
+                clipRect(
+                    left = lift.rect.left,
+                    top = lift.rect.top - lift.dyPx,
+                    right = lift.rect.right,
+                    bottom = lift.rect.bottom - lift.dyPx,
+                ) {
+                    translate(top = -lift.dyPx) { drawContent() }
+                }
             }
         }
     }
 }
 
-/** 当前行里该抬起一截的词；没有词级时间轴或行时长无效时返回空。 */
-private fun wordLifts(
+/** 当前时刻该抬起一截的词；计算直接写入复用列表，避免逐帧分配对象。 */
+private fun fillFloatingLifts(
     row: FloatingLyricsRow,
     position: Long,
-    topLeft: Offset,
-    fontSizePx: Float,
-): List<WordLift> {
-    val line = row.line ?: return emptyList()
-    val words = line.words
-    if (words.size < 2) return emptyList()
-    if (line.text.isEmpty()) return emptyList()
-    if (line.endMs <= line.startMs) return emptyList()
+    scratch: FloatingDrawScratch,
+): Int {
+    scratch.liftCount = 0
+    val words = row.liftWords
+    if (words.isEmpty() || row.liftEm < 0.01f) return 0
 
-    val liftEm = FloatingLyricsMotion.WordLiftEm * fontSizePx
-    if (liftEm < 0.01f) return emptyList()
-
-    val result = row.result
-    var lifts: MutableList<WordLift>? = null
-    var charStart = 0
     for (word in words) {
-        val charEnd = (charStart + word.text.length).coerceAtMost(line.text.length)
-        if (charEnd <= charStart) continue
-
         val lift = FloatingLyricsMotion.wordLift((position - word.startMs).toFloat())
-        if (lift > FloatingLyricsMotion.WordLiftVisible) {
-            val settled = lift >= FloatingLyricsMotion.WordLiftSettled
-            val dy = if (settled) liftEm else liftEm * lift
-
-            // 一个词可能被折到两个视觉行上：按视觉行拆成几块，各自平移。
-            var index = charStart
-            while (index < charEnd) {
-                val visualRow = result.getLineForOffset(index)
-                var last = index
-                while (last + 1 < charEnd && result.getLineForOffset(last + 1) == visualRow) last++
-
-                val head = result.getBoundingBox(index)
-                val tail = result.getBoundingBox(last)
-                val rect = Rect(
-                    left = min(head.left, tail.left),
-                    top = min(head.top, tail.top),
-                    right = max(head.right, tail.right),
-                    bottom = max(head.bottom, tail.bottom),
+        if (lift <= FloatingLyricsMotion.WordLiftVisible) continue
+        val settled = lift >= FloatingLyricsMotion.WordLiftSettled
+        val dy = if (settled) row.liftEm else row.liftEm * lift
+        for (segment in word.segments) {
+            val index = scratch.liftCount
+            if (index < scratch.lifts.size) {
+                val entry = scratch.lifts[index]
+                entry.rect = segment.rect
+                entry.liftedRect = segment.liftedRect
+                entry.dyPx = dy
+                entry.settled = settled
+            } else {
+                scratch.lifts.add(
+                    FloatingWordLift(segment.rect, segment.liftedRect, dy, settled),
                 )
-                if (rect.width > 0f && rect.height > 0f) {
-                    if (lifts == null) lifts = ArrayList<WordLift>(2)
-                    lifts += WordLift(rect.translate(topLeft.x, topLeft.y), dy, settled)
-                }
-                index = last + 1
             }
+            scratch.liftCount = index + 1
         }
-        charStart = charEnd
     }
-    return lifts ?: emptyList()
+    return scratch.liftCount
 }
 
 /** 一行文字的底色与点亮层；上浮的词会被外层裁到自己的矩形里重画。 */
@@ -669,29 +794,29 @@ private fun DrawScope.drawRowContent(
     textColor: Color,
     unsung: Color,
     sung: Color,
-    topLeft: Offset,
     featherPx: Float,
+    scratch: FloatingDrawScratch,
 ) {
     val line = row.line
     if (line == null) {
         drawText(
             textLayoutResult = row.result,
             color = textColor.copy(alpha = textColor.alpha * FloatingLyricsTone.Empty),
-            topLeft = topLeft,
+            topLeft = Offset.Zero,
         )
         return
     }
 
-    drawText(textLayoutResult = row.result, color = unsung, topLeft = topLeft)
+    drawText(textLayoutResult = row.result, color = unsung, topLeft = Offset.Zero)
 
-    val times = charProgressTimes(line)
+    val times = row.charTimes
     if (times == null) {
         val lit = lineLightProgress(position, line)
         if (lit > 0f) {
             drawText(
                 textLayoutResult = row.result,
                 color = sung.copy(alpha = sung.alpha * lit),
-                topLeft = topLeft,
+                topLeft = Offset.Zero,
             )
         }
         return
@@ -700,7 +825,7 @@ private fun DrawScope.drawRowContent(
     val progress = lineProgress(position, line.startMs, line.endMs)
     if (progress == null) {
         // 行时长无效时无法推擦色：整行点亮，否则这一句会永远停在未唱色。
-        drawText(textLayoutResult = row.result, color = sung, topLeft = topLeft)
+        drawText(textLayoutResult = row.result, color = sung, topLeft = Offset.Zero)
         return
     }
     if (progress <= 0f) return
@@ -709,32 +834,30 @@ private fun DrawScope.drawRowContent(
     val charBox = row.result.getBoundingBox(sweep.charIndex)
     val rowIndex = row.result.getLineForOffset(sweep.charIndex)
     val right = charBox.left + charBox.width * sweep.fraction
-    val bands = sweepBands(
-        rowTops = List(row.result.lineCount) { row.result.getLineTop(it) },
-        rowBottoms = List(row.result.lineCount) { row.result.getLineBottom(it) },
-        rowIndex = rowIndex,
+    val width = row.result.size.width.toFloat()
+    val brush = sweepBrush(
+        right = right,
+        color = sung,
+        featherPx = featherPx,
+        widthPx = width,
     )
+    val lastRow = rowIndex.coerceIn(0, row.rowTops.lastIndex)
 
-    for (band in bands) {
+    for (index in 0..lastRow) {
         clipRect(
-            left = topLeft.x,
-            top = topLeft.y + band.topPx,
-            right = topLeft.x + row.result.size.width,
-            bottom = topLeft.y + band.bottomPx,
+            left = 0f,
+            top = row.rowTops[index],
+            right = width,
+            bottom = row.rowBottoms[index],
         ) {
-            if (band.fullRow) {
-                drawText(textLayoutResult = row.result, color = sung, topLeft = topLeft)
+            if (index < lastRow) {
+                drawText(textLayoutResult = row.result, color = sung, topLeft = Offset.Zero)
             } else {
-                clipRect(right = topLeft.x + right) {
+                clipRect(right = right) {
                     drawText(
                         textLayoutResult = row.result,
-                        brush = sweepBrush(
-                            right = right,
-                            color = sung,
-                            featherPx = featherPx,
-                            widthPx = row.result.size.width.toFloat(),
-                        ),
-                        topLeft = topLeft,
+                        brush = brush,
+                        topLeft = Offset.Zero,
                     )
                 }
             }

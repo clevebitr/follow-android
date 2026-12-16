@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,7 +74,13 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
 
     private val settings = mutableStateOf(FloatingLyricsSettings())
     private val lyrics = mutableStateOf<List<LyricLine>>(emptyList())
-    private val positionOf: () -> Long = { clockPosition() }
+    private val playbackActive = mutableStateOf(false)
+    private val clockTick = mutableLongStateOf(0L)
+    private val positionOf: () -> Long = {
+        // 读一下时钟信号：暂停时服务上报新位置就靠它让画布重绘。
+        clockTick.longValue
+        clockPosition()
+    }
 
     /** 锁图标此刻要不要画：平时隐藏，点一下浮层才浮出来。 */
     private val lockHint = mutableStateOf(FloatingLyricsLockHint.Hidden)
@@ -105,6 +112,10 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         val windowWidth = (widthPx + gutter).coerceAtLeast(1)
         val windowHeight = maxOf(heightPx, lockSize).coerceAtLeast(1)
 
+        // 文稿尺寸与锁定槽宽没变时无需重算屏幕度量与分数偏移；
+        // 画布每次换行重组都会回调这里，跳过可避免无谓的 WindowManager 查询。
+        if (layoutParams.width == windowWidth && layoutParams.height == windowHeight) return
+
         val (screenWidth, screenHeight) = screenSize()
         val offsets = floatingLyricsOffsets(
             placement = settings.value.placement,
@@ -113,13 +124,6 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
             windowWidthPx = windowWidth,
             windowHeightPx = windowHeight,
         )
-        if (layoutParams.width == windowWidth &&
-            layoutParams.height == windowHeight &&
-            layoutParams.x == offsets.x &&
-            layoutParams.y == offsets.y
-        ) {
-            return
-        }
 
         layoutParams.width = windowWidth
         layoutParams.height = windowHeight
@@ -177,6 +181,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                 }
                 FollowTheme(appearance = appearance) {
                     val density = LocalDensity.current
+                    val playing = playbackActive.value
                     val lockSize = FloatingLyricsLockMetrics.sizeFor(current.style.textSizeSp)
                     // 版心宽度按样式里的上限算；容器再宽一点，留给弹簧过冲。
                     val styleMaxWidth = ((screenWidthDp * current.style.maxWidthFraction).dp -
@@ -192,6 +197,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                                 style = current.style,
                                 positionProvider = positionOf,
                                 progressProvider = progressOf,
+                                isPlaying = playing,
                                 onWindowSizeRequested = ::onContentSize,
                                 maxContentWidthPx = maxContentWidthPx,
                             )
@@ -327,6 +333,16 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
     fun setLyrics(lines: List<LyricLine>) {
         if (lyrics.value === lines) return
         lyrics.value = lines
+    }
+
+    /** 时钟上报后推进一个信号，暂停时也能让重绘跟上外部跳转。 */
+    fun onClockReported() {
+        clockTick.longValue += 1L
+    }
+
+    /** 播放时钟是否在走；暂停时画布停掉逐帧循环，减少后台绘制开销。 */
+    fun setPlaybackActive(active: Boolean) {
+        if (playbackActive.value != active) playbackActive.value = active
     }
 
     fun setAlpha(alpha: Float) {
