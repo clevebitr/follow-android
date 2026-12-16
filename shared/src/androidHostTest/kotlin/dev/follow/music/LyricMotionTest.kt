@@ -6,6 +6,7 @@ import dev.follow.music.ui.lyrics.lyricScrollSpringSpec
 import dev.follow.music.ui.lyrics.solveSpring
 import dev.follow.music.ui.lyrics.solveSpringVelocity
 import dev.follow.music.ui.lyrics.staggerDelayMs
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -14,10 +15,10 @@ import kotlin.test.assertTrue
 class LyricMotionTest {
 
     @Test
-    fun 间奏与跳转用慢速回弹弹簧() {
+    fun 间奏与跳转用临界阻尼慢弹簧() {
         val slow = lyricScrollSpringSpec(isSeek = false, isInterlude = true, intervalMs = 500)
-        assertEquals(90f, slow.stiffness)
-        assertTrue(slow.dampingRatio < 1f, "慢速弹簧应略带回弹")
+        assertEquals(68f, slow.stiffness)
+        assertEquals(1f, slow.dampingRatio, 0.001f, "Seek 与间奏不回弹")
 
         val seek = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = 500)
         assertEquals(slow.stiffness, seek.stiffness)
@@ -29,16 +30,16 @@ class LyricMotionTest {
         val longGap = lyricScrollSpringSpec(isSeek = false, isInterlude = false, intervalMs = 800)
 
         assertTrue(shortGap.stiffness > longGap.stiffness)
-        assertEquals(1.1f, shortGap.dampingRatio, 0.01f)
-        assertEquals(1.1f, longGap.dampingRatio, 0.01f)
-        assertEquals(220f, shortGap.stiffness, 0.001f)
-        assertEquals(170f, longGap.stiffness, 0.001f)
+        assertEquals(1.06f, shortGap.dampingRatio, 0.01f)
+        assertEquals(1.06f, longGap.dampingRatio, 0.01f)
+        assertEquals(195f, shortGap.stiffness, 0.001f)
+        assertEquals(150f, longGap.stiffness, 0.001f)
     }
 
     @Test
     fun 没有上一行时退回慢速弹簧() {
         val spec = lyricScrollSpringSpec(isSeek = false, isInterlude = false, intervalMs = null)
-        assertEquals(90f, spec.stiffness)
+        assertEquals(68f, spec.stiffness)
     }
 
     @Test
@@ -168,6 +169,25 @@ class LyricSpringTest {
 
         assertTrue(maxPosition <= 3000f + 0.01f, "带速度的大跳转不能冲过目标")
         assertEquals(3000f, spring.position, 0.02f)
+    }
+
+    @Test
+    fun 最大速度限位限制大跳转每帧位移() {
+        val slow = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
+        val spring = LyricSpring(0f, slow)
+        val maxVelocity = 1200f
+        spring.setTargetPosition(900f, clampAtTarget = true, maxVelocity = maxVelocity)
+
+        var previous = spring.position
+        var maxStep = 0f
+        repeat(300) {
+            spring.update(1f / 60f)
+            maxStep = maxOf(maxStep, abs(spring.position - previous))
+            previous = spring.position
+        }
+
+        assertTrue(maxStep <= maxVelocity / 60f + 0.01f, "单帧位移不能超过速度限位")
+        assertEquals(900f, spring.position, 0.05f)
     }
 }
 

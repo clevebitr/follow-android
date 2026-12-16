@@ -24,8 +24,8 @@ internal val LyricScaleSpringSpec = LyricSpringSpec(
 /**
  * 纵向滚动弹簧策略。
  *
- * Seek 与间奏用较慢且略回弹的慢速参数；曲末用中速；正常播放按当前行与上一行的
- * 时间间隔在 170~220 刚度之间调节，间隔越短越硬，阻尼比固定略过阻尼（1.1）。
+ * Seek 与间奏用临界阻尼慢弹簧且不回弹；曲末用中速；正常播放按当前行与上一行的
+ * 时间间隔在 150~195 刚度之间调节，阻尼比固定略过阻尼（1.06），比旧参数稍慢。
  */
 internal fun lyricScrollSpringSpec(
     isSeek: Boolean,
@@ -33,20 +33,16 @@ internal fun lyricScrollSpringSpec(
     intervalMs: Long?,
     isEndOfSong: Boolean = false,
 ): LyricSpringSpec {
-    if (isSeek || isInterlude) return LyricSpringSpec(90f, dampingRatio(90f, 15f))
-    if (isEndOfSong) return LyricSpringSpec(140f, dampingRatio(140f, 22f))
-    if (intervalMs == null) return LyricSpringSpec(90f, dampingRatio(90f, 15f))
+    if (isSeek || isInterlude) return LyricSpringSpec(68f, 1f)
+    if (isEndOfSong) return LyricSpringSpec(130f, 1.06f)
+    if (intervalMs == null) return LyricSpringSpec(68f, 1f)
 
     val clamped = intervalMs.coerceIn(100L, 800L)
     var ratio = 1f - (clamped - 100L) / 700f
     ratio = ratio.coerceAtLeast(0f).pow(0.2f)
-    val stiffness = 170f + ratio * 50f
-    val damping = sqrt(stiffness) * 2.2f
-    return LyricSpringSpec(stiffness, dampingRatio(stiffness, damping))
+    val stiffness = 150f + ratio * 45f
+    return LyricSpringSpec(stiffness, 1.06f)
 }
-
-private fun dampingRatio(stiffness: Float, damping: Float): Float =
-    damping / (2f * sqrt(stiffness))
 
 /**
  * 单行的阶梯式启动延迟（毫秒）。
@@ -105,6 +101,7 @@ internal class LyricSpring(
     private var queuedTarget: Float? = null
     private var queuedDelaySec: Float = 0f
     private var clampAtTarget: Boolean = false
+    private var maxVelocity: Float = Float.POSITIVE_INFINITY
 
     /** 直接落到指定位置，同时清空目标、速度与延迟队列。 */
     fun snapTo(newPosition: Float) {
@@ -117,6 +114,7 @@ internal class LyricSpring(
         queuedTarget = null
         queuedDelaySec = 0f
         clampAtTarget = false
+        maxVelocity = Float.POSITIVE_INFINITY
     }
 
     /** 换弹簧参数时保留当前位置与速度重建解，并丢弃尚未到期的旧目标。 */
@@ -131,13 +129,22 @@ internal class LyricSpring(
     /**
      * 设置新目标；[delayMs] 大于 0 时先入队，到期后接替旧目标。
      *
-     * [clampAtTarget] 为真时不允许越过目标：大跳转带速度时欠阻尼弹簧会冲过目标再弹回，
-     * 位置弹簧过冲几千像素时整屏歌词会飞过头，用夹停代替这部分回弹。
-     * 目标与当前目标一致且没有排队目标时直接忽略，避免同目标刷新反复唤醒帧循环。
+     * [clampAtTarget] 为真时不允许越过目标；[maxVelocity] 限制最大滚动速度（px/s）。
+     * 大跳转带速度时欠阻尼弹簧会冲过目标并越出几千像素，速度限位配合临界阻尼让长距离滚动
+     * 先匀速后指数减速，既不冲过头也不瞬停。目标与当前目标一致时仍会收紧现有速度。
      */
-    fun setTargetPosition(targetPosition: Float, delayMs: Long = 0L, clampAtTarget: Boolean = false) {
+    fun setTargetPosition(
+        targetPosition: Float,
+        delayMs: Long = 0L,
+        clampAtTarget: Boolean = false,
+        maxVelocity: Float = Float.POSITIVE_INFINITY,
+    ) {
         this.clampAtTarget = clampAtTarget
-        if (queuedTarget == null && abs(this.targetPosition - targetPosition) < 0.001f) return
+        this.maxVelocity = maxVelocity
+        if (queuedTarget == null && abs(this.targetPosition - targetPosition) < 0.001f) {
+            limitVelocity(targetPosition)
+            return
+        }
         if (delayMs > 0L) {
             queuedTarget = targetPosition
             queuedDelaySec = delayMs / 1000f
@@ -146,23 +153,58 @@ internal class LyricSpring(
         queuedTarget = null
         queuedDelaySec = 0f
         this.targetPosition = targetPosition
+        limitVelocity(targetPosition)
         resetSolver()
+    }
+
+    /** 把现有速度压到当前距离与速度限位允许的上限内，不改变位置。 */
+    private fun limitVelocity(target: Float) {
+        if (abs(velocity) < 0.001f) return
+        val remaining = abs(target - position)
+        var limit = maxVelocity
+        if (clampAtTarget) {
+            limit = minOf(limit, sqrt(spec.stiffness) * remaining)
+        }
+        if (abs(velocity) > limit) {
+            velocity = if (velocity > 0f) limit else -limit
+        }
     }
 
     /** 推进一帧；单帧步长由调用方钳制。 */
     fun update(deltaSec: Float) {
         if (deltaSec <= 0f) return
         solverTimeSec += deltaSec
+        val from = position
         val nextPosition = positionAt(solverTimeSec)
-        if (clampAtTarget && (position - targetPosition) * (nextPosition - targetPosition) < 0f) {
-            position = targetPosition
-            velocity = 0f
-            solverTimeSec = 0f
-            solverFrom = targetPosition
-            solverVelocity = 0f
+        val nextVelocity = velocityAt(solverTimeSec)
+        val omega = sqrt(spec.stiffness)
+        val speedLimit = if (clampAtTarget) {
+            minOf(maxVelocity, omega * abs(targetPosition - from))
         } else {
-            position = nextPosition
-            velocity = velocityAt(solverTimeSec)
+            maxVelocity
+        }
+        val stepLimit = speedLimit * deltaSec
+        when {
+            abs(nextPosition - from) > stepLimit -> {
+                val direction = if (nextPosition > from) 1f else -1f
+                val step = stepLimit.coerceAtLeast(0f)
+                position = applyStepLimit(from, direction, step)
+                velocity = direction * speedLimit
+                solverTimeSec = 0f
+                solverFrom = position
+                solverVelocity = velocity
+            }
+            clampAtTarget && (from - targetPosition) * (nextPosition - targetPosition) < 0f -> {
+                position = targetPosition
+                velocity = 0f
+                solverTimeSec = 0f
+                solverFrom = targetPosition
+                solverVelocity = 0f
+            }
+            else -> {
+                position = nextPosition
+                velocity = nextVelocity
+            }
         }
 
         val queued = queuedTarget
@@ -183,6 +225,13 @@ internal class LyricSpring(
             solverFrom = targetPosition
             solverVelocity = 0f
         }
+    }
+
+    private fun applyStepLimit(from: Float, direction: Float, step: Float): Float {
+        val candidate = from + direction * step
+        if (!clampAtTarget) return candidate
+        val remaining = (targetPosition - from) * direction
+        return if (remaining <= step) targetPosition else candidate
     }
 
     /** 是否已停在目标且没有任何排队目标。 */

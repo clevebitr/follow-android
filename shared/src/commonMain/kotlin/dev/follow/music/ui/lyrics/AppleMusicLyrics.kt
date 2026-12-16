@@ -231,6 +231,14 @@ fun AppleMusicLyrics(
         val wakeSprings = remember(layout, viewportHeightPx) { Channel<Unit>(Channel.CONFLATED) }
         val firstPass = remember(layout, viewportHeightPx) { booleanArrayOf(true) }
 
+        fun snapRowsTo(scrollValue: Float) {
+            for ((index, motion) in rowMotions.withIndex()) {
+                val y = rowScreenBases[index] - scrollValue
+                motion.spring.snapTo(y)
+                motion.screenY.floatValue = y
+            }
+        }
+
         LaunchedEffect(
             activeRowIndex,
             autoFollow,
@@ -244,9 +252,18 @@ fun AppleMusicLyrics(
         ) {
             if (!autoFollow) return@LaunchedEffect
             val target = scrollFor(activeRowIndex)
-            val isSeek = firstPass[0] || !isPlaying || abs(target - scroll.value) > viewportHeightPx * 0.6f
+            val initialPass = firstPass[0]
+            val jumpDistance = abs(target - scroll.value)
+            val isSeek = initialPass || !isPlaying || jumpDistance > viewportHeightPx * 0.6f
             firstPass[0] = false
+            // 极端跨度直接落位，避免速度限位后要滚十几秒；常规跳转仍走限速弹簧。
+            if (!initialPass && jumpDistance > viewportHeightPx * LyricSnapJumpScreens) {
+                scroll.snapTo(target)
+                snapRowsTo(target)
+                return@LaunchedEffect
+            }
             val spec = lyricScrollSpringSpec(isSeek, activeIsGap, activeIntervalMs)
+            val seekMaxVelocity = viewportHeightPx * LyricSeekMaxVelocityScreens
             for ((index, motion) in rowMotions.withIndex()) {
                 motion.spring.updateParams(spec)
                 // 暂停拖动或大跳转时所有行共用同一段慢弹簧、不逐行错峰，像整列一起滑过去；
@@ -266,8 +283,10 @@ fun AppleMusicLyrics(
                 motion.spring.setTargetPosition(
                     targetPosition = rowScreenBases[index] - target,
                     delayMs = delay,
-                    // 大跳转时弹簧带着高速度，禁掉过冲，避免整屏歌词飞过头后弹回。
+                    // 大跳转时弹簧带着高速度，夹停目标并加最大速度限位，
+                    // 长距离滚动先稳速后指数减速，不冲过头也不会快到看不清。
                     clampAtTarget = isSeek,
+                    maxVelocity = if (isSeek) seekMaxVelocity else Float.POSITIVE_INFINITY,
                 )
             }
             // 主滚动量只服务点击命中与跳转幅度判断，逐行位置由各自的弹簧推进。
@@ -332,34 +351,56 @@ fun AppleMusicLyrics(
         // 歌词之间始终连贯，只有间奏或副行出现时才临时开辟空间。
         val rowExpand = remember(layout) { Animatable(0f) }
         var expandedRow by remember(layout) { mutableStateOf(-1) }
-        val expandedSpec = layout.rows.getOrNull(expandedRow)
-        val rowExpandHeightPx = when {
-            expandedSpec == null -> 0f
-            expandedSpec.isGap -> expandedSpec.openHeightPx
-            else -> expandedSpec.backingOpenHeightPx
+        // 直接切到下一个带副行的行时，旧副行转入独立收起动画再卸载，
+        // 否则旧行随 expandedRow 切换直接消失，男声对唱句会凭空消失。
+        val collapseExpand = remember(layout) { Animatable(0f) }
+        var collapsingRow by remember(layout) { mutableStateOf(-1) }
+
+        fun openHeightAt(rowIndex: Int): Float {
+            val spec = layout.rows.getOrNull(rowIndex) ?: return 0f
+            return if (spec.isGap) spec.openHeightPx else spec.backingOpenHeightPx
+        }
+
+        /** 某个行号上方已展开行占用的纵向位移；行偏移与副行绘制都要加上这份位移。 */
+        fun expandedShiftBefore(rowIndex: Int): Float {
+            var shift = 0f
+            if (expandedRow >= 0 && rowIndex > expandedRow) {
+                shift += rowExpand.value * openHeightAt(expandedRow)
+            }
+            if (collapsingRow >= 0 && rowIndex > collapsingRow) {
+                shift += collapseExpand.value * openHeightAt(collapsingRow)
+            }
+            return shift
         }
 
         LaunchedEffect(activeRowIndex, layout) {
             val row = layout.rows.getOrNull(activeRowIndex)
             val expands = row != null && (row.isGap || row.hasBacking)
+            val previous = expandedRow
             if (expands) {
-                if (expandedRow != activeRowIndex) {
-                    // 跨到另一个展开行时旧的展开立即归零，避免中间几行错位。
+                if (previous != activeRowIndex) {
+                    if (previous >= 0 && rowExpand.value > 0.005f) {
+                        collapsingRow = previous
+                        collapseExpand.snapTo(rowExpand.value)
+                    }
                     expandedRow = activeRowIndex
                     rowExpand.snapTo(0f)
                 }
                 rowExpand.animateTo(targetValue = 1f, animationSpec = RowExpandSpring)
-            } else if (expandedRow >= 0) {
+            } else if (previous >= 0) {
                 rowExpand.animateTo(targetValue = 0f, animationSpec = RowExpandSpring)
             }
         }
 
-        fun snapRowsTo(scrollValue: Float) {
-            for ((index, motion) in rowMotions.withIndex()) {
-                val y = rowScreenBases[index] - scrollValue
-                motion.spring.snapTo(y)
-                motion.screenY.floatValue = y
+        LaunchedEffect(collapsingRow, layout) {
+            val outgoing = collapsingRow
+            if (outgoing < 0) return@LaunchedEffect
+            if (collapseExpand.value <= 0.001f) {
+                collapsingRow = -1
+                return@LaunchedEffect
             }
+            collapseExpand.animateTo(targetValue = 0f, animationSpec = RowExpandSpring)
+            if (collapsingRow == outgoing) collapsingRow = -1
         }
 
         val dragLongPressMs = LyricDragLongPressMs
@@ -468,10 +509,8 @@ fun AppleMusicLyrics(
                     }
 
                     val motion = rowMotions[rowIndex]
-                    val shiftAfterExpand = expandedRow >= 0 && rowIndex > expandedRow
                     val rowOffset = Modifier.offset {
-                        val shift = if (shiftAfterExpand) rowExpand.value * rowExpandHeightPx else 0f
-                        IntOffset(0, shift.roundToInt())
+                        IntOffset(0, expandedShiftBefore(rowIndex).roundToInt())
                     }
                     val screenLayer = Modifier.graphicsLayer { translationY = motion.screenY.floatValue }
 
@@ -618,7 +657,16 @@ fun AppleMusicLyrics(
                     // 和声/对唱副行：主行成为当前行时滑入展开，离开后收起淡出。
                     val backingLine = lines.getOrNull(row.backingLineIndex)
                     val backingLayout = row.backingLayout
-                    if (rowIndex == expandedRow && backingLine != null && backingLayout != null) {
+                    val isExpandedBacking = rowIndex == expandedRow
+                    val isCollapsingBacking = rowIndex == collapsingRow
+                    if ((isExpandedBacking || isCollapsingBacking) &&
+                        backingLine != null && backingLayout != null
+                    ) {
+                        val backingExpand: () -> Float = if (isExpandedBacking) {
+                            { rowExpand.value }
+                        } else {
+                            { collapseExpand.value }
+                        }
                         val backingTime: () -> Long = remember(isHighlighted) {
                             if (isHighlighted) ({ smoothPosition }) else ({ 0L })
                         }
@@ -627,6 +675,7 @@ fun AppleMusicLyrics(
                                 .fillMaxWidth()
                                 .graphicsLayer {
                                     translationY = motion.screenY.floatValue +
+                                        expandedShiftBefore(rowIndex) +
                                         row.contentHeightPx + backingGapPx
                                 }
                                 .height(with(density) { backingLayout.size.height.toDp() }),
@@ -634,7 +683,7 @@ fun AppleMusicLyrics(
                             layout = backingLayout,
                             leftPx = row.backingLeftPx,
                             active = isHighlighted,
-                            expand = { rowExpand.value },
+                            expand = backingExpand,
                             style = resolvedStyle,
                             litColor = litColor,
                             baseColor = baseColor,
@@ -767,7 +816,16 @@ private fun LyricBackingRow(
                     topLeft = Offset.Zero,
                 )
                 if (progress != null && progress > 0f) {
-                    drawText(textLayoutResult = layout, color = lit, topLeft = Offset.Zero)
+                    // 没有词级时间时整行亮色不能瞬间盖上：按句首后的一小段缓入，
+                    // 男声对唱句是从淡底滑入高亮，而不是突然出现。
+                    val elapsedMs = (now - line.startMs).coerceAtLeast(0L)
+                    val raw = (elapsedMs.toFloat() / BackingLitFadeMs).coerceIn(0f, 1f)
+                    val faded = raw * raw * (3f - 2f * raw)
+                    drawText(
+                        textLayoutResult = layout,
+                        color = lit.copy(alpha = lit.alpha * faded),
+                        topLeft = Offset.Zero,
+                    )
                 }
                 return@translate
             }
@@ -1294,10 +1352,19 @@ private object FollowLyricSpring {
 }
 
 /** 间隔/副行展开与收起的弹簧：临界阻尼，不弹，免得歌词行跟着颤一下。 */
-private val RowExpandSpring = spring<Float>(dampingRatio = 1f, stiffness = 420f)
+private val RowExpandSpring = spring<Float>(dampingRatio = 1f, stiffness = 240f)
 
 /** 副行滑入滑出的位移。 */
 private val BackingSlideDp = 10.dp
+
+/** 副行整行高亮从时间到时缓入的时长。 */
+private const val BackingLitFadeMs = 260
+
+/** 大跳转滚动时的最大速度：每秒钟最多滚动多少个视口高度。 */
+private const val LyricSeekMaxVelocityScreens = 3.4f
+
+/** 超过这个屏数的跳转直接落位，避免速度限位后滚动过久。 */
+private const val LyricSnapJumpScreens = 9f
 
 /**
  * 归一化到 0~1 的浮点弹簧到位阈值。
