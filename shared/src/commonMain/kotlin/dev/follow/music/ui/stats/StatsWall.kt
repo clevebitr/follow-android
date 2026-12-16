@@ -65,6 +65,7 @@ import dev.follow.music.core.TrackListening
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -88,7 +89,16 @@ fun StatsWall(
     modifier: Modifier = Modifier,
 ) {
     // 统计在状态中枢里后台算好，这里只读快照，切页首帧不做聚合。
-    val stats = state.stats
+    // 被播放页盖住或停在别的分区时不订阅 stats：每次起播都会刷新统计，
+    // 离屏的整面统计墙若跟着重组，会把播放页展开动画的帧预算吃掉。
+    // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+    val visible = LocalTabContentVisible.current
+    val cachedStats = remember { arrayOfNulls<ListeningStats>(1) }
+    val stats = if (visible) {
+        state.stats.also { cachedStats[0] = it }
+    } else {
+        cachedStats[0] ?: EmptyListeningStats
+    }
     val gridState = rememberLazyStaggeredGridState()
     val topBar = rememberFollowTopBarState()
     val window = LocalWindowSize.current
@@ -176,6 +186,9 @@ fun StatsWall(
         }
     }
 }
+
+/** 离屏且尚未打开过统计页时用于占位的空快照，不读取状态中枢的实时统计。 */
+private val EmptyListeningStats = ListeningStats()
 
 /** 今日收听作为头牌卡片，附带连续天数。 */
 @Composable

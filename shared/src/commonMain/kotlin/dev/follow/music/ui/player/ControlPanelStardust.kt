@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.core.MusicRhythmSnapshot
+import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FluidColors
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.rememberFluidColors
@@ -68,6 +69,20 @@ internal fun ControlPanelStardustBackground(
     val layerPaint = remember { Paint() }
     val strength = 0.35f + 0.65f * intensity.coerceIn(0f, 1f)
 
+    // 过渡结束重新出现时由无到有渐显：30fps 更新一个透明强度，只在绘制阶段读，
+    // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#由无到有的渐显
+    // 不触发重组；关闭/离开组合时直接消失，不做退场。
+    val revealState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val steps = (StardustRevealMs / PlayingTickMs).toInt().coerceAtLeast(1)
+        for (step in 1..steps) {
+            delay(PlayingTickMs)
+            val t = step / steps.toFloat()
+            revealState.floatValue = EmphasizedEasing.transform(t)
+        }
+        revealState.floatValue = 1f
+    }
+
     LaunchedEffect(isPlaying) {
         if (isPlaying) {
             while (true) {
@@ -89,6 +104,8 @@ internal fun ControlPanelStardustBackground(
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
+        val reveal = revealState.floatValue
+        if (reveal <= 0.002f) return@Canvas
         val hasMask = maskShape !== RectangleShape
         val canvas = drawContext.canvas
         // 光晕会画出画布范围，先按画布矩形裁掉；矩形裁剪是解析裁剪，不生成软件蒙版。
@@ -114,14 +131,14 @@ internal fun ControlPanelStardustBackground(
             centerX = centerX - width * 0.24f + sin(time * 0.28f) * width * 0.08f,
             centerY = centerY + cos(time * 0.22f) * height * 0.12f,
             radius = width * 0.62f,
-            alpha = (0.16f + level * 0.16f) * strength,
+            alpha = (0.16f + level * 0.16f) * strength * reveal,
         )
         drawSoftGlow(
             brush = palette.glows[1],
             centerX = centerX + width * 0.26f + cos(time * 0.24f) * width * 0.07f,
             centerY = centerY + sin(time * 0.3f) * height * 0.1f,
             radius = width * 0.5f,
-            alpha = (0.12f + bass * 0.16f) * strength,
+            alpha = (0.12f + bass * 0.16f) * strength * reveal,
         )
 
         val rhythmAlpha = 0.28f + 0.55f * level + 0.35f * pulse
@@ -146,7 +163,7 @@ internal fun ControlPanelStardustBackground(
             if (edgeFade <= 0.01f) return@forEach
 
             val twinkle = 0.68f + 0.32f * sin(time * particle.twinkleSpeed + particle.twinklePhase)
-            val alpha = (particle.alpha * twinkle * edgeFade * rhythmAlpha * strength).coerceIn(0f, 0.95f)
+            val alpha = (particle.alpha * twinkle * edgeFade * rhythmAlpha * strength * reveal).coerceIn(0f, 0.95f)
             if (alpha <= 0.01f) return@forEach
 
             // 低频只给粒子一点沿自身方向的位移，聚散由每颗粒子各自承担，不整体缩放画布。
@@ -352,3 +369,6 @@ private const val PausedDecayTicks = 12
 private const val PlayingDtSeconds = 0.032f
 private const val PausedDtSeconds = 0.064f
 private const val TwoPi = (PI * 2.0).toFloat()
+
+/** 粒子背景由无到有的渐显时长：比控件入场更长，柔和地铺出来。 */
+private const val StardustRevealMs = 860L

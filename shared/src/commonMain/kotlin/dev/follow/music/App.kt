@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -70,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +82,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +124,10 @@ import dev.follow.music.ui.components.QueueList
 import dev.follow.music.ui.components.SheetQueueMaxRows
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.lyrics.LyricStyle
+import dev.follow.music.ui.lyrics.currentLyricMainLineIndex
+import dev.follow.music.ui.lyrics.duetRightAlignedSpeakers
 import dev.follow.music.ui.lyrics.rememberLyricFontFamily
+import dev.follow.music.ui.lyrics.rememberSmoothPosition
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.ImportMusicSheet
@@ -149,6 +156,7 @@ import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
 import dev.follow.music.ui.trends.TrendsScreen
 import dev.follow.music.platform.FloatingLyricsHost
+import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowMotion
@@ -159,14 +167,17 @@ import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.rememberArtworkPalette
+import dev.follow.music.ui.theme.WindowSize
 import dev.follow.music.ui.theme.windowSizeOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+
 
 /**
  * 应用根组合。
@@ -204,10 +215,12 @@ fun App(
 
     // 曲库里的记录是元数据准绳，播放快照只是兜底：
     // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
-    val track = remember(playback.trackId, state.library.tracks) { state.currentTrack(playback) }
+    val track = remember(playback.trackId, state.library.tracks, state.pendingTrackId) {
+        state.displayedTrack(playback)
+    }
 
     // 取色只跑一次：种子色交给主题，色相通过 CompositionLocal 交给流体背景。
-    val palette = rememberArtworkPalette(track?.coverUrl ?: playback.coverUrl)
+    // 取色与主题状态放在 AppThemeHost 内部，换封面取色时不把整棵根组合重走一遍。
 
     // 断点在根处读一次窗口信息：各页面读 CompositionLocal，不必逐页套 BoxWithConstraints，
     // 也不靠本层测量后回填，因此首帧就是正确档位，不会先按手机宽度排一次再重排。
@@ -266,6 +279,7 @@ fun App(
     var keepPlayer by remember { mutableStateOf(playerVisible) }
     var playerTransitionActive by remember { mutableStateOf(false) }
     val playerProgress = remember { Animatable(0f) }
+    val ambientReady = remember { mutableStateOf(false) }
     var playerPage by remember { mutableIntStateOf(0) }
     var requestedPlayerPage by remember { mutableStateOf<Int?>(null) }
     var capsuleBounds by remember { mutableStateOf<Rect?>(null) }
@@ -277,16 +291,19 @@ fun App(
     val panelProgress = remember { Animatable(0f) }
     val chromeProgress = remember { Animatable(0f) }
     val lyricsCenterProgress = remember { Animatable(0f) }
-    val slotProgress = remember { Animatable(0f) }
-    val slotFillProgress = remember { Animatable(0f) }
     val coverContentProgress = remember { Animatable(1f) }
-    var slotActive by remember { mutableStateOf(false) }
-    var hideSlotFaceCover by remember { mutableStateOf(false) }
     var closingPlayer by remember { mutableStateOf(false) }
     var dismissDragActive by remember { mutableStateOf(false) }
     var dismissDragProgrammatic by remember { mutableStateOf(false) }
     val transitionScope = rememberCoroutineScope()
     val openingJob = remember { mutableStateOf<Job?>(null) }
+
+    // 从歌词页收起后，先在现有胶囊上只显示 1 秒当前歌词，再把控件与元素渐显回来。
+    // 预览须在收起开始就备好并跟随播放位置，交接给真实胶囊时才不会露馅。
+    // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
+    var capsuleLyricPeekActive by remember { mutableStateOf(false) }
+    val capsuleLyricPeekAmount = remember { Animatable(0f) }
+    val capsuleLyricPeekJob = remember { mutableStateOf<Job?>(null) }
 
     val progressProvider: () -> Float = {
         val dragged = dragProgress.floatValue
@@ -326,11 +343,24 @@ fun App(
             (containerHeight / height).coerceIn(LyricsMinScale, 1f)
         }
     }
-    val dragRangePx = (rootSize.height * OpenDragRangeFraction).coerceAtLeast(1f)
+    val dragRangePx: () -> Float = {
+        (rootSize.height * OpenDragRangeFraction).coerceAtLeast(1f)
+    }
 
-    val capsuleLocal = capsuleBounds?.offsetBy(rootOrigin)
-    val capsuleCoverLocal = capsuleCoverBounds?.offsetBy(rootOrigin)
-    val playerCoverLocal = playerCoverBounds?.offsetBy(rootOrigin)
+    // 顶栏与面板动画都到位后才启动星尘律动：展开第一帧不必为它做粒子初始化与画布绘制。
+    val playerChromeSettled by remember {
+        derivedStateOf { !playerTransitionActive && chromeProgress.value >= 0.999f }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { playerChromeSettled }.collect { settled ->
+            if (settled) {
+                delay(AmbientStartDelayMs)
+                ambientReady.value = true
+            } else {
+                ambientReady.value = false
+            }
+        }
+    }
 
     // 下滑拖动时所有元素同时跟手：面板、顶部 UI、歌词居中直接由拖动进度推出，
     // 松手时再把这些值交给 Animatable 收尾，避免从旧值跳一下。
@@ -359,33 +389,54 @@ fun App(
     }
 
     // 拖拽中的进度直接写状态保证跟手；松手时把当前值交给 Animatable，再用弹簧补完或回弹。
-    val settleProgress: suspend (Float) -> Unit = { target ->
+    val settleProgress: suspend (Float, FiniteAnimationSpec<Float>) -> Unit = { target, spec ->
         val dragged = dragProgress.floatValue
         val start = if (dragged >= 0f) dragged else playerProgress.value
         playerProgress.snapTo(start)
         dragProgress.floatValue = -1f
-        playerProgress.animateTo(target, FollowMotion.slowSpatial)
+        playerProgress.animateTo(target, spec)
     }
 
-    suspend fun playSlotReveal(hideCoverInSlot: Boolean) {
-        hideSlotFaceCover = hideCoverInSlot
-        slotProgress.snapTo(0f)
-        slotFillProgress.snapTo(0f)
-        slotActive = true
-        withFrameNanos { }
-        // 胶囊外壳与文字先入场，进度底色用更慢的贝塞尔擦入，不跟着外壳一起一闪而过。
-        coroutineScope {
-            launch { slotProgress.animateTo(1f, tween(420, easing = EmphasizedEasing)) }
-            launch { slotFillProgress.animateTo(1f, tween(720, easing = ProgressRevealEasing)) }
+    fun dismissCapsuleLyricPeek() {
+        capsuleLyricPeekJob.value?.cancel()
+        capsuleLyricPeekJob.value = null
+        if (capsuleLyricPeekActive) capsuleLyricPeekActive = false
+    }
+
+    suspend fun beginCapsuleLyricPeek() {
+        val current = state.playback.value
+        val track = state.displayedTrack(current) ?: return
+        val lines = state.lyrics?.lines?.takeIf { state.lyricsTrackId == track.id } ?: return
+        val position = Playback.controller.progress.value.positionMs - track.lyricOffsetMs
+        var index = currentLyricMainLineIndex(lines, position)
+        while (index > 0 && lines.getOrNull(index)?.text.isNullOrBlank()) index--
+        if (lines.getOrNull(index)?.text.isNullOrBlank()) return
+        capsuleLyricPeekJob.value?.cancel()
+        capsuleLyricPeekJob.value = null
+        capsuleLyricPeekAmount.snapTo(1f)
+        capsuleLyricPeekActive = true
+    }
+
+    fun scheduleCapsuleLyricPeekFade() {
+        if (!capsuleLyricPeekActive) return
+        capsuleLyricPeekJob.value?.cancel()
+        capsuleLyricPeekJob.value = transitionScope.launch {
+            delay(CapsuleLyricHoldMs)
+            capsuleLyricPeekAmount.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = CapsuleLyricFadeMs, easing = EmphasizedEasing),
+            )
+            capsuleLyricPeekActive = false
         }
+    }
+
+    LaunchedEffect(track?.id) {
+        if (capsuleLyricPeekActive) dismissCapsuleLyricPeek()
     }
 
     suspend fun cleanupAfterExit() {
         keepPlayer = false
         playerTransitionActive = false
-        slotActive = false
-        slotProgress.snapTo(0f)
-        slotFillProgress.snapTo(0f)
         coverContentProgress.snapTo(1f)
         playerProgress.snapTo(0f)
         dragProgress.floatValue = -1f
@@ -422,44 +473,48 @@ fun App(
             requestedPlayerPage = null
         }
 
+        // 歌词预览必须在容器落地前就位，交接给真实胶囊的第一帧直接是歌词而不是普通元素。
+        if (lyricMode) beginCapsuleLyricPeek()
         // 点击收起立即响应：顶部 UI 隐藏、面板滑出、歌词居中与容器缩小同时开始。
         playerTransitionActive = true
         coroutineScope {
             launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
-            launch { panelProgress.animateTo(0f, FollowMotion.defaultSpatial) }
+            launch { panelProgress.animateTo(0f, CloseViewportSpec) }
             if (lyricMode) {
-                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.slowEffects) }
+                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.defaultEffects) }
             }
-            launch { settleProgress(0f) }
+            launch { settleProgress(0f, CloseViewportSpec) }
         }
-        if (lyricMode) delay(1000L)
-        playSlotReveal(hideCoverInSlot = !lyricMode)
+        // 容器缩到胶囊即结束收起：立刻交回真实迷你胶囊与分区列表，
+        // 后续的列表滑动、导航栏与胶囊点击不再被播放页覆盖层拦着。
+        if (lyricMode) scheduleCapsuleLyricPeekFade()
         cleanupAfterExit()
         state.back()
     }
 
     suspend fun finishDismissFromDrag(lyricMode: Boolean) {
         if (closingPlayer) return
+        // 先把歌词预览备好再置 closingPlayer：拖到末端的同一帧会提前放行真实胶囊。
+        if (lyricMode) beginCapsuleLyricPeek()
         closingPlayer = true
         coverContentProgress.snapTo(0f)
         playerTransitionActive = true
         coroutineScope {
             launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
-            launch { panelProgress.animateTo(0f, FollowMotion.defaultSpatial) }
+            launch { panelProgress.animateTo(0f, CloseViewportSpec) }
             if (lyricMode) {
-                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.slowEffects) }
+                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.defaultEffects) }
             }
-            launch { settleProgress(0f) }
+            launch { settleProgress(0f, CloseViewportSpec) }
         }
-        if (lyricMode) delay(1000L)
-        playSlotReveal(hideCoverInSlot = !lyricMode)
+        if (lyricMode) scheduleCapsuleLyricPeekFade()
         cleanupAfterExit()
         state.back()
     }
 
     suspend fun reboundDismiss(lyricMode: Boolean) {
         coroutineScope {
-            launch { settleProgress(1f) }
+            launch { settleProgress(1f, FollowMotion.slowSpatial) }
             launch { panelProgress.animateTo(1f, FollowMotion.defaultSpatial) }
             launch { chromeProgress.animateTo(1f, FollowMotion.slowEffects) }
             launch { coverContentProgress.animateTo(1f, FollowMotion.slowEffects) }
@@ -481,6 +536,7 @@ fun App(
 
     LaunchedEffect(playerVisible) {
         if (playerVisible) {
+            dismissCapsuleLyricPeek()
             val selfJob = currentCoroutineContext()[Job]
             openingJob.value = selfJob
             try {
@@ -494,8 +550,6 @@ fun App(
                     chromeProgress.snapTo(0f)
                     coverContentProgress.snapTo(1f)
                     lyricsCenterProgress.snapTo(0f)
-                    slotActive = false
-                    hideSlotFaceCover = false
                     closingPlayer = false
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
@@ -504,10 +558,17 @@ fun App(
                 }
                 // 等封面目标矩形测量并稳定一帧后再启动弹簧，
                 // 避免首帧 inset/字体落位把目标位置定偏，动画结束后图片再跳一下。
+                // 胶囊是本轮展开的起点：尚未上报矩形时也要等它（最多十几帧兜底），
+                // 否则过渡层拿不到源矩形会退化成直接显示播放页，展开动效就像被吃掉了。
                 var guardFrames = 0
                 var lastBounds: Rect? = null
                 var stableFrames = 0
-                while (stableFrames < 1 && guardFrames < 18) {
+                val expectCapsule = track != null
+                while (
+                    (stableFrames < 1 ||
+                        (expectCapsule && (capsuleBounds == null || capsuleCoverBounds == null))) &&
+                    guardFrames < 18
+                ) {
                     withFrameNanos { }
                     val current = playerCoverBounds
                     if (current != null && current == lastBounds) {
@@ -521,7 +582,7 @@ fun App(
                 // 容器展开与面板、顶部 UI、封面页文字同时入场，不再等容器到位后分批出现。
                 // 封面变形保留到这些元素全部就位后再交接，元素出现引起的位置重算不会让图片跳一下。
                 coroutineScope {
-                    launch { settleProgress(1f) }
+                    launch { settleProgress(1f, FollowMotion.slowSpatial) }
                     launch { panelProgress.animateTo(1f, FollowMotion.defaultSpatial) }
                     launch { chromeProgress.animateTo(1f, FollowMotion.slowEffects) }
                 }
@@ -558,12 +619,11 @@ fun App(
 
     val onOpenDragStart: () -> Unit = {
         if (!closingPlayer) {
+            dismissCapsuleLyricPeek()
             keepPlayer = true
             playerPage = PlayerPageCover
             playerCoverBounds = null
             playerTransitionActive = true
-            slotActive = false
-            hideSlotFaceCover = false
             dragProgress.floatValue = 0f
             transitionScope.launch {
                 panelProgress.snapTo(0f)
@@ -575,7 +635,7 @@ fun App(
     }
     val onOpenDragChange: (Float) -> Unit = { upPx ->
         if (!closingPlayer) {
-            dragProgress.floatValue = (upPx / dragRangePx).coerceIn(0f, 1f)
+            dragProgress.floatValue = (upPx / dragRangePx()).coerceIn(0f, 1f)
         }
     }
     val onOpenDragEnd: (Float) -> Unit = { velocityUpPxPerSec ->
@@ -586,9 +646,9 @@ fun App(
             if (complete) {
                 state.navigateTo(Screen.Player)
             } else {
+                closingPlayer = true
                 transitionScope.launch {
-                    settleProgress(0f)
-                    playSlotReveal(hideCoverInSlot = true)
+                    settleProgress(0f, CloseViewportSpec)
                     cleanupAfterExit()
                 }
             }
@@ -596,9 +656,9 @@ fun App(
     }
     val onOpenDragCancel: () -> Unit = {
         if (!closingPlayer) {
+            closingPlayer = true
             transitionScope.launch {
-                settleProgress(0f)
-                playSlotReveal(hideCoverInSlot = true)
+                settleProgress(0f, CloseViewportSpec)
                 cleanupAfterExit()
             }
         }
@@ -624,7 +684,7 @@ fun App(
     }
     val onDismissDragChange: (Float) -> Unit = { downPx ->
         if (dismissDragActive && !closingPlayer) {
-            dragProgress.floatValue = (1f - downPx / dragRangePx).coerceIn(0f, 1f)
+            dragProgress.floatValue = (1f - downPx / dragRangePx()).coerceIn(0f, 1f)
         }
     }
     val onDismissDragEnd: (Float) -> Unit = { velocityDownPxPerSec ->
@@ -668,11 +728,14 @@ fun App(
         }
     }
 
-    FollowTheme(appearance = state.appearance, artworkSeed = palette.seed) {
-        CompositionLocalProvider(
-            LocalArtworkPalette provides palette,
-            LocalWindowSize provides window,
-        ) {
+    AppThemeHost(
+        appearance = state.appearance,
+        coverUrl = track?.coverUrl ?: playback.coverUrl,
+        // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判停；
+        // 否则停在列表换歌时配色永远不更新。
+        settled = { !playerTransitionActive && (!keepPlayer || chromeProgress.value >= 0.999f) },
+        window = window,
+    ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -697,7 +760,15 @@ fun App(
                     onCapsuleCoverBoundsChanged = { bounds ->
                         if (bounds != capsuleCoverBounds) capsuleCoverBounds = bounds
                     },
-                    hideMiniCapsule = playerTransitionActive,
+                    hideMiniCapsule = {
+                        playerTransitionActive && capsuleBounds != null &&
+                            !(closingPlayer && progressProvider() <= CloseHandoffProgress)
+                    },
+                    lyricPeekActive = capsuleLyricPeekActive,
+                    lyricPeekAmount = {
+                        if (capsuleLyricPeekActive) capsuleLyricPeekAmount.value else 0f
+                    },
+                    onNavigate = { dismissCapsuleLyricPeek() },
                     onOpenDragStart = onOpenDragStart,
                     onOpenDragChange = onOpenDragChange,
                     onOpenDragEnd = onOpenDragEnd,
@@ -709,23 +780,12 @@ fun App(
                     CompositionLocalProvider(LocalTabContentVisible provides state.detailStack.isEmpty()) {
                         PlayerExpandTransition(
                             progress = progressProvider,
-                            sourceBounds = capsuleLocal,
+                            sourceBounds = { capsuleBounds?.offsetBy(rootOrigin) },
                             sourceCornerRadiusPx = with(LocalDensity.current) { MiniPlayerCorner.toPx() },
-                            active = playerTransitionActive,
-                            slotActive = slotActive,
-                            slotProgress = { slotProgress.value },
-                            slotFillProgress = { slotFillProgress.value },
-                            hideSlotFaceCover = hideSlotFaceCover,
-                            capsuleFace = { hideCoverInFace, reveal, progressReveal ->
-                                MiniPlayerCapsuleFace(
-                                    playback = playback,
-                                    title = track?.title ?: playback.title,
-                                    artist = track?.displayArtist ?: playback.artist,
-                                    coverUrl = track?.coverUrl ?: playback.coverUrl,
-                                    hideCover = hideCoverInFace,
-                                    reveal = reveal,
-                                    progressReveal = progressReveal,
-                                )
+                            active = { playerTransitionActive },
+                            expectSource = track != null,
+                            yieldToCapsule = {
+                                closingPlayer && progressProvider() <= CloseHandoffProgress
                             },
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -737,7 +797,7 @@ fun App(
                                 onPageChanged = { page ->
                                     if (page != playerPage) playerPage = page
                                 },
-                                hideCover = playerTransitionActive,
+                                hideCover = { playerTransitionActive && capsuleCoverBounds != null },
                                 backdropAlpha = backdropAlphaProvider,
                                 chromeAlpha = effectiveChromeProgress,
                                 coverDetailsAlpha = coverDetailsAlpha,
@@ -748,6 +808,7 @@ fun App(
                                 containerCenterYProvider = containerCenterYProvider,
                                 onRequestCollapse = requestCollapse,
                                 requestedPage = requestedPlayerPage,
+                                pauseRhythm = { !ambientReady.value },
                                 onDismissDragStart = onDismissDragStart,
                                 onDismissDragChange = onDismissDragChange,
                                 onDismissDragEnd = onDismissDragEnd,
@@ -755,16 +816,14 @@ fun App(
                             )
                         }
                     }
-                    if (playerTransitionActive && playerPage == PlayerPageCover && capsuleCoverLocal != null) {
-                        PlayerCoverMorph(
-                            progress = progressProvider,
-                            source = capsuleCoverLocal,
-                            target = playerCoverLocal ?: capsuleCoverLocal,
-                            coverUrl = track?.coverUrl ?: playback.coverUrl,
-                            sourceCornerRadius = FollowRadius.medium,
-                            targetCornerRadius = FollowRadius.largeIncreased,
-                        )
-                    }
+                    PlayerCoverMorphHost(
+                        enabled = { playerTransitionActive },
+                        playerPage = { playerPage },
+                        progress = progressProvider,
+                        source = { capsuleCoverBounds?.offsetBy(rootOrigin) },
+                        target = { playerCoverBounds?.offsetBy(rootOrigin) },
+                        coverUrl = track?.coverUrl ?: playback.coverUrl,
+                    )
                 }
 
                 // 详情层（艺术家 / 专辑）盖在播放页之上：返回只收详情，不打断播放。
@@ -847,8 +906,66 @@ fun App(
                     )
                 }
             }
+    }
+}
+
+/**
+ * 取色与主题宿主：取色结果更新时只重组这一层以及依赖主题/色相的内容。
+ */
+@Composable
+private fun AppThemeHost(
+    appearance: AppearanceSettings,
+    coverUrl: String?,
+    settled: () -> Boolean,
+    window: WindowSize,
+    content: @Composable () -> Unit,
+) {
+    // 换曲时配色需要重算整套 Material 颜色并触发全树重组：
+    // 若正好落在播放页展开动画里会直接吃掉一帧，因此过渡结束后再换主题取色。
+    // agents see: .agents/memories/codes/ui-Theme.md#静态模糊背景与换曲换色时机
+    var appliedUrl by remember { mutableStateOf(coverUrl) }
+    val latestSettled = rememberUpdatedState(settled)
+    LaunchedEffect(coverUrl) {
+        if (coverUrl != appliedUrl) {
+            snapshotFlow { latestSettled.value() }.first { it }
+            // 再等一小段静置时间，让主题换色落在无动画的帧上，不和入场收尾抢帧预算。
+            delay(ThemeApplyIdleDelayMs)
+            appliedUrl = coverUrl
         }
     }
+    val palette = rememberArtworkPalette(appliedUrl)
+    FollowTheme(appearance = appearance, artworkSeed = palette.seed) {
+        CompositionLocalProvider(
+            LocalArtworkPalette provides palette,
+            LocalWindowSize provides window,
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * 封面共享变形层的可见性隔离：页面切换只重组这一小块，不再带着根组合重走一遍。
+ */
+@Composable
+private fun PlayerCoverMorphHost(
+    enabled: () -> Boolean,
+    playerPage: () -> Int,
+    progress: () -> Float,
+    source: () -> Rect?,
+    target: () -> Rect?,
+    coverUrl: String?,
+) {
+    if (!enabled() || playerPage() != PlayerPageCover) return
+    val from = source() ?: return
+    PlayerCoverMorph(
+        progress = progress,
+        source = from,
+        target = target() ?: from,
+        coverUrl = coverUrl,
+        sourceCornerRadius = FollowRadius.medium,
+        targetCornerRadius = FollowRadius.largeIncreased,
+    )
 }
 
 /**
@@ -979,7 +1096,10 @@ private fun MainShell(
     coverUrl: String?,
     onCapsuleBoundsChanged: (Rect) -> Unit,
     onCapsuleCoverBoundsChanged: (Rect) -> Unit,
-    hideMiniCapsule: Boolean,
+    hideMiniCapsule: () -> Boolean,
+    lyricPeekActive: Boolean,
+    lyricPeekAmount: () -> Float,
+    onNavigate: () -> Unit = {},
     onOpenDragStart: () -> Unit,
     onOpenDragChange: (Float) -> Unit,
     onOpenDragEnd: (Float) -> Unit,
@@ -1071,11 +1191,15 @@ private fun MainShell(
                     .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
+                // 不再等播放器切歌回调追上：用户点歌后 pending 曲目就是胶囊的展示来源，
+                // 冷启动时胶囊也因此先落位，播放页才能从它展开并做封面共享变形。
+                // 入场只用淡入：位移动画会让实测胶囊矩形跟着漂移，展开起点跟着偏。
+                // agents see: .agents/memories/codes/ui-App.md#冷启动展开动画的载体与帧预算
                 AnimatedVisibility(
-                    // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
-                    visible = playback.hasTrack && hasNowPlaying,
-                    enter = slideInVertically { it } + fadeIn(tween(180)),
-                    exit = slideOutVertically { it } + fadeOut(tween(140)),
+                    visible = hasNowPlaying,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
                 ) {
                     MiniPlayer(
                         state = state,
@@ -1085,6 +1209,8 @@ private fun MainShell(
                         coverUrl = coverUrl,
                         queueOpen = state.queuePanel == QueuePanel.Mini,
                         hideCapsule = hideMiniCapsule,
+                        lyricPeekActive = lyricPeekActive,
+                        lyricPeekAmount = lyricPeekAmount,
                         onCapsuleBoundsChanged = onCapsuleBoundsChanged,
                         onCapsuleCoverBoundsChanged = onCapsuleCoverBoundsChanged,
                         onOpenDragStart = onOpenDragStart,
@@ -1119,7 +1245,10 @@ private fun MainShell(
 
                 FloatingNavBar(
                     current = activeScreen,
-                    onSelect = { target -> state.navigateTo(target) },
+                    onSelect = { target ->
+                        onNavigate()
+                        state.navigateTo(target)
+                    },
                 )
             }
         }
@@ -1133,6 +1262,34 @@ private fun Rect.offsetBy(origin: Offset): Rect = Rect(
     right = right - origin.x,
     bottom = bottom - origin.y,
 )
+
+/** 换曲后等过渡结束再多等一小段，主题换色避开入场动画收尾。 */
+private const val ThemeApplyIdleDelayMs = 400L
+
+/** 过渡收尾后再启动控制面板星尘律动，随后由粒子画布自己做长渐显。 */
+private const val AmbientStartDelayMs = 120L
+
+/**
+ * 收起时容器视口与面板的收敛曲线：固定 240ms 走完，保证缩到胶囊后播放页覆盖层
+ * 立刻彻底消失，不再拖着一长段弹簧尾巴挡住列表、导航栏与胶囊点击。
+ */
+private val CloseViewportSpec: FiniteAnimationSpec<Float> =
+    tween(durationMillis = 240, easing = EmphasizedEasing)
+
+/** 收起进度低于此值时已与胶囊几乎重合：覆盖层让位、真实迷你胶囊提前显露，交接无跳变。 */
+private const val CloseHandoffProgress = 0.005f
+
+/** 歌词页收成胶囊后先只显示当前歌词的时长，随后淡入正常胶囊元素。 */
+private const val CapsuleLyricHoldMs = 1000L
+
+/** 歌词与胶囊元素交叉淡变的时长。 */
+private const val CapsuleLyricFadeMs = 320
+
+/** 胶囊歌词句间切换的入场时长。 */
+private const val CapsuleLyricLineFadeMs = 220
+
+/** 胶囊歌词旧句退场时长，略短于新句入场避免两行叠在一起发糊。 */
+private const val CapsuleLyricLineFadeOutMs = 150
 
 /** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
 private val NavBarOnlyHeight: Dp = 82.dp
@@ -1160,7 +1317,9 @@ private fun MiniPlayer(
     artist: String,
     coverUrl: String?,
     queueOpen: Boolean,
-    hideCapsule: Boolean,
+    hideCapsule: () -> Boolean,
+    lyricPeekActive: Boolean,
+    lyricPeekAmount: () -> Float,
     onCapsuleBoundsChanged: (Rect) -> Unit,
     onCapsuleCoverBoundsChanged: (Rect) -> Unit,
     onOpenDragStart: () -> Unit,
@@ -1208,7 +1367,7 @@ private fun MiniPlayer(
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)
             // 过渡动画在覆盖层里画同一只胶囊，真实胶囊先隐起来避免重影。
-            .graphicsLayer { alpha = if (hideCapsule) 0f else 1f },
+            .graphicsLayer { alpha = if (hideCapsule()) 0f else 1f },
     ) {
         // 长按调整进度：拖动期间不暂停播放，松手才提交目标位置
         // agents see: .agents/memories/codes/ui-App.md#长按胶囊调整播放进度
@@ -1229,7 +1388,7 @@ private fun MiniPlayer(
                     // 外层手势消费抬手拦不住它，因此不用 onClick 委托点击。
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (latestHideCapsule.value) return@awaitEachGesture
+                        if (latestHideCapsule.value()) return@awaitEachGesture
                         // 播放键、队列键等子按钮已经消费按下，不归胶囊处理。
                         if (down.isConsumed) return@awaitEachGesture
                         val press = PressInteraction.Press(down.position - Offset(bezelPx, bezelPx))
@@ -1324,21 +1483,24 @@ private fun MiniPlayer(
                 ) {
                     // 强调色进度铺满整块：折叠时是胶囊的底色，展开后只有露出的边角能看到。
                     // 过渡期间真实胶囊虽被隐藏，仍要跟上进度，否则交接的第一帧会闪回旧进度。
-                    CompositionLocalProvider(
-                        LocalTabContentVisible provides (LocalTabContentVisible.current || hideCapsule),
-                    ) {
-                        CapsuleProgressBackground(
-                            durationMs = durationMs,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
-                            scrubFraction = scrubFraction,
-                            scrubDimmed = scrubCanceled,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clip(innerShape),
-                        )
-                    }
+                    CapsuleProgressHost(
+                        durationMs = durationMs,
+                        scrubFraction = scrubFraction,
+                        scrubDimmed = scrubCanceled,
+                        innerShape = innerShape,
+                        hideCapsule = hideCapsule,
+                        modifier = Modifier.matchParentSize(),
+                    )
 
-                    Column {
+                    Column(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (lyricPeekActive) {
+                                (1f - lyricPeekAmount()).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                        },
+                    ) {
                         // 折叠行：高度固定，展开时上半部分保持原样。
                         Row(
                             modifier = Modifier
@@ -1357,7 +1519,7 @@ private fun MiniPlayer(
                                     .pointerInput(playback.trackId) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            if (latestHideCapsule.value) return@awaitEachGesture
+                                            if (latestHideCapsule.value()) return@awaitEachGesture
                                             var started = false
                                             var released = false
                                             var upPx = 0f
@@ -1516,6 +1678,15 @@ private fun MiniPlayer(
                             }
                         }
                     }
+                    if (lyricPeekActive) {
+                        CapsuleLyricPeek(
+                            state = state,
+                            playback = playback,
+                            amount = lyricPeekAmount,
+                            onOpen = onOpen,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -1564,6 +1735,159 @@ private fun MiniPlayer(
                             placeable.placeRelative(0, -(placeable.height + bubbleGapPx))
                         }
                     },
+            )
+        }
+    }
+}
+
+/**
+ * 迷你播放条的进度底色宿主：把隐藏状态读取收进这个小组合，
+ * 过渡结束后隐藏标记翻转只重组这一小块，不带着整条胶囊重走一遍。
+ */
+@Composable
+private fun CapsuleProgressHost(
+    durationMs: Long,
+    scrubFraction: Float?,
+    scrubDimmed: Boolean,
+    innerShape: RoundedCornerShape,
+    hideCapsule: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    // 收起动画每帧都改进度，隐藏标记只在交接阈值翻转一次；
+    // 用派生状态只在布尔值变化时重组，不把逐帧进度读进组合。
+    val latestHideCapsule = rememberUpdatedState(hideCapsule)
+    val capsuleHidden by remember { derivedStateOf { latestHideCapsule.value() } }
+    CompositionLocalProvider(
+        LocalTabContentVisible provides (LocalTabContentVisible.current || capsuleHidden),
+    ) {
+        CapsuleProgressBackground(
+            durationMs = durationMs,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
+            scrubFraction = scrubFraction,
+            scrubDimmed = scrubDimmed,
+            modifier = modifier.clip(innerShape),
+        )
+    }
+}
+
+/** 胶囊歌词预览的当前句：句号与左右对齐一起作为切换目标。 */
+private data class CapsuleLyricLine(val index: Int, val text: String, val alignRight: Boolean)
+
+// 胶囊歌词预览须与歌词页同步选行外推
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
+/**
+ * 收起后直接叠在现有胶囊上的歌词展示：隐藏正常控件与元素，只留当前句，
+ * 1 秒后随正常胶囊元素交叉淡入淡出。触摸由这层接管，点按或上滑立刻重开播放页。
+ *
+ * 句子按播放位置实时计算并与歌词页共用同一套选行与外推口径；收起途中换句也能跟上，
+ * 换句用短促的上下交叉淡变，空白行沿用上一句，避免胶囊在预览期间露出普通元素。
+ * 水平几何按收起时歌词页缩小后的内容宽度与主/右声部对齐还原，交接瞬间文字不会横移。
+ */
+@Composable
+private fun CapsuleLyricPeek(
+    state: FollowAppState,
+    playback: PlaybackState,
+    amount: () -> Float,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fontFamily = rememberLyricFontFamily()
+    val style = remember(fontFamily) { LyricStyle.Default.copy(fontFamily = fontFamily) }
+    val latestOnOpen = rememberUpdatedState(onOpen)
+    val window = LocalWindowSize.current
+    // 收起时歌词页按 LyricsMinScale 以屏幕中心缩放，内容宽度同步缩窄；
+    // 直接铺满胶囊或强制居中会让左右对齐的文字在交接帧跳位置。
+    val lyricViewportWidth = remember(window) {
+        val pageContentWidth = (window.contentMaxWidth - 48.dp).coerceAtLeast(0.dp)
+        minOf(pageContentWidth, window.playerMaxWidth) * LyricsMinScale
+    }
+    val track = state.displayedTrack(playback)
+    val offsetMs = track?.lyricOffsetMs ?: 0L
+    val lines = state.lyrics?.lines
+        ?.takeIf { state.lyricsTrackId == track?.id }
+        .orEmpty()
+    val rightAlignedSpeakers = remember(lines) { duetRightAlignedSpeakers(lines) }
+    val smoothPosition = rememberSmoothPosition(
+        position = { Playback.controller.progress.value.positionMs - offsetMs },
+        isPlaying = playback.isPlaying,
+        anchorKey = track?.id to offsetMs,
+    )
+    val shownLine by remember(lines, rightAlignedSpeakers) {
+        derivedStateOf {
+            val index = currentLyricMainLineIndex(lines, smoothPosition.value)
+            var display = index
+            while (display > 0 && lines.getOrNull(display)?.text.isNullOrBlank()) display--
+            val line = lines.getOrNull(display)
+            CapsuleLyricLine(
+                index = display,
+                text = line?.text?.trim().orEmpty(),
+                alignRight = rightAlignedSpeakers.contains(line?.speaker),
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                var opened = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) {
+                        if (!opened) latestOnOpen.value()
+                        break
+                    }
+                    val travel = change.position - down.position
+                    if (!opened && travel.y < 0f && abs(travel.y) > abs(travel.x) &&
+                        travel.getDistance() > viewConfiguration.touchSlop
+                    ) {
+                        opened = true
+                        latestOnOpen.value()
+                    }
+                }
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = shownLine,
+            transitionSpec = {
+                val enter = fadeIn(
+                    tween(durationMillis = CapsuleLyricLineFadeMs, easing = EmphasizedEasing),
+                ) + slideInVertically(
+                    animationSpec = tween(durationMillis = CapsuleLyricLineFadeMs, easing = EmphasizedEasing),
+                    initialOffsetY = { height -> height / 2 },
+                )
+                val exit = fadeOut(
+                    tween(durationMillis = CapsuleLyricLineFadeOutMs, easing = FastOutSlowInEasing),
+                ) + slideOutVertically(
+                    animationSpec = tween(durationMillis = CapsuleLyricLineFadeOutMs, easing = FastOutSlowInEasing),
+                    targetOffsetY = { height -> -height / 2 },
+                )
+                (enter togetherWith exit).using(SizeTransform(clip = false))
+            },
+            modifier = Modifier
+                .width(lyricViewportWidth)
+                .graphicsLayer { alpha = amount().coerceIn(0f, 1f) },
+            contentAlignment = Alignment.Center,
+            label = "capsule-lyric-line",
+        ) { line ->
+            Text(
+                text = line.text,
+                style = TextStyle(
+                    fontFamily = style.fontFamily,
+                    fontSize = style.fontSize * LyricsMinScale,
+                    lineHeight = style.lineHeight * LyricsMinScale,
+                    fontWeight = style.activeWeight,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (line.alignRight) TextAlign.End else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -1767,159 +2091,6 @@ private fun CapsuleButton(
             content()
         }
     }
-}
-
-/**
- * 过渡容器里的胶囊外观：与真实迷你播放条保持同一套包边、底色、进度与排列。
- *
- * 尺寸由外层按胶囊实测矩形给定；封面可暂时隐藏，由封面共享变形层接管。
- * 元素按入场进度各自出现：外壳与按钮渐显，进度底色自左向右擦入，
- * 封面缩放淡入，文字上移淡入。
- */
-@Composable
-private fun MiniPlayerCapsuleFace(
-    playback: PlaybackState,
-    title: String,
-    artist: String,
-    coverUrl: String?,
-    hideCover: Boolean,
-    reveal: () -> Float,
-    progressReveal: () -> Float,
-    showElements: Boolean = true,
-) {
-    val durationMs = playback.durationMs
-    val bezelShape = RoundedCornerShape(MiniPlayerCorner)
-    val innerShape = RoundedCornerShape(MiniPlayerCorner - MiniPlayerBezel)
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 外壳只负责包边与底色，单独渐显，不压住内容元素各自的入场节奏。
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = CapsuleBezelAlpha),
-            shape = bezelShape,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) },
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = innerShape,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(MiniPlayerBezel),
-            ) {}
-        }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .padding(MiniPlayerBezel)
-                .clip(innerShape),
-        ) {
-            CompositionLocalProvider(LocalTabContentVisible provides true) {
-                CapsuleProgressBackground(
-                    durationMs = durationMs,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
-                    reveal = progressReveal,
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
-            if (showElements) Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(MiniPlayerRowHeight)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (hideCover) {
-                        Spacer(Modifier.size(52.dp))
-                    } else {
-                        CoverArt(
-                            url = coverUrl,
-                            modifier = Modifier
-                                .size(52.dp)
-                                .graphicsLayer {
-                                    val a = revealPhase(reveal(), 0.15f, 0.62f)
-                                    alpha = a
-                                    val scale = 0.92f + 0.08f * a
-                                    scaleX = scale
-                                    scaleY = scale
-                                },
-                            cornerRadius = FollowRadius.medium,
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer {
-                                val a = revealPhase(reveal(), 0.22f, 0.72f)
-                                alpha = a
-                                translationY = (1f - a) * 8.dp.toPx()
-                            },
-                    ) {
-                        Text(
-                            text = title.ifBlank { "未在播放" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = artist.ifBlank { " " },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.QueueMusic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) }
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (playback.isPlaying) {
-                                Icons.Rounded.Pause
-                            } else {
-                                Icons.Rounded.PlayArrow
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 进度底色擦入用的贝塞尔：缓慢起步、柔和收尾，比外壳入场拖得更久。 */
-private val ProgressRevealEasing = CubicBezierEasing(0.42f, 0f, 0.18f, 1f)
-
-/** 把总入场进度映射到某个元素的子区间，再用贝塞尔缓入缓出；区间外取 0 或 1。 */
-private fun revealPhase(progress: Float, from: Float, to: Float): Float {
-    val t = ((progress - from) / (to - from)).coerceIn(0f, 1f)
-    return ProgressRevealEasing.transform(t)
 }
 
 /** 双层胶囊的包边宽度，内层圆角相应减去这一圈。 */

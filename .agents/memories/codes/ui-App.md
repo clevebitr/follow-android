@@ -170,3 +170,40 @@
   否则宽屏上封面会长成半屏。
 - 高度只要是「列表可视区」就别写死：弹层列表取窗口高度的六成并夹在 240–520dp。
   真正要保留的固定高度只有参与几何换算的那些（队列行 68dp 承担拖动位移换格数）。
+
+
+# 冷启动展开动画的载体与帧预算
+
+- 冷启动没有正在播放的曲子时，胶囊原来要求 `playback.hasTrack && hasNowPlaying` 才显示；
+  用户点歌后播放器异步解析/起播还没追上，胶囊不存在，`PlayerExpandTransition` 拿不到源矩形，
+  展开动画直接丢失，只剩封面突然铺在曲库上。现在胶囊改由 `hasNowPlaying`（`displayedTrack` 已含
+  pending 曲目）驱动，点歌即按库内曲目先落位，展开与封面共享变形都有载体。
+- 胶囊入场只能用淡入，不能带纵向滑入：滑动过程中 `boundsInRoot()` 每帧都在变，
+  展开起点会跟着漂移；实测矩形稳定前过渡层也不铺播放页内容，先让真实胶囊留在原地。
+- 展开流程等胶囊外框、胶囊封面与播放页封面矩形都上报并稳定一帧后才启动弹簧；
+  过渡开关（`playerTransitionActive`）与这些矩形只能在绘制/图层/lambda 里读，
+  不能在 App 或 PlayerScreen 组合期读：翻转一次就会整树重组并吃掉入场收尾帧。
+  `PlayerExpandTransition` 的裁剪判断放在 `drawWithContent` 里，源矩形缺失时直接不画内容，
+  不要给整层再套常驻 `graphicsLayer`。
+- 展开期间暂停控制面板星尘（静置 500ms 后再启动），否则粒子初始化与 30fps 画布绘制
+  会落在动画帧上；`PanelRhythm` 单独成组，开关只重组这一小块。
+- 离屏的统计墙不能在每次起播刷新统计时跟着重组：被盖住或不在当前分区时不要读 `state.stats`，
+  用上一次可见快照占位；否则 84 格热力图与卡片会一起消耗展开帧预算。
+- 点歌链路里所有磁盘与网络初始化都不得留在主线程：`LyricsRepository` 读缓存/解析 JSON 走
+  `Dispatchers.Default`，`BilibiliApi.resolve/refreshAudio` 在后台线程，`LibraryStore` 落盘走
+  合并队列单协程，`AppLog` 只按字节数判断截断而不是每写一行读整份日志，`FollowHttp` 在
+  `FollowAppState` 创建时预热。
+
+
+# 粒子背景的渐显与收尾交接
+
+- 迷你胶囊不做额外渐显：缩放过渡期间用 `hideCapsule` 直接隐藏，动画结束后立刻显示即可；
+  之前误把“由无到有”的渐显需求加到胶囊上，会变成胶囊缩完消失再淡入，反而多一次跳变。
+- 需要渐显的是控制面板的星尘粒子：过渡期间 `pauseRhythm` 停掉绘制，收尾静置 120ms 后重新组合，
+  由 `ControlPanelStardustBackground` 自己用 860ms、`EmphasizedEasing` 把整体亮度从 0 推到 1。
+  渐显在 30fps 节拍上推进（与粒子本身的 `PlayingTickMs` 同频），只在 Canvas 绘制阶段读强度，
+  不按屏幕刷新率逐帧重绘整块粒子；退出/隐藏直接卸载组合，不做退场动画。
+- 收起末端用 `CloseHandoffProgress = 0.005` 做无缝交接：容器进度低于 0.5% 时覆盖层不再绘制、
+  `hideMiniCapsule` 也提前放行真实胶囊；真实胶囊在最后一帧就位，随后的 `cleanupAfterExit()` 不会再跳一下。
+- `CapsuleProgressHost` 的隐藏判断含进度比较，必须包在 `derivedStateOf` 里读，
+  否则收起动画每帧推进进度都会重组这一小块；派生状态只在交接阈值翻转时失效重组。

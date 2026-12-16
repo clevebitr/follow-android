@@ -86,3 +86,17 @@
   若改用 `animateColorAsState`，换曲后会有整段满帧重绘，等于把刚省下的开销又还回去。
 - 遮罩要按模式分开：静态版需要厚遮罩压住模糊封面的细节，流体版必须薄
   （0.18→0.82），否则光斑会被整片抹平，看起来还是「只是一张模糊封面」。
+
+
+# 静态模糊背景与换曲换色时机
+
+- 静态档整屏 `Modifier.blur(56dp)` 的 RenderEffect 实测一帧要 14–16ms GPU（120Hz 预算 8.3ms），
+  展开期间每帧重合成直接掉帧。现在模糊层按半分辨率布局（`fillMaxSize(0.5f)`）再用
+  `graphicsLayer` 以左上角为原点放大 2 倍，模糊半径折半；渲染像素量只有原来的四分之一，
+  观感一致。注意缩放的是带 RenderEffect 的图层本身，不要给它再加位移动画。
+- 换曲后 `dynamicColorScheme` 虽在后台线程算，但把新配色套到 `MaterialTheme` 会让全应用
+  （常驻的四个分区 + 播放页）一起重组；实测 debug 包一次近百毫秒、release 也有三十多毫秒。
+  因此 `AppThemeHost` 把封面取色延后到播放页过渡收尾且静置 400ms 后再应用（`appliedUrl`），
+  避免正好压在展开动画或切歌淡入淡出上；等待标志取 `!playerTransitionActive && (!keepPlayer || chromeProgress >= 0.999f)`。
+  不能直接复用 `playerChromeSettled`：播放页从未打开或已收起时 `chromeProgress` 停在 0，
+  在列表里切歌会让配色永远等不到更新。

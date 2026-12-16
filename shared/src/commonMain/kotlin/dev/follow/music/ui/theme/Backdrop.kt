@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -85,14 +86,27 @@ fun FollowBackdrop(
                         .build()
                 }
 
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                // 静态档模糊背景按半分辨率离屏求值再放大铺满：模糊半径折半后观感一致，
+                // 但 RenderEffect 只处理四分之一的像素量；全屏模糊不再拖慢播放页动画。
+                // agents see: .agents/memories/codes/ui-Theme.md#静态模糊背景与换曲换色时机
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .blur(BackdropDefaults.StaticBlur),
-                )
+                        .fillMaxSize(0.5f)
+                        .graphicsLayer {
+                            scaleX = 2f
+                            scaleY = 2f
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        },
+                ) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(BackdropDefaults.StaticBlur / 2f),
+                    )
+                }
             }
         }
 

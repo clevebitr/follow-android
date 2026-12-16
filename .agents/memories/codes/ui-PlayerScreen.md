@@ -48,12 +48,9 @@
   播放页背景按容器进度 `backdropAlpha` 淡入/淡出。
 - 容器矩形与封面变形矩形的进度一律夹在 `0..1`：`FollowMotion.slowSpatial` 在目标处会过冲，
   不夹的话收起时进度会短暂小于 0，封面会缩到胶囊位置下方再弹回，看起来像过冲。
-- 元素切换阶段（`slotActive`）不再把胶囊完整外观整体淡入：外壳与按钮按 `slotProgress` 渐显，
-  胶囊封面缩放淡入、标题与艺人上移淡入，各自取 `revealPhase` 子区间错开节奏；
-  进度底色用 `CapsuleProgressBackground` 的 `reveal` 参数自左向右擦入。
-  `slotProgress` 走 420ms 的 `EmphasizedEasing`；进度底色单独用 `slotFillProgress` 走 720ms 的
-  贝塞尔曲线（`ProgressRevealEasing`，0.42,0,0.18,1），比外壳慢一截且有明显缓入缓出。
-  `revealPhase` 内部也用贝塞尔映射，不走线性。
+- 收起不再有独立的胶囊外观渐显阶段：容器缩到胶囊位置就立刻 `cleanupAfterExit(); state.back()`，
+  把画面与交互交回真实迷你胶囊和分区页；之前那套 `slotProgress` 元素渐显与歌词停留会让覆盖层
+  继续拦截列表滑动、导航栏与胶囊点击 1~1.7 秒，已整体移除。
 - 这一链路的曲线统一走 `FollowMotion`：容器与面板用 spatial 弹簧，顶部 UI 显隐与封页文字、
   歌词居中等透明度/位移用 effects 弹簧（阻尼 1，入场与回弹用 `slowEffects`，退出用 `defaultEffects`）；
   只有需要精确落到 1 或自定义曲线的子阶段进度用 `tween`，不叠 `FastOutSlowInEasing`。
@@ -70,13 +67,11 @@
 - 退出编排（点击/返回）：不再依次等待，顶部 UI 隐藏、面板滑出、歌词居中与容器缩小同时开始
   （与下滑手势同一套并发动画）；统计页先切到歌词页再并发退出。封面页退出用封面变形回胶囊，
   封面页文字由独立的 `coverContentProgress` 在收起一开始便隐去（不能只跟随 `chromeProgress`，
-  下滑拖动时它是跟手进度），回弹时再与顶栏一起渐显，缩小中的封面上不会带着标题与专辑入口；
-  胶囊标题/按钮在最后入场，封面由变形层固定占位（`hideSlotFaceCover = true`）。
+  下滑拖动时它是跟手进度），回弹时再与顶栏一起渐显，缩小中的封面上不会带着标题与专辑入口。
   歌词页退出时歌词作为缩放主体，全程只用 pager 的 `graphicsLayer` 做变换、**不改变布局约束也不重排**：
   `AppleMusicLyrics` 上报当前行中心，pager 以当前行为锚点等比缩小到不低于 0.55（`LyricsMinScale`），
   同时平移到容器中心；超出当前句的相邻行用绘制阶段裁剪带隐藏，不能改歌词布局尺寸，否则手拖时
-  每帧重测会抖。缩到胶囊时只露出当前一句；停留约 1 秒后用 `slotProgress` 把歌词淡出、
-  胶囊元素按入场进度各自出现。统计页退出先请求切到歌词页，**切页必须瞬跳**（`scrollToPage`，
+  每帧重测会抖。统计页退出先请求切到歌词页，**切页必须瞬跳**（`scrollToPage`，
   不播翻页动画）：翻页动画未结束时收起已开始，统计页会留在旁侧被一起缩放，看起来像信息页 UI
   残留在歌词页。歌词页若在收起中途才首次进入组合，`instantEntry` 让它直接把所有行落到当前句，
   不播从 2 倍视口高度飞入的入场动画，否则飞入中的无关歌词会穿过收起裁剪带；
@@ -102,3 +97,51 @@
   内部封面按目标矩形布局再用画布平移/缩放映射到当前插值矩形，圆角不会被非等比缩放拉扁。
   途中把胶囊小缩略图交叉淡入为原图，避免原图未加载时先闪占位色。目标封面矩形未测量时用胶囊封面
   矩形兜底，避免第一帧封面消失。
+
+
+# 切歌时封面与曲名的过渡
+
+- 封面页封面与文字、底部控制条曲目信息用 `AnimatedContent` 做切歌交叉淡入淡出，
+  状态用 `PlayerTrackInfo`/`PlayerCoverKey` 快照而不是整个 `Track`：播放计数与收听时长每十秒
+  落盘一次，若直接以 `Track` 为目标会在播放中反复触发过渡。
+- 展开流程里的 `PlayerExpandTransition` 与 `PlayerCoverMorph` 都只通过 lambda 读取过渡状态与矩形；
+  `PlayerScreen` 的 `hideCover`、`pauseRhythm` 同样是 lambda，让过渡结束的翻转只改绘制属性，
+  不重组玩家页与根组合。
+
+
+# 收为胶囊后的即时交互
+
+- 容器缩到胶囊位置即结束收起：`runCloseSequence`/`finishDismissFromDrag` 及取消上滑的分支
+  用 240ms 的 `CloseViewportSpec` 加快容器视口与面板收敛，动画收尾后立刻
+  `cleanupAfterExit(); state.back()`，不再有歌词停留、胶囊元素渐显/进度擦入的覆盖层阶段。
+  末端 `progress <= 0.02` 时 `PlayerExpandTransition` 通过 `yieldToCapsule` 停止绘制、
+  `hideMiniCapsule` 提前放行真实胶囊，让最后一帧直接由真实迷你胶囊接管，避免内容跳变。
+- 原因：那段装饰动画仍由播放页覆盖层绘制，它带着全套 pointerInput 且盖在分区列表、导航栏、
+  真实迷你胶囊之上；真实胶囊又被 `hideCapsule` 隐着并跳过手势，收尾协程还要等动画结束才
+  `state.back()`。结果是胶囊看起来已经落位后 1~1.7 秒内，快速滑动列表、点导航栏或再点胶囊
+  都没有响应，甚至被稍后的 `state.back()` 覆盖。
+- 不要再用透明代理或延后收尾去补这段交互：直接缩短到胶囊即为结束，收起动画只保留容器弹簧、
+  面板/顶栏/歌词居中与封面变形；真实 MiniPlayer 与分区页从一开始就在最终位置可交互。
+- 从歌词/统计页收起后的 1 秒当前歌词展示直接渲染在**现有迷你胶囊内**：`capsuleLyricPeekActive`
+  为真时把正常胶囊元素整列 alpha 压到 0，胶囊壳与进度底色保留，居中画 0.55 倍字号的当前句；
+  1 秒后用 320ms `EmphasizedEasing` 让歌词与正常元素交叉淡变，不做单独的装饰覆盖层。
+  胶囊落地即可点：歌词层自己接管触摸，点按或上滑立刻重开播放页；点导航、切歌重新进播放页
+  都会先调用 `dismissCapsuleLyricPeek()` 立即收掉歌词。收起时不要等歌词展示结束再 `state.back()`。
+
+# 胶囊上的歌词预览
+
+- 预览必须在收起动画**开始前**激活（`beginCapsuleLyricPeek`），不能等容器缩到胶囊后再设置：
+  `CloseHandoffProgress` 会提前放行真实胶囊，等动画结束再开预览的话，交接那几帧会露出
+  正常胶囊的封面/标题/按钮，随后歌词再硬切上来，既露馅又慢半拍。1 秒停留从容器落地后
+  （`scheduleCapsuleLyricPeekFade`）才开始计时，不要消耗在收起动画上。
+- 预览句子不能只在收起时快照一次：`CapsuleLyricPeek` 内部用 `rememberSmoothPosition` 按帧外推
+  播放位置，`currentLyricMainLineIndex` 与歌词页 `LyricLayout` 共用和声行分组口径，
+  收起途中和停留期间换句都能与歌词页同步；直接读 `Playback.controller.progress.value`
+  会卡在 120ms 轮询上，快照文本更会整秒停留在旧句。
+- 预览层在 `capsuleLyricPeekActive` 期间始终渲染并压住正常胶囊元素，空白行沿用上一句，
+  换句用短促上移交叉淡变，避免整句硬切；切歌或再次打开播放页立即收掉预览。
+- 预览的水平几何要还原收起时歌词页缩小后的状态：歌词内容宽度按
+  `min(contentMaxWidth - 48dp, playerMaxWidth) * LyricsMinScale` 居中裁出，
+  再按 `duetRightAlignedSpeakers` 决定左对齐或右对齐，不能铺满胶囊或强制居中，
+  否则视口缩小的左/右对齐文字会在交接帧横跳到胶囊中心，再次露馅。
+  不要恢复整屏视口蒙版：那层带着播放页的 pointerInput，会拦截胶囊与分区页点击。
