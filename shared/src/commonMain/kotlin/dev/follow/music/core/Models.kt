@@ -93,6 +93,7 @@ data class LyricWord(
  *
  * [words] 多于一段且拼接后与 [text] 一致时才能逐字高亮；
  * 否则整行随时间轴一次性点亮，不做字符级推测。
+ * [isBacking] 标记整行被圆括号包裹的和声/对唱副行，展示时作为副行右对齐并紧跟主行。
  */
 @Serializable
 data class LyricLine(
@@ -101,6 +102,7 @@ data class LyricLine(
     val text: String,
     val words: List<LyricWord> = emptyList(),
     val translation: String? = null,
+    val isBacking: Boolean = false,
 ) {
     val hasWordTiming: Boolean
         get() = words.size > 1

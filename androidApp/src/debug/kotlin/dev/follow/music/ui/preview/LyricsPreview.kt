@@ -16,7 +16,8 @@ import dev.follow.music.ui.theme.FollowTheme
 /**
  * 歌词页的预览。
  *
- * 逐字、折行、行级三种样本分别对应渲染逻辑的三条分支，调整擦色或排版时看这三张图即可。
+ * 逐字、折行、行级、前奏圆点、对唱和声五种样本分别对应渲染逻辑的五个分支，
+ * 调整擦色、排版、圆点或副行时看这几张图即可。
  * 位置取一个固定时间点，预览因此是静止的，方便对比改动前后。
  */
 @Preview(name = "歌词 · 逐字", widthDp = 360, heightDp = 640)
@@ -35,6 +36,18 @@ fun LyricsWrappedPreview() {
 @Composable
 fun LyricsLineLevelPreview() {
     LyricsStage(lines = LyricSamples.lineLevel, positionMs = 5_400L)
+}
+
+@Preview(name = "歌词 · 前奏圆点", widthDp = 360, heightDp = 640)
+@Composable
+fun LyricsInterludePreview() {
+    LyricsStage(lines = LyricSamples.withInterlude, positionMs = 2_500L)
+}
+
+@Preview(name = "歌词 · 对唱和声", widthDp = 360, heightDp = 640)
+@Composable
+fun LyricsBackingPreview() {
+    LyricsStage(lines = LyricSamples.withBacking, positionMs = 2_400L)
 }
 
 @Preview(name = "歌词 · 空态", widthDp = 360, heightDp = 640)

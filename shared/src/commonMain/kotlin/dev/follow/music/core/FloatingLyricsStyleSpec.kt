@@ -40,6 +40,12 @@ object FloatingLyricsMotion {
     /** 单个词起始时上浮的高度（em）：0.0588em 在 26sp 下约一两像素，看着只是「抬了一下」。 */
     const val WordLiftEm = 0.0588f
 
+    /** 上浮到这个比例就当已经落位：剩下的位移不到十分之一像素，不值得每帧再算一次。 */
+    const val WordLiftSettled = 0.9f
+
+    /** 上浮小于这个比例的词不动：省掉一次裁剪与重画。 */
+    const val WordLiftVisible = 0.005f
+
     /** 没有逐字时间轴的行，从行首起用这么久整行亮满。 */
     const val LineLightMs = 300L
 
@@ -74,7 +80,7 @@ object FloatingLyricsMotion {
      * Compose 的 `CubicBezierEasing` 也能算，但 `core` 不依赖 Compose，
      * 二十行牛顿迭代就够用，还能单测。
      */
-    private fun cubicBezierEase(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+    internal fun cubicBezierEase(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
         if (t <= 0f) return 0f
         if (t >= 1f) return 1f
 

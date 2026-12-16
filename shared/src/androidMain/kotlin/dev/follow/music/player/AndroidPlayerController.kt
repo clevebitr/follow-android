@@ -3,6 +3,7 @@ package dev.follow.music.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * Android 播放实现：界面侧只持有 MediaController，真正的 ExoPlayer 在后台服务里。
@@ -48,6 +50,8 @@ private class AndroidPlayerController(
     private var pendingQueue: List<PlayableTrack>? = null
     private var pendingIndex: Int = 0
     private var pendingPositionMs = 0L
+    private var pendingSeekMs: Long? = null
+    private var pendingSeekAtUptimeMs = 0L
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -58,6 +62,11 @@ private class AndroidPlayerController(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             mutableState.value = mutableState.value.copy(error = error.message ?: "播放失败")
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // 换曲后旧的待确认跳转目标不再适用，否则会盖住新曲位置。
+            pendingSeekMs = null
         }
     }
 
@@ -100,6 +109,7 @@ private class AndroidPlayerController(
         startIndex: Int,
         startPositionMs: Long,
     ) {
+        pendingSeekMs = null
         val items = tracks.map { playable -> playable.toMediaItem() }
         val index = startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         if (items.isEmpty()) return
@@ -163,16 +173,33 @@ private class AndroidPlayerController(
     }
 
     override fun next() {
+        pendingSeekMs = null
         controller?.seekToNextMediaItem()
     }
 
     override fun previous() {
+        pendingSeekMs = null
         controller?.seekToPreviousMediaItem()
     }
 
+    // 跳转后先乐观上报目标位置，屏蔽旧进度
+    // agents see: .agents/memories/codes/player-AndroidPlayerController.md#跳转后的进度回写
     override fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs)
-        publishProgress()
+        val mediaController = controller ?: return
+        val durationMs = mutableState.value.durationMs
+        val target = when {
+            durationMs > 0L -> positionMs.coerceIn(0L, durationMs)
+            else -> positionMs.coerceAtLeast(0L)
+        }
+        // MediaController 的跳转是异步命令，立刻读 currentPosition 仍是旧值；
+        // 先乐观上报目标位置，并在播放器追上之前屏蔽旧位置，否则歌词会先闪回旧位置。
+        pendingSeekMs = target
+        pendingSeekAtUptimeMs = SystemClock.uptimeMillis()
+        mediaController.seekTo(target)
+        mutableProgress.value = PlaybackProgress(
+            positionMs = target,
+            bufferedMs = mutableProgress.value.bufferedMs,
+        )
     }
 
     override fun setShuffle(enabled: Boolean) {
@@ -192,6 +219,7 @@ private class AndroidPlayerController(
 
     override fun stop() {
         val mediaController = controller ?: return
+        pendingSeekMs = null
         // 只 stop 不清队列的话，currentMediaItem 仍在，界面会继续显示上一首。
         mediaController.stop()
         runCatching { mediaController.clearMediaItems() }
@@ -224,10 +252,24 @@ private class AndroidPlayerController(
 
     private fun publishProgress() {
         val mediaController = controller ?: return
+        val reportedMs = mediaController.currentPosition.coerceAtLeast(0L)
+        val pendingMs = pendingSeekMs
+        val positionMs = if (pendingMs != null && isSeekStillPending(pendingMs, reportedMs)) {
+            pendingMs
+        } else {
+            pendingSeekMs = null
+            reportedMs
+        }
         mutableProgress.value = PlaybackProgress(
-            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
+            positionMs = positionMs,
             bufferedMs = mediaController.bufferedPosition.coerceAtLeast(0L),
         )
+    }
+
+    /** 播放器上报位置还没跟上跳转目标时，继续使用目标位置，最多等一个短超时。 */
+    private fun isSeekStillPending(targetMs: Long, reportedMs: Long): Boolean {
+        if (abs(reportedMs - targetMs) <= SEEK_SETTLE_TOLERANCE_MS) return false
+        return SystemClock.uptimeMillis() - pendingSeekAtUptimeMs <= SEEK_SETTLE_TIMEOUT_MS
     }
 
     private fun publish() {
@@ -289,5 +331,7 @@ private class AndroidPlayerController(
 
     private companion object {
         const val POSITION_POLL_MS = 120L
+        const val SEEK_SETTLE_TOLERANCE_MS = 800L
+        const val SEEK_SETTLE_TIMEOUT_MS = 1_200L
     }
 }

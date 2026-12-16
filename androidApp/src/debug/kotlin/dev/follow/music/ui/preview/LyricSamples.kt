@@ -36,6 +36,19 @@ internal object LyricSamples {
         plain("带翻译的行同样整行点亮", startMs = 11_400L, endMs = 15_000L, translation = "Translation stays right under the line"),
     )
 
+    /** 圆点样本：首行前留前奏空白，行与行之间再留一段间奏，用来看等待圆点的位置与点亮进度。 */
+    val withInterlude: List<LyricLine> = listOf(
+        line("前奏之后的第一句", startMs = 5_000, endMs = 8_600, chunk = 2),
+        line("唱完之后留一段间奏", startMs = 13_200, endMs = 16_400, chunk = 2),
+    )
+
+    /** 对唱样本：主句下方挂一条括号副行，用来看副行展开与右对齐。 */
+    val withBacking: List<LyricLine> = listOf(
+        line("主唱这一句先唱", startMs = 0L, endMs = 3_600L, chunk = 2),
+        line("和声在右侧接上", startMs = 1_800L, endMs = 4_600L, chunk = 2).copy(isBacking = true),
+        line("主唱再接下一句", startMs = 4_800L, endMs = 8_000L, chunk = 2),
+    )
+
     /** 按每 [chunk] 个字符切一段，把行区间均分给各段。 */
     private fun line(text: String, startMs: Long, endMs: Long, chunk: Int): LyricLine {
         val span = endMs - startMs

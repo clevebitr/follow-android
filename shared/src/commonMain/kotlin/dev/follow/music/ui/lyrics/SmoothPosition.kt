@@ -100,8 +100,8 @@ private const val MAX_DRIFT_MS = 250L
 /** 判定为「明确往回跳」的最小幅度，小于它的回退一律按抖动处理。 */
 private const val REWIND_JUMP_MS = 1_000L
 
-/** 暂停时的位置轮询间隔；停着的歌词对刷新率不敏感。 */
-private const val PAUSED_POLL_MS = 200L
+/** 暂停时的位置轮询间隔；拖动进度条时位置由外部连续写入，慢轮询会让歌词一格格追。 */
+private const val PAUSED_POLL_MS = 16L
 
 /** 状态写入的最小间隔：120Hz 屏两帧一跳，封顶 60fps。 */
 private const val MIN_EMIT_INTERVAL_NANOS = 15_000_000L

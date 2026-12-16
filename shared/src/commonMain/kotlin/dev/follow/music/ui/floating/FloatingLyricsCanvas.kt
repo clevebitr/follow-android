@@ -401,12 +401,6 @@ private val RingStrokeDp = 2.dp
 /** 未播放那一段描边的透明度：看得见轨迹，又不抢歌词。 */
 private const val RingTrackAlpha = 0.22f
 
-/** 上浮到这个比例就当已经落位：剩下的位移不到十分之一像素，不值得每帧再算一次。 */
-private const val WordLiftSettled = 0.9f
-
-/** 上浮小于这个比例的词不动：省掉一次裁剪与重画。 */
-private const val WordLiftVisible = 0.005f
-
 /**
  * 宽度的弹簧：偏硬、略欠阻尼，几十毫秒就走完大段，只留一点点回弹。
  *
@@ -637,8 +631,8 @@ private fun wordLifts(
         if (charEnd <= charStart) continue
 
         val lift = FloatingLyricsMotion.wordLift((position - word.startMs).toFloat())
-        if (lift > WordLiftVisible) {
-            val settled = lift >= WordLiftSettled
+        if (lift > FloatingLyricsMotion.WordLiftVisible) {
+            val settled = lift >= FloatingLyricsMotion.WordLiftSettled
             val dy = if (settled) liftEm else liftEm * lift
 
             // 一个词可能被折到两个视觉行上：按视觉行拆成几块，各自平移。
@@ -758,13 +752,15 @@ private fun sweepBrush(
     val width = widthPx.coerceAtLeast(1f)
     val rightStop = (right / width).coerceIn(0f, 1f)
     val edgeStop = ((right - featherPx).coerceAtLeast(0f) / width).coerceIn(0f, rightStop)
+    // 透明端沿用同色相，避免擦色边缘插值到透明黑后比整行点亮发灰。
+    val transparent = color.copy(alpha = 0f)
     return if (edgeStop <= 0f) {
-        Brush.horizontalGradient(0f to color, rightStop to Color.Transparent, endX = width)
+        Brush.horizontalGradient(0f to color, rightStop to transparent, endX = width)
     } else {
         Brush.horizontalGradient(
             0f to color,
             edgeStop to color,
-            rightStop to Color.Transparent,
+            rightStop to transparent,
             endX = width,
         )
     }

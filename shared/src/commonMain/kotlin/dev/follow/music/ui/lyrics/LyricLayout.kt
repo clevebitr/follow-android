@@ -4,6 +4,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import dev.follow.music.core.LyricLine
@@ -12,35 +13,62 @@ import kotlin.math.max
 /**
  * 歌词的静态排版结果。
  *
+ * 和声/对唱副行不单独成行：它们挂在主行下方，副行展开时才占高度；
+ * 前奏与间奏的圆点行同样静态不占高度，成为当前行时才由绘制层动画开辟空间。
  * 宽度与歌词内容不变时只测量一次；滚动、缩放、透明度都由绘制阶段处理，
  * 因此播放过程中不会触发重新排版。
  */
 class LyricLayout private constructor(
     val lines: List<LyricLine>,
-    val specs: List<LineSpec>,
+    val rows: List<RowSpec>,
     val contentHeightPx: Float,
     val widthPx: Int,
 ) {
 
-    class LineSpec(
-        val layout: TextLayoutResult,
+    /**
+     * 一行显示内容：主歌词行（可带一条和声副行或圆点行）。
+     *
+     * 圆点行没有文字排版，[lineIndex] 为 -1；[gap] 非空即圆点行。
+     * [backingLayout] 非空表示主行下方挂着一条和声/对唱副行。
+     */
+    class RowSpec(
+        val lineIndex: Int,
+        val gap: LyricGap?,
+        val layout: TextLayoutResult?,
         val translation: TextLayoutResult?,
+        /** 副行在原歌词列表里的下标；没有时为 -1。 */
+        val backingLineIndex: Int,
+        val backingLayout: TextLayoutResult?,
+        /** 副行左边界：按缩进比例右对齐排版，右侧贴齐主行行尾。 */
+        val backingLeftPx: Float,
+        /** 副行展开时额外占用的高度：主副行间距加副行高度。 */
+        val backingOpenHeightPx: Float,
+        /** 该行内容高度，不含行后间距；圆点行取一行的行高。 */
+        val contentHeightPx: Float,
+        /** 该行静态占用高度，含行后间距；圆点行静态不占位。 */
         val heightPx: Float,
+        /** 圆点行完全展开时开辟的高度；歌词行等于 [heightPx]。 */
+        val openHeightPx: Float,
         val topPx: Float,
+        /** 该行开始发声的时间；带副行时取主副行中更早的一个。 */
+        val startMs: Long,
+        /** 该行结束发声的时间；带副行时取主副行中更晚的一个。 */
+        val endMs: Long,
     ) {
-        val textHeightPx: Float get() = layout.size.height.toFloat()
+        val isGap: Boolean get() = gap != null
+        val hasBacking: Boolean get() = backingLayout != null
     }
 
-    /** 当前时间对应的行下标；早于首行时停在 0。 */
-    fun indexAtTime(timeMs: Long): Int {
-        if (specs.isEmpty()) return 0
+    /** 当前时间落在哪一行；圆点行在间隔内优先于前一行，早于首行时停在第一行。 */
+    fun rowAtTime(timeMs: Long): Int {
+        if (rows.isEmpty()) return 0
 
         var low = 0
-        var high = lines.lastIndex
+        var high = rows.lastIndex
         var result = 0
         while (low <= high) {
             val mid = (low + high) / 2
-            if (lines[mid].startMs <= timeMs) {
+            if (rows[mid].startMs <= timeMs) {
                 result = mid
                 low = mid + 1
             } else {
@@ -51,17 +79,17 @@ class LyricLayout private constructor(
     }
 
     /** 画布纵坐标（已含滚动偏移）落在哪一行。 */
-    fun indexAtY(yPx: Float): Int? {
-        if (specs.isEmpty()) return null
+    fun rowAtY(yPx: Float): Int? {
+        if (rows.isEmpty()) return null
 
         var low = 0
-        var high = specs.lastIndex
+        var high = rows.lastIndex
         while (low <= high) {
             val mid = (low + high) / 2
-            val spec = specs[mid]
+            val row = rows[mid]
             when {
-                yPx < spec.topPx -> high = mid - 1
-                yPx > spec.topPx + spec.heightPx -> low = mid + 1
+                yPx < row.topPx -> high = mid - 1
+                yPx > row.topPx + row.heightPx -> low = mid + 1
                 else -> return mid
             }
         }
@@ -72,15 +100,16 @@ class LyricLayout private constructor(
      * 当前行的加粗变体。
      *
      * 加粗后字形变宽，折行数可能与基线不同；一旦不同就放弃加粗，
-     * 以保证行高与位置不因高亮状态而跳动。
+     * 以保证行高与位置不因高亮状态而跳动。圆点行没有文字，直接返回 null。
      */
     fun activeVariant(
         measurer: TextMeasurer,
-        index: Int,
+        rowIndex: Int,
         style: LyricStyle,
     ): TextLayoutResult? {
-        val line = lines.getOrNull(index) ?: return null
-        val spec = specs.getOrNull(index) ?: return null
+        val row = rows.getOrNull(rowIndex) ?: return null
+        val line = lines.getOrNull(row.lineIndex) ?: return null
+        val spec = row.layout ?: return null
 
         val bold = measurer.measure(
             text = line.text,
@@ -88,14 +117,14 @@ class LyricLayout private constructor(
             constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1)),
         )
 
-        return bold.takeIf { it.lineCount == spec.layout.lineCount }
+        return bold.takeIf { it.lineCount == spec.lineCount }
     }
 
     /** 让指定行停在视口内 [alignFraction] 位置所需的滚动量。 */
-    fun targetScrollPx(index: Int, viewportPx: Float, alignFraction: Float): Float {
-        val spec = specs.getOrNull(index) ?: return 0f
+    fun targetScrollPx(rowIndex: Int, viewportPx: Float, alignFraction: Float): Float {
+        val row = rows.getOrNull(rowIndex) ?: return 0f
         val anchor = viewportPx * alignFraction
-        val desired = spec.topPx + spec.textHeightPx / 2f - anchor
+        val desired = row.topPx + row.contentHeightPx / 2f - anchor
         val maxScroll = max(0f, contentHeightPx - viewportPx)
         return desired.coerceIn(0f, maxScroll)
     }
@@ -108,6 +137,32 @@ class LyricLayout private constructor(
             lineHeight = style.lineHeight,
             fontWeight = weight,
         )
+
+        private fun backingStyle(style: LyricStyle) = TextStyle(
+            fontFamily = style.fontFamily,
+            fontSize = style.backingFontSize,
+            lineHeight = style.backingLineHeight,
+            fontWeight = style.inactiveWeight,
+            textAlign = TextAlign.End,
+        )
+
+        /**
+         * 把歌词行按主行分组：紧跟主行的和声行挂到主行下方，不单独成行。
+         *
+         * 首行就是和声行时没有可挂的主行，按普通行处理；
+         * 连续多条和声行只保留最后一条（与 AMLL 的分组行为一致）。
+         */
+        private fun groupEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
+            val entries = mutableListOf<Pair<Int, Int>>()
+            for ((index, line) in lines.withIndex()) {
+                if (line.isBacking && entries.isNotEmpty()) {
+                    entries[entries.lastIndex] = entries.last().first to index
+                } else {
+                    entries += index to -1
+                }
+            }
+            return entries
+        }
 
         fun measure(
             measurer: TextMeasurer,
@@ -124,37 +179,105 @@ class LyricLayout private constructor(
                 lineHeight = style.translationLineHeight,
                 fontWeight = FontWeight.Normal,
             )
+            val backingStyle = backingStyle(style)
 
             val constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1))
             val gapPx = with(density) { style.lineGap.toPx() }
             val translationGapPx = with(density) { style.translationGap.toPx() }
+            val lineHeightPx = with(density) { style.lineHeight.toPx() }
+            val backingGapPx = with(density) { style.backingGap.toPx() }
+            val backingLeftPx = widthPx * style.backingIndentFraction
+            val backingConstraints = Constraints(
+                maxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1),
+            )
 
-            val specs = mutableListOf<LineSpec>()
+            val entries = groupEntries(lines)
+            val spans = entries.map { (mainIndex, backingIndex) ->
+                val main = lines[mainIndex]
+                val backing = lines.getOrNull(backingIndex)
+                if (backing == null) {
+                    LyricSpan(startMs = main.startMs, endMs = main.endMs)
+                } else {
+                    LyricSpan(
+                        startMs = minOf(main.startMs, backing.startMs),
+                        endMs = maxOf(main.endMs, backing.endMs),
+                    )
+                }
+            }
+            val gaps = lyricGapsForSpans(spans)
+
+            val rows = mutableListOf<RowSpec>()
             var cursor = 0f
+            var gapCursor = 0
 
-            for (line in lines) {
+            for ((entryIndex, entry) in entries.withIndex()) {
+                while (gapCursor < gaps.size && gaps[gapCursor].beforeLine == entryIndex) {
+                    val gap = gaps[gapCursor]
+                    // 圆点行平时不占高度，否则没有间奏的歌也会在行间留出空档；
+                    // 展开高度交给绘制层在当前行落在间隔里时动画开辟。
+                    rows += RowSpec(
+                        lineIndex = -1,
+                        gap = gap,
+                        layout = null,
+                        translation = null,
+                        backingLineIndex = -1,
+                        backingLayout = null,
+                        backingLeftPx = 0f,
+                        backingOpenHeightPx = 0f,
+                        contentHeightPx = lineHeightPx,
+                        heightPx = 0f,
+                        openHeightPx = lineHeightPx + gapPx,
+                        topPx = cursor,
+                        startMs = gap.startMs,
+                        endMs = gap.endMs,
+                    )
+                    gapCursor++
+                }
+
+                val mainIndex = entry.first
+                val line = lines[mainIndex]
                 val layout = measurer.measure(text = line.text, style = baseStyle, constraints = constraints)
                 val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
                     measurer.measure(text = text, style = translationStyle, constraints = constraints)
                 }
-
-                var height = layout.size.height.toFloat()
+                var contentHeight = layout.size.height.toFloat()
                 if (translation != null) {
-                    height += translationGapPx + translation.size.height
+                    contentHeight += translationGapPx + translation.size.height
                 }
 
-                specs += LineSpec(
+                val backingIndex = entry.second
+                val backingLine = lines.getOrNull(backingIndex)
+                val backingLayout = backingLine?.let { backing ->
+                    measurer.measure(text = backing.text, style = backingStyle, constraints = backingConstraints)
+                }
+                val backingOpenHeight = if (backingLayout != null) {
+                    backingGapPx + backingLayout.size.height.toFloat()
+                } else {
+                    0f
+                }
+
+                rows += RowSpec(
+                    lineIndex = mainIndex,
+                    gap = null,
                     layout = layout,
                     translation = translation,
-                    heightPx = height + gapPx,
+                    backingLineIndex = backingIndex,
+                    backingLayout = backingLayout,
+                    backingLeftPx = backingLeftPx,
+                    backingOpenHeightPx = backingOpenHeight,
+                    contentHeightPx = contentHeight,
+                    heightPx = contentHeight + gapPx,
+                    openHeightPx = contentHeight + gapPx,
                     topPx = cursor,
+                    startMs = spans[entryIndex].startMs,
+                    endMs = spans[entryIndex].endMs,
                 )
-                cursor += height + gapPx
+                cursor += contentHeight + gapPx
             }
 
             return LyricLayout(
                 lines = lines,
-                specs = specs,
+                rows = rows,
                 contentHeightPx = cursor,
                 widthPx = widthPx,
             )

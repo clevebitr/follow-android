@@ -17,6 +17,8 @@ import dev.follow.music.core.LyricWord
  */
 // yrc 词时间是绝对毫秒，不可当偏移
 // agents see: .agents/memories/codes/lyrics-LrcParser.md#LRC 与 yrc 的格式差异
+// 整行圆括号按和声副行解析
+// agents see: .agents/memories/codes/lyrics-LrcParser.md#和声副行的括号判定
 object LrcParser {
 
     private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
@@ -129,11 +131,17 @@ object LrcParser {
             val content = words.joinToString(separator = "") { it.text }
             if (content.isBlank()) continue
 
+            val backing = isWrappedByParens(content)
+            val finalWords = if (backing) stripOuterParensFromWords(words) else words
+            val finalContent = finalWords.joinToString(separator = "") { it.text }
+            if (finalContent.isBlank()) continue
+
             lines += LyricLine(
                 startMs = start,
-                endMs = if (duration > 0L) start + duration else (words.lastOrNull()?.endMs ?: start),
-                text = content,
-                words = words,
+                endMs = if (duration > 0L) start + duration else (finalWords.lastOrNull()?.endMs ?: start),
+                text = finalContent,
+                words = finalWords,
+                isBacking = backing,
             )
         }
 
@@ -183,11 +191,17 @@ object LrcParser {
             val joined = words.joinToString(separator = "") { it.text }
             if (joined.isBlank()) continue
 
+            val backing = isWrappedByParens(joined)
+            val finalWords = if (backing) stripOuterParensFromWords(words) else words
+            val finalContent = finalWords.joinToString(separator = "") { it.text }
+            if (finalContent.isBlank()) continue
+
             lines += LyricLine(
                 startMs = start,
                 endMs = start + duration,
-                text = joined,
-                words = words,
+                text = finalContent,
+                words = finalWords,
+                isBacking = backing,
             )
         }
 
@@ -203,9 +217,11 @@ object LrcParser {
 
             val body = raw.substring(matches.last().range.last + 1)
             val wordStamps = INLINE_WORD.findAll(body).map { it.toMillis() }.toList()
-            val content = if (wordStamps.isEmpty()) body.trim() else INLINE_WORD.replace(body, "").trim()
+            var content = if (wordStamps.isEmpty()) body.trim() else INLINE_WORD.replace(body, "").trim()
             if (content.isBlank()) continue
 
+            val backing = isWrappedByParens(content)
+            if (backing) content = stripOuterParens(content)
             val words = splitWords(content, wordStamps)
 
             for (match in matches) {
@@ -215,6 +231,7 @@ object LrcParser {
                     endMs = start,
                     text = content,
                     words = words,
+                    isBacking = backing,
                 )
             }
         }
@@ -247,6 +264,77 @@ object LrcParser {
             }
         }
         return words
+    }
+
+    /**
+     * 整行被圆括号包裹时按和声/对唱副行处理。
+     *
+     * 网易云 yrc 与 QQ QRC 都用这种写法标记背景人声；括号内为空时不当作副行，
+     * 避免把纯符号行误判。
+     */
+    private fun isWrappedByParens(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length < 3) return false
+        val first = trimmed.first()
+        val last = trimmed.last()
+        val matchingClose = when (first) {
+            '(' -> ')'
+            '（' -> '）'
+            else -> return false
+        }
+        if (last != matchingClose) return false
+
+        // 首字符必须一直配到末字符：像「(A) 间奏 (B)」这种首尾刚好是括号的行不能当成副行。
+        var depth = 0
+        for ((index, char) in trimmed.withIndex()) {
+            if (char == '(' || char == '（') {
+                depth++
+            } else if (char == ')' || char == '）') {
+                depth--
+                if (depth < 0 || (depth == 0 && index != trimmed.lastIndex)) return false
+            }
+        }
+        return depth == 0 && trimmed.substring(1, trimmed.length - 1).isNotBlank()
+    }
+
+    private fun stripOuterParens(text: String): String {
+        val trimmed = text.trim()
+        return trimmed.substring(1, trimmed.length - 1).trim()
+    }
+
+    /**
+     * 去掉词级词表首尾的两个括号字符，其余词与空白原样保留。
+     *
+     * 与整行同时去括号：行文本由词表重新拼接，保证词文本与整行文本仍然一致，
+     * 逐字擦色的字符时间表才不会因为文本对不上而失效。
+     */
+    private fun stripOuterParensFromWords(words: List<LyricWord>): List<LyricWord> {
+        val result = mutableListOf<LyricWord>()
+
+        var skipLeading = true
+        for (word in words) {
+            var text = word.text
+            if (skipLeading) {
+                val index = text.indexOfFirst { !it.isWhitespace() }
+                if (index >= 0) {
+                    text = text.removeRange(index, index + 1)
+                    skipLeading = false
+                }
+            }
+            if (text.isNotEmpty()) result += word.copy(text = text)
+        }
+
+        for (index in result.lastIndex downTo 0) {
+            val word = result[index]
+            val lastIndex = word.text.indexOfLast { !it.isWhitespace() }
+            if (lastIndex >= 0) {
+                val text = word.text.removeRange(lastIndex, lastIndex + 1)
+                if (text.isEmpty()) result.removeAt(index) else result[index] = word.copy(text = text)
+                break
+            }
+        }
+
+        return result
     }
 
     private fun MatchResult.toMillis(): Long {

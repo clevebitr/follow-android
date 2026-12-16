@@ -110,6 +110,7 @@ import dev.follow.music.ui.components.QueueList
 import dev.follow.music.ui.components.SheetQueueMaxRows
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.lyrics.LyricStyle
+import dev.follow.music.ui.lyrics.rememberLyricFontFamily
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.ImportMusicSheet
@@ -1104,7 +1105,8 @@ private fun ScrubBubble(
 /** 气泡里的歌词窗口：字体、字重、译文与明暗层次都取自 [LyricStyle]。 */
 @Composable
 private fun ScrubLyricColumn(lines: List<ScrubLyricLine>) {
-    val style = LyricStyle.Default
+    val fontFamily = rememberLyricFontFamily()
+    val style = remember(fontFamily) { LyricStyle.Default.copy(fontFamily = fontFamily) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,

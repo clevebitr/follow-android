@@ -263,6 +263,7 @@ fun PlayerScreen(
                                         }
                                     },
                                     isPlaying = playback.isPlaying && !scrubbing,
+                                    paused = !playback.isPlaying,
                                     onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
                                     style = LyricStyle.Default,
                                     litColor = playerForeground(),

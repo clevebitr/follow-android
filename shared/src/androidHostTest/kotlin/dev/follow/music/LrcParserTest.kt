@@ -89,6 +89,64 @@ class LrcParserTest {
     }
 
     @Test
+    fun 括号包裹的行词级歌词标为和声副行() {
+        val raw = """
+            [0,4000](0,500,0)主(500,500,0)句
+            [1000,2000](1000,400,0)（(1400,400,0)和(1800,200,0)声(2000,200,0)）
+        """.trimIndent()
+
+        val document = LrcParser.parse(raw, "netease")
+        val main = document.lines[0]
+        val backing = document.lines[1]
+
+        assertEquals(false, main.isBacking)
+        assertEquals(true, backing.isBacking)
+        assertEquals("和声", backing.text)
+        assertEquals(backing.text, backing.words.joinToString("") { it.text })
+        assertEquals(2, backing.words.size)
+    }
+
+    @Test
+    fun 括号包裹的整行LRC也标为和声副行() {
+        val raw = """
+            [00:01.00]主句
+            [00:02.00]（和声句）
+            [00:03.00](和声句二)
+        """.trimIndent()
+
+        val document = LrcParser.parse(raw, "test")
+
+        assertEquals(false, document.lines[0].isBacking)
+        assertEquals(true, document.lines[1].isBacking)
+        assertEquals("和声句", document.lines[1].text)
+        assertEquals(true, document.lines[2].isBacking)
+        assertEquals("和声句二", document.lines[2].text)
+    }
+
+    @Test
+    fun 空心括号不当作和声副行() {
+        val document = LrcParser.parse("[00:01.00]主句\n[00:02.00]（）", "test")
+        assertEquals(false, document.lines[1].isBacking)
+    }
+
+    @Test
+    fun 首尾恰好是括号但不包住整行的不当作副行() {
+        val document = LrcParser.parse("[00:01.00](Hello) world (yeah)\n[00:02.00](A)(B)", "test")
+
+        assertEquals(false, document.lines[0].isBacking)
+        assertEquals("(Hello) world (yeah)", document.lines[0].text)
+        assertEquals(false, document.lines[1].isBacking)
+    }
+
+    @Test
+    fun 括号不配对或全半角混用的不当作副行() {
+        val document = LrcParser.parse("[00:01.00]（和声]\n[00:02.00](和声）", "test")
+
+        assertEquals(false, document.lines[0].isBacking)
+        assertEquals(false, document.lines[1].isBacking)
+    }
+
+    @Test
     fun merges_translation_by_start_time() {
         val main = LrcParser.parse("[00:05.00]こんにちは", "netease")
         val translation = LrcParser.parseTranslation("[00:05.20]你好")
