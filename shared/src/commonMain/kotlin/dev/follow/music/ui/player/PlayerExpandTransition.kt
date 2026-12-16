@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -23,9 +24,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ImageThumbSmall
 import dev.follow.music.core.imageUrlFor
+
+/** 迷你胶囊外壳与描边的比例；过渡层复用同一组数值保证交接不跳。 */
+internal const val CapsuleBezelAlpha = 0.72f
+internal const val CapsuleBorderAlpha = 0.32f
 
 // 播放页从胶囊容器弹簧展开，收起反向缩回胶囊
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊展开与封面共享变形
@@ -34,7 +40,7 @@ import dev.follow.music.core.imageUrlFor
  * 播放页的容器展开层。
  *
  * 同一个圆角容器从胶囊外框弹簧扩到全屏/收回去：容器矩形与圆角按进度插值，
- * 底层画容器底色，中层是播放页内容（由调用方按进度处理背景透明度）。
+ * 贴到胶囊时同步画包边与描边，外层向全屏展开时一起收窄淡出；不画进度底色。
  * 收回到胶囊后立刻把画面交回真实迷你胶囊，不再在覆盖层上继续停留。
  * 所有变换只在绘制阶段读进度，逐帧不重组播放页。
  */
@@ -46,6 +52,8 @@ internal fun PlayerExpandTransition(
     sourceBounds: () -> Rect?,
     sourceCornerRadiusPx: Float,
     active: () -> Boolean,
+    /** 胶囊外壳包边宽度；随容器进度一起收到零，保证交接时边框连续。 */
+    sourceBezelPx: Float = 0f,
     /** 本轮展开是否应当从胶囊起步；为真而胶囊矩形未到时先隐藏内容，避免整页先闪一帧。 */
     expectSource: Boolean = false,
     /** 收起已经基本落到胶囊：本层让位给真实迷你胶囊，避免最后一帧内容跳变。 */
@@ -54,7 +62,12 @@ internal fun PlayerExpandTransition(
     content: @Composable () -> Unit,
 ) {
     val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val bezelColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    val borderPx = with(LocalDensity.current) { 1.dp.toPx() }
     val containerPath = remember { Path() }
+    val innerPath = remember { Path() }
+    val ringPath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -65,16 +78,46 @@ internal fun PlayerExpandTransition(
                 when {
                     active() && source != null -> {
                         if (yieldToCapsule()) return@drawWithContent
-                        val p = progress()
+                        val p = progress().coerceIn(0f, 1f)
                         val rect = playerContainerRect(source, size.width, size.height, p)
                         val radius = playerContainerRadius(sourceCornerRadiusPx, p)
-                        val alpha = p.coerceIn(0f, 1f)
-                        drawRect(Color.Black.copy(alpha = 0.24f * alpha))
-                        containerPath.reset()
-                        containerPath.addRoundRect(RoundRect(rect, CornerRadius(radius, radius)))
-                        drawPath(containerPath, baseColor)
+                        val shell = 1f - p
+                        val bezel = sourceBezelPx * shell
+                        val innerRect = rect.deflate(bezel)
+                        val innerRadius = (radius - bezel).coerceAtLeast(0f)
+                        drawRect(Color.Black.copy(alpha = 0.24f * p))
+                        innerPath.reset()
+                        innerPath.addRoundRect(RoundRect(innerRect, CornerRadius(innerRadius, innerRadius)))
+                        drawPath(innerPath, baseColor)
+                        // 外层包边与描边随容器展开收窄淡出；贴到胶囊时与真实迷你胶囊同一套外观。
+                        // 包边只描外圈，不整屏铺一层半透明再被盖住，展开时少一次全屏填充。
+                        if (shell > 0.001f) {
+                            if (bezel > 0.001f) {
+                                val halfBezel = bezel / 2f
+                                val ringRect = rect.deflate(halfBezel)
+                                val ringRadius = (radius - halfBezel).coerceAtLeast(0f)
+                                ringPath.reset()
+                                ringPath.addRoundRect(
+                                    RoundRect(ringRect, CornerRadius(ringRadius, ringRadius)),
+                                )
+                                drawPath(
+                                    path = ringPath,
+                                    color = bezelColor.copy(alpha = CapsuleBezelAlpha * shell),
+                                    style = Stroke(width = bezel),
+                                )
+                            }
+                            containerPath.reset()
+                            containerPath.addRoundRect(
+                                RoundRect(rect, CornerRadius(radius, radius)),
+                            )
+                            drawPath(
+                                path = containerPath,
+                                color = borderColor.copy(alpha = CapsuleBorderAlpha * shell),
+                                style = Stroke(width = borderPx),
+                            )
+                        }
                         val contentScope = this
-                        clipPath(containerPath) {
+                        clipPath(innerPath) {
                             with(contentScope) { drawContent() }
                         }
                     }

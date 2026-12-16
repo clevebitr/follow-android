@@ -138,8 +138,10 @@
   播放位置，`currentLyricMainLineIndex` 与歌词页 `LyricLayout` 共用和声行分组口径，
   收起途中和停留期间换句都能与歌词页同步；直接读 `Playback.controller.progress.value`
   会卡在 120ms 轮询上，快照文本更会整秒停留在旧句。
-- 预览层在 `capsuleLyricPeekActive` 期间始终渲染并压住正常胶囊元素，空白行沿用上一句，
-  换句用短促上移交叉淡变，避免整句硬切；切歌或再次打开播放页立即收掉预览。
+- 预览层在 `capsuleLyricPeekActive` 期间始终渲染并压住正常胶囊元素，空白行沿用上一句；
+  换句与长按进度气泡共用 `lyricSwapTransition`：按时间方向（句下标增减）做
+  `spring(dampingRatio = 0.9, stiffness = 420)` 的半行距滑入滑出与淡变，尺寸过渡同弹簧，
+  不再自己写一套 tween；切歌或再次打开播放页立即收掉预览。
 - 预览的水平几何要还原收起时歌词页缩小后的状态：歌词内容宽度按
   `min(contentMaxWidth - 48dp, playerMaxWidth) * LyricsMinScale` 居中裁出，
   再按 `duetRightAlignedSpeakers` 决定左对齐或右对齐，不能铺满胶囊或强制居中，

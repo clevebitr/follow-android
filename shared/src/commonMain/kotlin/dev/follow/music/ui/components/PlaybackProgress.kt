@@ -32,6 +32,9 @@ fun rememberPlaybackFraction(durationMs: Long): Float {
     return (progress.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 }
 
+/** 胶囊进度底色的不透明度；迷你胶囊与落地显影共用同一档。 */
+internal const val CapsuleProgressFillAlpha = 0.26f
+
 /**
  * 胶囊进度底色：把播放进度直接画成整个控件的背景，填充到当前播放位置。
  *
