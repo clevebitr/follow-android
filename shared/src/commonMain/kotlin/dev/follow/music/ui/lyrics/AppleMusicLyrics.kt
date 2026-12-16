@@ -266,6 +266,8 @@ fun AppleMusicLyrics(
                 motion.spring.setTargetPosition(
                     targetPosition = rowScreenBases[index] - target,
                     delayMs = delay,
+                    // 大跳转时弹簧带着高速度，禁掉过冲，避免整屏歌词飞过头后弹回。
+                    clampAtTarget = isSeek,
                 )
             }
             // 主滚动量只服务点击命中与跳转幅度判断，逐行位置由各自的弹簧推进。
@@ -307,9 +309,13 @@ fun AppleMusicLyrics(
                     val screenY = motion.spring.position
                     // 视野外的行只推进弹簧不写图层状态，避免一百多行同时刷新 RenderNode；
                     // 到位时补写一次，保证重新滚入视野前状态就是终值。
-                    val visible = screenY >= visibleTop && screenY <= visibleBottom
-                    if ((visible || motion.spring.arrived()) &&
-                        abs(motion.screenY.floatValue - screenY) > 0.01f
+                    // 已画在视野内的行却跳出去时也要补写新位置，
+                    // 否则跳过写入会让该行停在旧屏幕位置，快速跳转时大量歌词叠在顶/底部。
+                    val drawnY = motion.screenY.floatValue
+                    val visibleNext = screenY >= visibleTop && screenY <= visibleBottom
+                    val visibleDrawn = drawnY >= visibleTop && drawnY <= visibleBottom
+                    if ((visibleNext || visibleDrawn || motion.spring.arrived()) &&
+                        abs(drawnY - screenY) > 0.01f
                     ) {
                         motion.screenY.floatValue = screenY
                     }

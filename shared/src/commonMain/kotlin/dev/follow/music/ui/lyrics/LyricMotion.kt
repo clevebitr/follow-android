@@ -104,6 +104,7 @@ internal class LyricSpring(
     private var solverVelocity: Float = 0f
     private var queuedTarget: Float? = null
     private var queuedDelaySec: Float = 0f
+    private var clampAtTarget: Boolean = false
 
     /** 直接落到指定位置，同时清空目标、速度与延迟队列。 */
     fun snapTo(newPosition: Float) {
@@ -115,6 +116,7 @@ internal class LyricSpring(
         solverVelocity = 0f
         queuedTarget = null
         queuedDelaySec = 0f
+        clampAtTarget = false
     }
 
     /** 换弹簧参数时保留当前位置与速度重建解，并丢弃尚未到期的旧目标。 */
@@ -129,9 +131,12 @@ internal class LyricSpring(
     /**
      * 设置新目标；[delayMs] 大于 0 时先入队，到期后接替旧目标。
      *
+     * [clampAtTarget] 为真时不允许越过目标：大跳转带速度时欠阻尼弹簧会冲过目标再弹回，
+     * 位置弹簧过冲几千像素时整屏歌词会飞过头，用夹停代替这部分回弹。
      * 目标与当前目标一致且没有排队目标时直接忽略，避免同目标刷新反复唤醒帧循环。
      */
-    fun setTargetPosition(targetPosition: Float, delayMs: Long = 0L) {
+    fun setTargetPosition(targetPosition: Float, delayMs: Long = 0L, clampAtTarget: Boolean = false) {
+        this.clampAtTarget = clampAtTarget
         if (queuedTarget == null && abs(this.targetPosition - targetPosition) < 0.001f) return
         if (delayMs > 0L) {
             queuedTarget = targetPosition
@@ -148,8 +153,17 @@ internal class LyricSpring(
     fun update(deltaSec: Float) {
         if (deltaSec <= 0f) return
         solverTimeSec += deltaSec
-        position = positionAt(solverTimeSec)
-        velocity = velocityAt(solverTimeSec)
+        val nextPosition = positionAt(solverTimeSec)
+        if (clampAtTarget && (position - targetPosition) * (nextPosition - targetPosition) < 0f) {
+            position = targetPosition
+            velocity = 0f
+            solverTimeSec = 0f
+            solverFrom = targetPosition
+            solverVelocity = 0f
+        } else {
+            position = nextPosition
+            velocity = velocityAt(solverTimeSec)
+        }
 
         val queued = queuedTarget
         if (queued != null) {

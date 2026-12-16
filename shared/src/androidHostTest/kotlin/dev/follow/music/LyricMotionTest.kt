@@ -153,6 +153,22 @@ class LyricSpringTest {
         assertTrue(spring.arrived(), "欠阻尼分支同样应停稳")
         assertEquals(90f, spring.position, 0.02f)
     }
+
+    @Test
+    fun 大跳转夹停不会越过目标() {
+        val slow = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
+        val spring = LyricSpring(0f, slow)
+        spring.setTargetPosition(3000f, clampAtTarget = true)
+
+        var maxPosition = 0f
+        repeat(240) {
+            spring.update(1f / 60f)
+            maxPosition = maxOf(maxPosition, spring.position)
+        }
+
+        assertTrue(maxPosition <= 3000f + 0.01f, "带速度的大跳转不能冲过目标")
+        assertEquals(3000f, spring.position, 0.02f)
+    }
 }
 
 /** 弹簧解析解的位移与速度一致性。 */
