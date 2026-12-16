@@ -143,6 +143,8 @@ internal class LyricSpring(
         this.maxVelocity = maxVelocity
         if (queuedTarget == null && abs(this.targetPosition - targetPosition) < 0.001f) {
             limitVelocity(targetPosition)
+            // 限速修改了速度时同时重建解析解，否则下一帧仍按旧初速推进。
+            resetSolver()
             return
         }
         if (delayMs > 0L) {
