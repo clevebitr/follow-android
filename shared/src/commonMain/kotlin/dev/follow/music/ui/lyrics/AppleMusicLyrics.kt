@@ -862,7 +862,8 @@ private fun LyricLineRow(
         this.alpha = alpha()
         scaleX = scale()
         scaleY = scale()
-        transformOrigin = TransformOrigin(0f, 0.35f)
+        // 右对齐行的当前行放大以右边缘为锚点向左长，不能从左边框向右撑出去。
+        transformOrigin = TransformOrigin(if (alignRight) 1f else 0f, 0.35f)
         translationY = -rowLift.value * 2.dp.toPx()
 
         // 模糊也写进同一图层，半径变化只换 RenderEffect；低版本系统会自动忽略。
