@@ -6,6 +6,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -149,6 +150,7 @@ import dev.follow.music.ui.stats.StatsWall
 import dev.follow.music.ui.trends.TrendsScreen
 import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.ui.theme.CapsuleShape
+import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.FollowRadius
@@ -276,6 +278,8 @@ fun App(
     val chromeProgress = remember { Animatable(0f) }
     val lyricsCenterProgress = remember { Animatable(0f) }
     val slotProgress = remember { Animatable(0f) }
+    val slotFillProgress = remember { Animatable(0f) }
+    val coverContentProgress = remember { Animatable(1f) }
     var slotActive by remember { mutableStateOf(false) }
     var hideSlotFaceCover by remember { mutableStateOf(false) }
     var closingPlayer by remember { mutableStateOf(false) }
@@ -336,8 +340,17 @@ fun App(
     val effectiveChromeProgress: () -> Float = {
         if (dismissDragActive) progressProvider() else chromeProgress.value
     }
+    // 封面页文字在收起一开始就退场，不给缩小中的封面留下无关元素；
+    // 回弹时再与顶栏一起渐显，因此不能只跟随 chromeProgress。
+    val coverDetailsAlpha: () -> Float = {
+        minOf(effectiveChromeProgress().coerceIn(0f, 1f), coverContentProgress.value.coerceIn(0f, 1f))
+    }
     val effectiveLyricsCenterProgress: () -> Float = {
-        if (dismissDragActive) {
+        // 封面页不参与歌词页的缩放居中，否则 pager 变换会带着已隐藏的封面坐标一起跑，
+        // 封面变形的目标矩形跟着漂移，快速下滑时图片会被带到胶囊下方。
+        if (playerPage != PlayerPageLyrics) {
+            0f
+        } else if (dismissDragActive) {
             // 下滑开头就把歌词视口高度居中，后续行程再持续等比缩放。
             ((1f - progressProvider()) * LyricsCenterLeadFactor).coerceIn(0f, 1f)
         } else {
@@ -357,9 +370,14 @@ fun App(
     suspend fun playSlotReveal(hideCoverInSlot: Boolean) {
         hideSlotFaceCover = hideCoverInSlot
         slotProgress.snapTo(0f)
+        slotFillProgress.snapTo(0f)
         slotActive = true
         withFrameNanos { }
-        slotProgress.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+        // 胶囊外壳与文字先入场，进度底色用更慢的贝塞尔擦入，不跟着外壳一起一闪而过。
+        coroutineScope {
+            launch { slotProgress.animateTo(1f, tween(420, easing = EmphasizedEasing)) }
+            launch { slotFillProgress.animateTo(1f, tween(720, easing = ProgressRevealEasing)) }
+        }
     }
 
     suspend fun cleanupAfterExit() {
@@ -367,6 +385,8 @@ fun App(
         playerTransitionActive = false
         slotActive = false
         slotProgress.snapTo(0f)
+        slotFillProgress.snapTo(0f)
+        coverContentProgress.snapTo(1f)
         playerProgress.snapTo(0f)
         dragProgress.floatValue = -1f
         panelProgress.snapTo(0f)
@@ -381,6 +401,7 @@ fun App(
     suspend fun runCloseSequence() {
         if (closingPlayer || !keepPlayer) return
         closingPlayer = true
+        coverContentProgress.snapTo(0f)
         val initialPage = playerPage
         val lyricMode = initialPage == PlayerPageLyrics || initialPage == PlayerPageStats
 
@@ -388,12 +409,15 @@ fun App(
         if (initialPage == PlayerPageStats) {
             requestedPlayerPage = PlayerPageLyrics
             coroutineScope {
-                launch { chromeProgress.animateTo(0f, tween(110, easing = FastOutSlowInEasing)) }
+                launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
                 var frames = 0
                 while (playerPage != PlayerPageLyrics && frames < 180) {
                     withFrameNanos { }
                     frames++
                 }
+                // 切页是瞬跳，再等两帧让歌词页定到当前句并上报锚点，
+                // 否则把歌词入场的位移带进收起动画，页面上会残留无关歌词。
+                repeat(2) { withFrameNanos { } }
             }
             requestedPlayerPage = null
         }
@@ -401,10 +425,10 @@ fun App(
         // 点击收起立即响应：顶部 UI 隐藏、面板滑出、歌词居中与容器缩小同时开始。
         playerTransitionActive = true
         coroutineScope {
-            launch { chromeProgress.animateTo(0f, tween(110, easing = FastOutSlowInEasing)) }
+            launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
             launch { panelProgress.animateTo(0f, FollowMotion.defaultSpatial) }
             if (lyricMode) {
-                launch { lyricsCenterProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.slowEffects) }
             }
             launch { settleProgress(0f) }
         }
@@ -417,12 +441,13 @@ fun App(
     suspend fun finishDismissFromDrag(lyricMode: Boolean) {
         if (closingPlayer) return
         closingPlayer = true
+        coverContentProgress.snapTo(0f)
         playerTransitionActive = true
         coroutineScope {
-            launch { chromeProgress.animateTo(0f, tween(100, easing = FastOutSlowInEasing)) }
+            launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
             launch { panelProgress.animateTo(0f, FollowMotion.defaultSpatial) }
             if (lyricMode) {
-                launch { lyricsCenterProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+                launch { lyricsCenterProgress.animateTo(1f, FollowMotion.slowEffects) }
             }
             launch { settleProgress(0f) }
         }
@@ -436,9 +461,10 @@ fun App(
         coroutineScope {
             launch { settleProgress(1f) }
             launch { panelProgress.animateTo(1f, FollowMotion.defaultSpatial) }
-            launch { chromeProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+            launch { chromeProgress.animateTo(1f, FollowMotion.slowEffects) }
+            launch { coverContentProgress.animateTo(1f, FollowMotion.slowEffects) }
             if (lyricMode) {
-                launch { lyricsCenterProgress.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+                launch { lyricsCenterProgress.animateTo(0f, FollowMotion.slowEffects) }
             }
         }
         playerTransitionActive = false
@@ -466,6 +492,7 @@ fun App(
                     playerTransitionActive = true
                     panelProgress.snapTo(0f)
                     chromeProgress.snapTo(0f)
+                    coverContentProgress.snapTo(1f)
                     lyricsCenterProgress.snapTo(0f)
                     slotActive = false
                     hideSlotFaceCover = false
@@ -491,11 +518,13 @@ fun App(
                     }
                     guardFrames++
                 }
-                settleProgress(1f)
-                // 容器到全屏后：控制面板先滑入，顶部 UI 与封面页文字后出现。
+                // 容器展开与面板、顶部 UI、封面页文字同时入场，不再等容器到位后分批出现。
                 // 封面变形保留到这些元素全部就位后再交接，元素出现引起的位置重算不会让图片跳一下。
-                panelProgress.animateTo(1f, FollowMotion.defaultSpatial)
-                chromeProgress.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
+                coroutineScope {
+                    launch { settleProgress(1f) }
+                    launch { panelProgress.animateTo(1f, FollowMotion.defaultSpatial) }
+                    launch { chromeProgress.animateTo(1f, FollowMotion.slowEffects) }
+                }
                 playerTransitionActive = false
                 closingPlayer = false
             } finally {
@@ -539,6 +568,7 @@ fun App(
             transitionScope.launch {
                 panelProgress.snapTo(0f)
                 chromeProgress.snapTo(0f)
+                coverContentProgress.snapTo(1f)
                 lyricsCenterProgress.snapTo(0f)
             }
         }
@@ -581,9 +611,14 @@ fun App(
                 openingJob.value = null
                 transitionScope.launch { runCloseSequence() }
             } else {
+                // 打开动画还在跑时就开始下滑：先停下打开续集，免得它反过来改过渡开关与进度。
+                openingJob.value?.cancel()
+                openingJob.value = null
                 dismissDragActive = true
                 playerTransitionActive = true
-                dragProgress.floatValue = 1f
+                // 从当前实际进度接着拖，不能直接跳到 1f，否则展开中途下滑会先弹回全屏。
+                dragProgress.floatValue = progressProvider().coerceIn(0f, 1f)
+                transitionScope.launch { coverContentProgress.snapTo(0f) }
             }
         }
     }
@@ -601,6 +636,10 @@ fun App(
             val complete = current <= DismissCompleteProgress ||
                 velocityDownPxPerSec >= DragCompleteVelocityPxPerSec
             transitionScope.launch {
+                // 先把拖动值交给 playerProgress 再切数据源，否则中间一帧会跳回旧进度，
+                // 快速下滑收起时封面会先弹回全屏位置再往回缩，看起来像过冲。
+                playerProgress.snapTo(current)
+                dragProgress.floatValue = -1f
                 panelProgress.snapTo(current)
                 chromeProgress.snapTo(current)
                 val centerNow = ((1f - current) * LyricsCenterLeadFactor).coerceIn(0f, 1f)
@@ -617,6 +656,8 @@ fun App(
             val lyricMode = playerPage == PlayerPageLyrics
             val current = progressProvider()
             transitionScope.launch {
+                playerProgress.snapTo(current)
+                dragProgress.floatValue = -1f
                 panelProgress.snapTo(current)
                 chromeProgress.snapTo(current)
                 val centerNow = ((1f - current) * LyricsCenterLeadFactor).coerceIn(0f, 1f)
@@ -673,14 +714,17 @@ fun App(
                             active = playerTransitionActive,
                             slotActive = slotActive,
                             slotProgress = { slotProgress.value },
+                            slotFillProgress = { slotFillProgress.value },
                             hideSlotFaceCover = hideSlotFaceCover,
-                            capsuleFace = { hideCoverInFace ->
+                            capsuleFace = { hideCoverInFace, reveal, progressReveal ->
                                 MiniPlayerCapsuleFace(
                                     playback = playback,
                                     title = track?.title ?: playback.title,
                                     artist = track?.displayArtist ?: playback.artist,
                                     coverUrl = track?.coverUrl ?: playback.coverUrl,
                                     hideCover = hideCoverInFace,
+                                    reveal = reveal,
+                                    progressReveal = progressReveal,
                                 )
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -696,6 +740,8 @@ fun App(
                                 hideCover = playerTransitionActive,
                                 backdropAlpha = backdropAlphaProvider,
                                 chromeAlpha = effectiveChromeProgress,
+                                coverDetailsAlpha = coverDetailsAlpha,
+                                instantLyricsEntry = closingPlayer,
                                 panelProgress = effectivePanelProgress,
                                 lyricsCenterProgress = effectiveLyricsCenterProgress,
                                 lyricsScaleProvider = lyricsScaleProvider,
@@ -1277,15 +1323,20 @@ private fun MiniPlayer(
                         .indication(interactionSource, LocalIndication.current),
                 ) {
                     // 强调色进度铺满整块：折叠时是胶囊的底色，展开后只有露出的边角能看到。
-                    CapsuleProgressBackground(
-                        durationMs = durationMs,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
-                        scrubFraction = scrubFraction,
-                        scrubDimmed = scrubCanceled,
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(innerShape),
-                    )
+                    // 过渡期间真实胶囊虽被隐藏，仍要跟上进度，否则交接的第一帧会闪回旧进度。
+                    CompositionLocalProvider(
+                        LocalTabContentVisible provides (LocalTabContentVisible.current || hideCapsule),
+                    ) {
+                        CapsuleProgressBackground(
+                            durationMs = durationMs,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
+                            scrubFraction = scrubFraction,
+                            scrubDimmed = scrubCanceled,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(innerShape),
+                        )
+                    }
 
                     Column {
                         // 折叠行：高度固定，展开时上半部分保持原样。
@@ -1722,6 +1773,8 @@ private fun CapsuleButton(
  * 过渡容器里的胶囊外观：与真实迷你播放条保持同一套包边、底色、进度与排列。
  *
  * 尺寸由外层按胶囊实测矩形给定；封面可暂时隐藏，由封面共享变形层接管。
+ * 元素按入场进度各自出现：外壳与按钮渐显，进度底色自左向右擦入，
+ * 封面缩放淡入，文字上移淡入。
  */
 @Composable
 private fun MiniPlayerCapsuleFace(
@@ -1730,105 +1783,143 @@ private fun MiniPlayerCapsuleFace(
     artist: String,
     coverUrl: String?,
     hideCover: Boolean,
+    reveal: () -> Float,
+    progressReveal: () -> Float,
     showElements: Boolean = true,
 ) {
     val durationMs = playback.durationMs
     val bezelShape = RoundedCornerShape(MiniPlayerCorner)
     val innerShape = RoundedCornerShape(MiniPlayerCorner - MiniPlayerBezel)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = CapsuleBezelAlpha),
-        shape = bezelShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
-        shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxSize(),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 外壳只负责包边与底色，单独渐显，不压住内容元素各自的入场节奏。
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = innerShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = CapsuleBezelAlpha),
+            shape = bezelShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = CapsuleBorderAlpha)),
+            shadowElevation = 4.dp,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(MiniPlayerBezel),
+                .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) },
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalTabContentVisible provides true) {
-                    CapsuleProgressBackground(
-                        durationMs = durationMs,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(innerShape),
-                    )
-                }
-                if (showElements) Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(MiniPlayerRowHeight)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (hideCover) {
-                            Spacer(Modifier.size(52.dp))
-                        } else {
-                            CoverArt(
-                                url = coverUrl,
-                                modifier = Modifier.size(52.dp),
-                                cornerRadius = FollowRadius.medium,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title.ifBlank { "未在播放" },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = artist.ifBlank { " " },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier.size(44.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.QueueMusic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(2.dp))
-                        Box(
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = innerShape,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(MiniPlayerBezel),
+            ) {}
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .padding(MiniPlayerBezel)
+                .clip(innerShape),
+        ) {
+            CompositionLocalProvider(LocalTabContentVisible provides true) {
+                CapsuleProgressBackground(
+                    durationMs = durationMs,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f),
+                    reveal = progressReveal,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            if (showElements) Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(MiniPlayerRowHeight)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hideCover) {
+                        Spacer(Modifier.size(52.dp))
+                    } else {
+                        CoverArt(
+                            url = coverUrl,
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (playback.isPlaying) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
+                                .size(52.dp)
+                                .graphicsLayer {
+                                    val a = revealPhase(reveal(), 0.15f, 0.62f)
+                                    alpha = a
+                                    val scale = 0.92f + 0.08f * a
+                                    scaleX = scale
+                                    scaleY = scale
                                 },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
+                            cornerRadius = FollowRadius.medium,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                val a = revealPhase(reveal(), 0.22f, 0.72f)
+                                alpha = a
+                                translationY = (1f - a) * 8.dp.toPx()
+                            },
+                    ) {
+                        Text(
+                            text = title.ifBlank { "未在播放" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = artist.ifBlank { " " },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .graphicsLayer { alpha = reveal().coerceIn(0f, 1f) }
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (playback.isPlaying) {
+                                Icons.Rounded.Pause
+                            } else {
+                                Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                 }
             }
         }
     }
+}
+
+/** 进度底色擦入用的贝塞尔：缓慢起步、柔和收尾，比外壳入场拖得更久。 */
+private val ProgressRevealEasing = CubicBezierEasing(0.42f, 0f, 0.18f, 1f)
+
+/** 把总入场进度映射到某个元素的子区间，再用贝塞尔缓入缓出；区间外取 0 或 1。 */
+private fun revealPhase(progress: Float, from: Float, to: Float): Float {
+    val t = ((progress - from) / (to - from)).coerceIn(0f, 1f)
+    return ProgressRevealEasing.transform(t)
 }
 
 /** 双层胶囊的包边宽度，内层圆角相应减去这一圈。 */

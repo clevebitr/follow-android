@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import dev.follow.music.player.Playback
@@ -39,6 +40,7 @@ fun rememberPlaybackFraction(durationMs: Long): Float {
  *  2. 颜色要压暗（外面传进来时就带透明），控件与封面画在它之上，仍是主角。
  *
  * 形状由调用方用 `Modifier.clip(...)` 给出，这里只负责填一块矩形。
+ * @param reveal 入场擦除的可见比例，按宽度自左向右揭开；默认整块可见。
  */
 @Composable
 fun CapsuleProgressBackground(
@@ -49,12 +51,14 @@ fun CapsuleProgressBackground(
     scrubFraction: Float? = null,
     /** 取消态下把预览色压淡，提示松手不会生效。 */
     scrubDimmed: Boolean = false,
+    reveal: () -> Float = { 1f },
 ) {
     val visible = LocalTabContentVisible.current
     val fraction = produceState(initialValue = 0f, key1 = durationMs, key2 = visible) {
+        // 重新可见时先对齐当前播放位置，避免沿用隐藏前的旧值闪一帧。
+        value = fractionOf(Playback.controller.progress.value.positionMs, durationMs)
         if (!visible) {
             // 分区被播放页盖住或不在当前页时不订阅进度，避免圆角拖动层持续重绘。
-            value = fractionOf(Playback.controller.progress.value.positionMs, durationMs)
             return@produceState
         }
         Playback.controller.progress.collect { progress ->
@@ -64,6 +68,8 @@ fun CapsuleProgressBackground(
 
     Spacer(
         modifier = modifier.drawBehind {
+            val shown = reveal().coerceIn(0f, 1f)
+            if (shown <= 0f) return@drawBehind
             val width = size.width * (scrubFraction ?: fraction.value)
             if (width <= 0f) return@drawBehind
             val fill = if (scrubFraction != null && scrubDimmed) {
@@ -71,7 +77,9 @@ fun CapsuleProgressBackground(
             } else {
                 color
             }
-            drawRect(color = fill, size = Size(width, size.height))
+            clipRect(right = size.width * shown) {
+                drawRect(color = fill, size = Size(width, size.height))
+            }
         },
     )
 }

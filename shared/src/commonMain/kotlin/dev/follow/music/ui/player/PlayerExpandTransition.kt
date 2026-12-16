@@ -35,7 +35,8 @@ import dev.follow.music.core.imageUrlFor
  *
  * 同一个圆角容器从胶囊外框弹簧扩到全屏/收回去：容器矩形与圆角按进度插值，
  * 底层画胶囊外壳与进度底色，中层是播放页内容（由调用方按进度处理背景透明度），
- * 到胶囊后再用 [slotActive] 的遮罩把胶囊普通元素从下方推入、当前页内容向上推出。
+ * 到胶囊后再用 [slotProgress] 淡出当前页内容，并把胶囊外观交回 [capsuleFace]：
+ * 外壳与按钮按进度渐显，进度底色自左向右擦入，封面与文字各自入场。
  * 所有变换只在绘制与图层块里读进度，逐帧不重组播放页。
  */
 @Composable
@@ -46,8 +47,9 @@ internal fun PlayerExpandTransition(
     active: Boolean,
     slotActive: Boolean,
     slotProgress: () -> Float,
+    slotFillProgress: () -> Float,
     hideSlotFaceCover: Boolean,
-    capsuleFace: @Composable (hideCover: Boolean) -> Unit,
+    capsuleFace: @Composable (hideCover: Boolean, reveal: () -> Float, progressReveal: () -> Float) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -128,12 +130,12 @@ internal fun PlayerExpandTransition(
                 ),
         ) {
             if (transitionActive && slotActive) {
-                Box(
-                    modifier = Modifier
-                        .size(sourceWidthDp, sourceHeightDp)
-                        .graphicsLayer { alpha = slotProgress().coerceIn(0f, 1f) },
-                ) {
-                    capsuleFace(hideSlotFaceCover)
+                Box(modifier = Modifier.size(sourceWidthDp, sourceHeightDp)) {
+                    capsuleFace(
+                        hideSlotFaceCover,
+                        { slotProgress().coerceIn(0f, 1f) },
+                        { slotFillProgress().coerceIn(0f, 1f) },
+                    )
                 }
             }
         }
@@ -177,9 +179,9 @@ internal fun PlayerCoverMorph(
         modifier = modifier
             .fillMaxSize()
             .drawWithContent {
-                val p = progress()
+                val p = progress().coerceIn(0f, 1f)
                 val rect = lerpRect(source, target, p)
-                val radius = sourceRadiusPx + (targetRadiusPx - sourceRadiusPx) * p.coerceIn(0f, 1f)
+                val radius = sourceRadiusPx + (targetRadiusPx - sourceRadiusPx) * p
                 clipPathMemo.reset()
                 clipPathMemo.addRoundRect(RoundRect(rect, CornerRadius(radius, radius)))
                 val contentScope = this
@@ -225,12 +227,16 @@ internal fun PlayerCoverMorph(
     }
 }
 
-internal fun playerContainerRect(source: Rect, width: Float, height: Float, progress: Float): Rect = Rect(
-    left = source.left * (1f - progress),
-    top = source.top * (1f - progress),
-    right = source.right + (width - source.right) * progress,
-    bottom = source.bottom + (height - source.bottom) * progress,
-)
+internal fun playerContainerRect(source: Rect, width: Float, height: Float, progress: Float): Rect {
+    // 弹簧在目标处会过冲：夹回 0..1，容器与封面都不会越过胶囊或屏幕边界。
+    val p = progress.coerceIn(0f, 1f)
+    return Rect(
+        left = source.left * (1f - p),
+        top = source.top * (1f - p),
+        right = source.right + (width - source.right) * p,
+        bottom = source.bottom + (height - source.bottom) * p,
+    )
+}
 
 internal fun playerContainerRadius(sourceRadiusPx: Float, progress: Float): Float =
     sourceRadiusPx * (1f - progress.coerceIn(0f, 1f))

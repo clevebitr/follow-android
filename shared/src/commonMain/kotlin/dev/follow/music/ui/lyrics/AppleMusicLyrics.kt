@@ -122,6 +122,8 @@ fun AppleMusicLyrics(
     paused: Boolean = !isPlaying,
     /** 当前行稳定后的中心纵坐标（相对本组件顶部）；退出时用于把歌词视口高度居中。 */
     onActiveAnchorChanged: (Float) -> Unit = {},
+    /** 进入组合时直接落到当前句，不播整列飞入动画；收起中途切页时用。 */
+    instantEntry: Boolean = false,
     emptyContent: (@Composable () -> Unit)? = null,
 ) {
     if (lines.isEmpty()) {
@@ -216,8 +218,13 @@ fun AppleMusicLyrics(
         // 切歌或首次出词时整列从视口下方两倍高度飞入，新滚入视口的待唱句滞后一拍再弹到位。
         val rowMotions = remember(layout, viewportHeightPx) {
             val initialY = viewportHeightPx * 2f
+            // 收起中途才进入组合时直接停在当前句，整列飞入会把无关歌词带进收起裁切带。
+            val snapTarget = if (instantEntry) scrollFor(activeRowIndex) else null
             val spec = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
-            List(layout.rows.size) { LyricRowMotion(initialY, spec) }
+            List(layout.rows.size) { index ->
+                val startY = if (snapTarget != null) rowScreenBases[index] - snapTarget else initialY
+                LyricRowMotion(startY, spec)
+            }
         }
         val wakeSprings = remember(layout, viewportHeightPx) { Channel<Unit>(Channel.CONFLATED) }
         val firstPass = remember(layout, viewportHeightPx) { booleanArrayOf(true) }

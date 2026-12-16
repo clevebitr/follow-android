@@ -1,10 +1,8 @@
 package dev.follow.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -174,6 +172,8 @@ fun PlayerScreen(
     hideCover: Boolean = false,
     backdropAlpha: () -> Float = { 1f },
     chromeAlpha: () -> Float = { 1f },
+    coverDetailsAlpha: () -> Float = chromeAlpha,
+    instantLyricsEntry: Boolean = false,
     panelProgress: () -> Float = { 1f },
     lyricsCenterProgress: () -> Float = { 0f },
     lyricsScaleProvider: () -> Float = { 1f },
@@ -212,10 +212,9 @@ fun PlayerScreen(
     LaunchedEffect(requestedPage) {
         val target = requestedPage ?: return@LaunchedEffect
         if (pagerState.currentPage != target) {
-            pagerState.animateScrollToPage(
-                page = target,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            )
+            // 收起时从统计页切到歌词页：直接瞬跳，不播翻页动画，
+            // 否则统计页会在歌词页收起的过程中残留在旁边。
+            pagerState.scrollToPage(target)
         }
     }
 
@@ -374,7 +373,12 @@ fun PlayerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val centered = lyricsCenterProgress().coerceIn(0f, 1f)
+                            // 缩放居中只属于歌词页：封面页的共享封面变形依赖未变换的封面矩形。
+                            val centered = if (currentTab == PlayerTab.Lyrics) {
+                                lyricsCenterProgress().coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
                             if (centered > 0f && pagerHeightPx > 0f) {
                                 val scaleTarget = lyricsScaleProvider().coerceIn(0f, 1f)
                                 val scaleValue = 1f - (1f - scaleTarget) * centered
@@ -407,7 +411,7 @@ fun PlayerScreen(
                                 track = track,
                                 maxWidth = window.playerMaxWidth,
                                 hideCover = hideCover,
-                                chromeAlpha = chromeAlpha,
+                                detailsAlpha = coverDetailsAlpha,
                                 onCoverBoundsChanged = onCoverBoundsChanged,
                                 onCoverAtTopChanged = { atTop ->
                                     if (atTop != coverAtTop) coverAtTop = atTop
@@ -463,6 +467,7 @@ fun PlayerScreen(
                                     onActiveAnchorChanged = { anchor ->
                                         if (anchor != lyricsAnchorPx) lyricsAnchorPx = anchor
                                     },
+                                    instantEntry = instantLyricsEntry,
                                     onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
                                     style = LyricStyle.Default,
                                     litColor = playerForeground(),
@@ -649,7 +654,7 @@ private fun CoverPanel(
     track: Track?,
     maxWidth: Dp,
     hideCover: Boolean,
-    chromeAlpha: () -> Float,
+    detailsAlpha: () -> Float,
     onCoverBoundsChanged: (Rect) -> Unit,
     onCoverAtTopChanged: (Boolean) -> Unit,
 ) {
@@ -683,12 +688,12 @@ private fun CoverPanel(
 
         Spacer(Modifier.height(20.dp))
 
-        // 过渡时封面页文字随顶部 UI 一起隐藏/出现，只留下封面作为缩放主体。
+        // 收起时封面页只留封面作为缩放主体：文字随详情透明度退场，不被缩小中的容器带着走。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val alpha = chromeAlpha().coerceIn(0f, 1f)
+                    val alpha = detailsAlpha().coerceIn(0f, 1f)
                     this.alpha = alpha
                     translationY = (1f - alpha) * 8.dp.toPx()
                 },
