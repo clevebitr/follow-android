@@ -6,8 +6,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * 把播放器每 120 毫秒一次的位置回调插值成逐帧时间。
@@ -31,64 +34,74 @@ fun rememberSmoothPosition(
     position: () -> Long,
     isPlaying: Boolean,
     anchorKey: Any? = null,
+    /** 页面是否可见：不可见时暂停外推与轮询，避免后台无谓地驱动歌词重组/重绘。 */
+    active: () -> Boolean = { true },
 ): State<Long> {
     val state = remember { mutableLongStateOf(position()) }
     val latest = rememberUpdatedState(position)
+    val latestActive = rememberUpdatedState(active)
 
     LaunchedEffect(isPlaying, anchorKey) {
-        if (!isPlaying) {
-            // 暂停与拖动期间位置由用户决定，逐次跟随即可，不做外推。
-            while (true) {
-                state.longValue = latest.value()
-                delay(PAUSED_POLL_MS)
-            }
-        }
-
-        var anchorMs = latest.value()
-        var anchorNanos = 0L
-        var emitted = anchorMs
-        var firstFrame = true
-        var lastEmitNanos = Long.MIN_VALUE
-        state.longValue = anchorMs
-
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (firstFrame) {
-                    anchorNanos = frameNanos
-                    firstFrame = false
-                }
-
-                val actual = latest.value()
-                val predicted = anchorMs + (frameNanos - anchorNanos) / 1_000_000L
-                val ahead = actual - anchorMs
-
-                when {
-                    // 播放器明显往回跳：拖动进度条或歌词偏移变更，如实跟随。
-                    ahead < -REWIND_JUMP_MS -> {
-                        anchorMs = actual
-                        anchorNanos = frameNanos
-                        emitted = actual
+        // 可见性在副作用里按快照流监听，不在组合期读分页状态，
+        // 切页只停掉这一层的外推，不重组整棵歌词树。
+        snapshotFlow { latestActive.value() }
+            .distinctUntilChanged()
+            .collectLatest { activeNow ->
+                if (!activeNow) return@collectLatest
+                if (!isPlaying) {
+                    // 暂停与拖动期间位置由用户决定，逐次跟随即可，不做外推。
+                    while (true) {
+                        state.longValue = latest.value()
+                        delay(PAUSED_POLL_MS)
                     }
-
-                    // 外推落后于真实位置：向前对齐，不产生回退。
-                    ahead > MAX_DRIFT_MS -> {
-                        anchorMs = actual
-                        anchorNanos = frameNanos
-                        if (actual > emitted) emitted = actual
-                    }
-
-                    else -> if (predicted > emitted) emitted = predicted
                 }
 
-                // 按帧时钟限制写入频率：高刷屏隔一帧写一次，60Hz 屏逐帧照旧。
-                if (lastEmitNanos == Long.MIN_VALUE ||
-                    frameNanos - lastEmitNanos >= MIN_EMIT_INTERVAL_NANOS
-                ) {
-                    state.longValue = emitted
-                    lastEmitNanos = frameNanos
+                var anchorMs = latest.value()
+                var anchorNanos = 0L
+                var emitted = anchorMs
+                var firstFrame = true
+                var lastEmitNanos = Long.MIN_VALUE
+                state.longValue = anchorMs
+
+                while (true) {
+                    withFrameNanos { frameNanos ->
+                        if (firstFrame) {
+                            anchorNanos = frameNanos
+                            firstFrame = false
+                        }
+
+                        val actual = latest.value()
+                        val predicted = anchorMs + (frameNanos - anchorNanos) / 1_000_000L
+                        val ahead = actual - anchorMs
+
+                        when {
+                            // 播放器明显往回跳：拖动进度条或歌词偏移变更，如实跟随。
+                            ahead < -REWIND_JUMP_MS -> {
+                                anchorMs = actual
+                                anchorNanos = frameNanos
+                                emitted = actual
+                            }
+
+                            // 外推落后于真实位置：向前对齐，不产生回退。
+                            ahead > MAX_DRIFT_MS -> {
+                                anchorMs = actual
+                                anchorNanos = frameNanos
+                                if (actual > emitted) emitted = actual
+                            }
+
+                            else -> if (predicted > emitted) emitted = predicted
+                        }
+
+                        // 按帧时钟限制写入频率：高刷屏隔一帧写一次，60Hz 屏逐帧照旧。
+                        if (lastEmitNanos == Long.MIN_VALUE ||
+                            frameNanos - lastEmitNanos >= MIN_EMIT_INTERVAL_NANOS
+                        ) {
+                            state.longValue = emitted
+                            lastEmitNanos = frameNanos
+                        }
+                    }
                 }
             }
-        }
     }
 
     return state

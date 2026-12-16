@@ -157,24 +157,6 @@ class LyricLayout private constructor(
             textAlign = TextAlign.End,
         )
 
-        /**
-         * 把歌词行按主行分组：紧跟主行的和声行挂到主行下方，不单独成行。
-         *
-         * 首行就是和声行时没有可挂的主行，按普通行处理；
-         * 连续多条和声行只保留最后一条（与 AMLL 的分组行为一致）。
-         */
-        private fun groupEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
-            val entries = mutableListOf<Pair<Int, Int>>()
-            for ((index, line) in lines.withIndex()) {
-                if (line.isBacking && entries.isNotEmpty()) {
-                    entries[entries.lastIndex] = entries.last().first to index
-                } else {
-                    entries += index to -1
-                }
-            }
-            return entries
-        }
-
         /** 右对齐行必须把布宽约束死，否则文本布局宽度只包内容，TextAlign.End 看不出效果。 */
         private fun lineConstraints(widthPx: Int, alignRight: Boolean): Constraints {
             val width = widthPx.coerceAtLeast(1)
@@ -199,6 +181,10 @@ class LyricLayout private constructor(
                 lineHeight = style.translationLineHeight,
                 fontWeight = FontWeight.Normal,
             )
+            val baseStartStyle = baseStyle(style, weights.first, TextAlign.Start)
+            val baseEndStyle = baseStyle(style, weights.first, TextAlign.End)
+            val translationStart = translationStyle.copy(textAlign = TextAlign.Start)
+            val translationEnd = translationStyle.copy(textAlign = TextAlign.End)
             val backingStyle = backingStyle(style)
             val speakerStyle = TextStyle(
                 fontFamily = style.fontFamily,
@@ -223,7 +209,7 @@ class LyricLayout private constructor(
                 maxWidth = backingMaxWidth,
             )
 
-            val entries = groupEntries(lines)
+            val entries = groupLyricEntries(lines)
             val spans = entries.map { (mainIndex, backingIndex) ->
                 val main = lines[mainIndex]
                 val backing = lines.getOrNull(backingIndex)
@@ -272,17 +258,16 @@ class LyricLayout private constructor(
                 val mainIndex = entry.first
                 val line = lines[mainIndex]
                 val alignRight = rightAlignedSpeakers.contains(line.speaker)
-                val alignment = if (alignRight) TextAlign.End else TextAlign.Start
                 val constraints = lineConstraints(widthPx, alignRight)
                 val layout = measurer.measure(
                     text = line.text,
-                    style = baseStyle(style, weights.first, alignment),
+                    style = if (alignRight) baseEndStyle else baseStartStyle,
                     constraints = constraints,
                 )
                 val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
                     measurer.measure(
                         text = text,
-                        style = translationStyle.copy(textAlign = alignment),
+                        style = if (alignRight) translationEnd else translationStart,
                         constraints = constraints,
                     )
                 }
@@ -380,6 +365,54 @@ internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
         guestIndex++
     }
     return right
+}
+
+/**
+ * 把歌词行按主行分组：紧跟主行的和声行挂到主行下方，不单独成行。
+ *
+ * 首行就是和声行时没有可挂的主行，按普通行处理；
+ * 连续多条和声行只保留最后一条（与 AMLL 的分组行为一致）。
+ */
+internal fun groupLyricEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
+    val entries = mutableListOf<Pair<Int, Int>>()
+    for ((index, line) in lines.withIndex()) {
+        if (line.isBacking && entries.isNotEmpty()) {
+            entries[entries.lastIndex] = entries.last().first to index
+        } else {
+            entries += index to -1
+        }
+    }
+    return entries
+}
+
+/**
+ * 胶囊歌词预览的当前主行下标。
+ *
+ * 选行口径与歌词页的 RowSpec.rowAtTime 一致：和声行归到所挂主行，
+ * 组内时间按主副行合并后的最早起点计算；首行之前停在第 0 行，
+ * 与 currentLineIndex 的兜底一致。
+ */
+internal fun currentLyricMainLineIndex(lines: List<LyricLine>, timeMs: Long): Int {
+    if (lines.isEmpty()) return -1
+
+    val entries = groupLyricEntries(lines)
+    var result = 0
+    var low = 0
+    var high = entries.lastIndex
+    while (low <= high) {
+        val middle = (low + high) / 2
+        val (mainIndex, backingIndex) = entries[middle]
+        val mainStart = lines[mainIndex].startMs
+        val backing = lines.getOrNull(backingIndex)
+        val start = if (backing == null) mainStart else minOf(mainStart, backing.startMs)
+        if (start <= timeMs) {
+            result = middle
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return entries[result].first
 }
 
 private const val IMPLICIT_LEAD = "\u0000implicit-lead"

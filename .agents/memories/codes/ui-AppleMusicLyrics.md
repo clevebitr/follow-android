@@ -214,3 +214,11 @@
 - 右对齐行的整行缩放锚点必须改到右边缘（`TransformOrigin(1f, 0.35f)`）：
   仍用左边缘时当前行放大向右长，超出右边界且视感与右对齐不一致；
   行内歌词、译文与歌手标签都在同一个图层里，随锚点一起向左长。
+
+
+# 歌词页切走时的可见性隔离
+
+- 歌词页的 `activeProvider` 不能在组合期直接调用读取分页状态：`rememberSmoothPosition` 与
+  `LyricSpringFrameLoop` 都改为 `LaunchedEffect` 内用 `snapshotFlow { active }` +
+  `distinctUntilChanged` + `collectLatest` 监听，隐藏时取消当前外推/帧循环等待下一次可见。
+  这样切页只停掉歌词时钟与弹簧循环，不会让整棵歌词树跟着重组。

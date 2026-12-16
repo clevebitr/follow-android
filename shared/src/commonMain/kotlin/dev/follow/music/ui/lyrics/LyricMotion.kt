@@ -75,6 +75,39 @@ internal fun staggerDelayMs(
     return delayMs.roundToLong()
 }
 
+/**
+ * 一次算出每一行的阶梯延迟，避免逐行调用 [staggerDelayMs] 造成平方级遍历。
+ *
+ * 累加顺序与逐行计算完全一致：从顶部往下，被视口上沿裁掉的行不计入，
+ * 焦点行之后每计入一行把步长除以 1.05。
+ */
+internal fun staggerDelaysMs(
+    rowCount: Int,
+    activeRowIndex: Int,
+    rowTopsPx: List<Float>,
+    rowHeightsPx: List<Float>,
+    scrollTargetPx: Float,
+    topSpacerPx: Float,
+): LongArray {
+    val delays = LongArray(rowCount)
+    if (rowCount <= 0) return delays
+
+    var delayMs = 0f
+    var baseDelayMs = 50f
+    val limit = minOf(rowCount, rowTopsPx.size, rowHeightsPx.size)
+    for (rowIndex in 0 until rowCount) {
+        delays[rowIndex] = delayMs.roundToLong()
+        if (rowIndex >= limit) continue
+        val bottomOnScreen =
+            topSpacerPx + rowTopsPx[rowIndex] + rowHeightsPx[rowIndex] - scrollTargetPx
+        if (bottomOnScreen >= 0f) {
+            delayMs += baseDelayMs
+            if (rowIndex >= activeRowIndex) baseDelayMs /= 1.05f
+        }
+    }
+    return delays
+}
+
 // 逐行弹簧须保留速度并按延迟入队
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐行位置弹簧与入场动效
 /**
@@ -103,18 +136,35 @@ internal class LyricSpring(
     private var clampAtTarget: Boolean = false
     private var maxVelocity: Float = Float.POSITIVE_INFINITY
 
+    // 解析解系数只在目标、初始状态或弹簧规格变化时重算；
+    // 播放推进时弹簧只累加时间，逐帧重复开方与求指数没有意义。
+    private var solverMode: Int = MODE_CRITICAL
+    private var solverOmega: Float = 0f
+    private var displacement: Float = 0f
+    private var initialVelocity: Float = 0f
+    private var decayRate: Float = 0f
+    private var omegaD: Float = 0f
+    private var coefficientA: Float = 0f
+    private var coefficientB: Float = 0f
+    private var velocityCoefficientA: Float = 0f
+    private var velocityCoefficientB: Float = 0f
+    private var rate1: Float = 0f
+    private var rate2: Float = 0f
+
+    init {
+        resetSolver()
+    }
+
     /** 直接落到指定位置，同时清空目标、速度与延迟队列。 */
     fun snapTo(newPosition: Float) {
         position = newPosition
         velocity = 0f
         targetPosition = newPosition
-        solverTimeSec = 0f
-        solverFrom = newPosition
-        solverVelocity = 0f
         queuedTarget = null
         queuedDelaySec = 0f
         clampAtTarget = false
         maxVelocity = Float.POSITIVE_INFINITY
+        resetSolver()
     }
 
     /** 换弹簧参数时保留当前位置与速度重建解，并丢弃尚未到期的旧目标。 */
@@ -175,13 +225,60 @@ internal class LyricSpring(
     /** 推进一帧；单帧步长由调用方钳制。 */
     fun update(deltaSec: Float) {
         if (deltaSec <= 0f) return
+
+        // 已停在旧目标、只在等延迟到期的行不重复求解析解，只推进队列倒计时。
+        if (queuedTarget != null && isRestingAtTarget()) {
+            advanceQueuedTarget(deltaSec)
+            if (arrived()) {
+                position = targetPosition
+                velocity = 0f
+                resetSolver()
+            }
+            return
+        }
+
         solverTimeSec += deltaSec
+        var nextPosition = solverFrom
+        var nextVelocity = solverVelocity
+        val timeSec = solverTimeSec
+        if (timeSec > 0f) {
+            if (displacement == 0f && initialVelocity == 0f) {
+                nextPosition = targetPosition
+                nextVelocity = 0f
+            } else {
+                when (solverMode) {
+                    MODE_UNDERDAMPED -> {
+                        val decay = exp(decayRate * timeSec)
+                        val angle = omegaD * timeSec
+                        val cosValue = cos(angle)
+                        val sinValue = sin(angle)
+                        nextPosition = targetPosition +
+                            decay * (coefficientA * cosValue + coefficientB * sinValue)
+                        nextVelocity = decay *
+                            (velocityCoefficientA * cosValue - velocityCoefficientB * sinValue)
+                    }
+
+                    MODE_CRITICAL -> {
+                        val decay = exp(decayRate * timeSec)
+                        nextPosition = targetPosition +
+                            decay * (coefficientA + coefficientB * timeSec)
+                        nextVelocity = decay *
+                            (velocityCoefficientA + velocityCoefficientB * timeSec)
+                    }
+
+                    else -> {
+                        val exp1 = exp(rate1 * timeSec)
+                        val exp2 = exp(rate2 * timeSec)
+                        nextPosition = targetPosition + coefficientA * exp1 + coefficientB * exp2
+                        nextVelocity = coefficientA * rate1 * exp1 + coefficientB * rate2 * exp2
+                    }
+                }
+            }
+        }
+
         val from = position
-        val nextPosition = positionAt(solverTimeSec)
-        val nextVelocity = velocityAt(solverTimeSec)
-        val omega = sqrt(spec.stiffness)
         val speedLimit = if (clampAtTarget) {
-            minOf(maxVelocity, omega * abs(targetPosition - from))
+            minOf(maxVelocity, solverOmega * abs(targetPosition - from))
         } else {
             maxVelocity
         }
@@ -192,16 +289,12 @@ internal class LyricSpring(
                 val step = stepLimit.coerceAtLeast(0f)
                 position = applyStepLimit(from, direction, step)
                 velocity = direction * speedLimit
-                solverTimeSec = 0f
-                solverFrom = position
-                solverVelocity = velocity
+                resetSolver()
             }
             clampAtTarget && (from - targetPosition) * (nextPosition - targetPosition) < 0f -> {
                 position = targetPosition
                 velocity = 0f
-                solverTimeSec = 0f
-                solverFrom = targetPosition
-                solverVelocity = 0f
+                resetSolver()
             }
             else -> {
                 position = nextPosition
@@ -209,24 +302,31 @@ internal class LyricSpring(
             }
         }
 
-        val queued = queuedTarget
-        if (queued != null) {
-            queuedDelaySec -= deltaSec
-            if (queuedDelaySec <= 0f) {
-                queuedTarget = null
-                queuedDelaySec = 0f
-                targetPosition = queued
-                resetSolver()
-            }
-        }
+        if (queuedTarget != null) advanceQueuedTarget(deltaSec)
 
         if (arrived()) {
             position = targetPosition
             velocity = 0f
-            solverTimeSec = 0f
-            solverFrom = targetPosition
-            solverVelocity = 0f
+            resetSolver()
         }
+    }
+
+    /** 当前位置与速度是否都已在目标上且静止；用于跳过延迟等待期的重复求值。 */
+    private fun isRestingAtTarget(): Boolean =
+        abs(targetPosition - position) < 0.001f &&
+            abs(velocity) < 0.001f &&
+            displacement == 0f &&
+            initialVelocity == 0f
+
+    /** 推进排队目标的延迟；到期后切换目标并重建解析解。 */
+    private fun advanceQueuedTarget(deltaSec: Float) {
+        val queued = queuedTarget ?: return
+        queuedDelaySec -= deltaSec
+        if (queuedDelaySec > 0f) return
+        queuedTarget = null
+        queuedDelaySec = 0f
+        targetPosition = queued
+        resetSolver()
     }
 
     private fun applyStepLimit(from: Float, direction: Float, step: Float): Float {
@@ -246,23 +346,61 @@ internal class LyricSpring(
         solverTimeSec = 0f
         solverFrom = position
         solverVelocity = velocity
+        displacement = solverFrom - targetPosition
+        initialVelocity = solverVelocity
+        val omega = sqrt(spec.stiffness.coerceAtLeast(0.0001f))
+        solverOmega = omega
+        if (displacement == 0f && initialVelocity == 0f) {
+            solverMode = MODE_CRITICAL
+            decayRate = -omega
+            coefficientA = 0f
+            coefficientB = 0f
+            velocityCoefficientA = 0f
+            velocityCoefficientB = 0f
+            return
+        }
+
+        val zeta = spec.dampingRatio
+        when {
+            zeta < 1f - 1e-4f -> {
+                solverMode = MODE_UNDERDAMPED
+                val omegaDamping = omega * sqrt(1f - zeta * zeta)
+                omegaD = omegaDamping
+                decayRate = -zeta * omega
+                coefficientA = displacement
+                coefficientB = (initialVelocity + zeta * omega * displacement) / omegaDamping
+                velocityCoefficientA = initialVelocity
+                velocityCoefficientB =
+                    (zeta * omega * initialVelocity + omega * omega * displacement) /
+                        omegaDamping
+            }
+
+            zeta <= 1f + 1e-4f -> {
+                solverMode = MODE_CRITICAL
+                decayRate = -omega
+                coefficientA = displacement
+                val combined = initialVelocity + omega * displacement
+                coefficientB = combined
+                velocityCoefficientA = initialVelocity
+                velocityCoefficientB = -omega * combined
+            }
+
+            else -> {
+                solverMode = MODE_OVERDAMPED
+                val spread = omega * sqrt(zeta * zeta - 1f)
+                rate1 = -zeta * omega + spread
+                rate2 = -zeta * omega - spread
+                coefficientA = (initialVelocity - rate2 * displacement) / (rate1 - rate2)
+                coefficientB = displacement - coefficientA
+            }
+        }
     }
 
-    private fun positionAt(timeSec: Float): Float = solveSpring(
-        from = solverFrom,
-        velocity = solverVelocity,
-        to = targetPosition,
-        spec = spec,
-        timeSec = timeSec,
-    )
-
-    private fun velocityAt(timeSec: Float): Float = solveSpringVelocity(
-        from = solverFrom,
-        velocity = solverVelocity,
-        to = targetPosition,
-        spec = spec,
-        timeSec = timeSec,
-    )
+    private companion object {
+        const val MODE_UNDERDAMPED = 0
+        const val MODE_CRITICAL = 1
+        const val MODE_OVERDAMPED = 2
+    }
 }
 
 /** 单位质量弹簧的位移解；阻尼比小于 1 走欠阻尼，等于 1 走临界阻尼，大于 1 走过阻尼。 */
