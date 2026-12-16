@@ -143,7 +143,7 @@
   画面像整列滚过中间歌词最终停在对应行；逐行错峰会在大跳转时让行距被拉开、上下行穿插错开。
 - 快速滑动/扫进度造成连续目标更新时，`LyricSpring` 会带着很高速度；欠阻尼弹簧冲过目标
   可越出几千像素，视觉上是整屏歌词飞过头再弹回。Seek 时 `setTargetPosition` 传
-  `clampAtTarget = true` 和 `maxVelocity`：速度上限 = 视口高度 × 3.4/秒，且不超过
+  `clampAtTarget = true` 和 `maxVelocity`：速度上限 = 视口高度 × 5/秒，且不超过
   `ω × 剩余距离`，于是长距离先稳速滚动再指数减速，永远不越过目标，也不瞬停。
   超过 9 个视口高度的极端跳转直接 `snapRowsTo` 落位，避免限速后滚十几秒。
 - 高亮/焦点按新时间立即重算（对齐 AMLL 的 `performSeek` + `calcLayout(Seek)`）：目标行被高亮时

@@ -1381,7 +1381,7 @@ private val BackingSlideDp = 10.dp
 private const val BackingLitFadeMs = 260
 
 /** 大跳转滚动时的最大速度：每秒钟最多滚动多少个视口高度。 */
-private const val LyricSeekMaxVelocityScreens = 3.4f
+private const val LyricSeekMaxVelocityScreens = 5f
 
 /** 超过这个屏数的跳转直接落位，避免速度限位后滚动过久。 */
 private const val LyricSnapJumpScreens = 9f
