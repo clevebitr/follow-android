@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -119,6 +120,8 @@ fun AppleMusicLyrics(
     positionKey: Any? = null,
     /** 播放器是否处于暂停（不含拖动进度条）；暂停时非当前行会轻微放大。 */
     paused: Boolean = !isPlaying,
+    /** 当前行稳定后的中心纵坐标（相对本组件顶部）；退出时用于把歌词视口高度居中。 */
+    onActiveAnchorChanged: (Float) -> Unit = {},
     emptyContent: (@Composable () -> Unit)? = null,
 ) {
     if (lines.isEmpty()) {
@@ -186,6 +189,14 @@ fun AppleMusicLyrics(
         val rowHeightsPx = remember(layout) { layout.rows.map { it.heightPx } }
         val rowScreenBases = remember(layout, topSpacerPx) {
             layout.rows.map { topSpacerPx + it.topPx }
+        }
+        val latestAnchorCallback = rememberUpdatedState(onActiveAnchorChanged)
+        LaunchedEffect(activeRowIndex, layout, viewportHeightPx, topSpacerPx, maxScrollPx) {
+            val row = layout.rows.getOrNull(activeRowIndex) ?: return@LaunchedEffect
+            val center = rowScreenBases[activeRowIndex] +
+                row.contentHeightPx / 2f -
+                scrollFor(activeRowIndex)
+            latestAnchorCallback.value(center)
         }
         val activeIsGap = layout.rows.getOrNull(activeRowIndex)?.isGap == true
         val activeIntervalMs = remember(activeRowIndex, layout) {

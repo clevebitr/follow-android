@@ -1,11 +1,15 @@
 package dev.follow.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,8 +20,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -32,8 +39,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -69,6 +76,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -76,17 +84,29 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ImageThumbSmall
@@ -113,6 +133,7 @@ import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LyricLoadState
+import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
@@ -130,25 +151,39 @@ import kotlinx.coroutines.launch
 private fun playerForeground(alpha: Float = 1f): Color =
     MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
 
-/** 播放页的两个视图：歌词与歌曲信息。 */
+/** 播放页的三个视图：封面、歌词、统计。页面顺序即左右滑动的顺序。 */
 private enum class PlayerTab(val label: String) {
+    Cover("封面"),
     Lyrics("歌词"),
-    Info("信息"),
+    Stats("统计"),
 }
 
 /**
- * 播放页：歌词为主体，控制条压在底部，右侧可切到歌曲信息。
+ * 播放页：封面、歌词、统计三页横向分页。
  *
- * 两个视图放在横向分页里，左右滑动与点标题都能切换；
- * 背景分两档：静态档用封面自身放大模糊再加主题色遮罩；
- * 流体档改用封面色相驱动的色场。两者都保证歌词有稳定对比度。
- *
- * 这里的组合只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
+ * 进入默认停在封面页，左上角始终是收起按钮；背景分两档：
+ * 静态档用封面自身放大模糊再加主题色遮罩，流体档改用封面色相驱动的色场。
+ * 页面只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
  */
 @Composable
 fun PlayerScreen(
     state: FollowAppState,
     modifier: Modifier = Modifier,
+    onCoverBoundsChanged: (Rect) -> Unit = {},
+    onPageChanged: (Int) -> Unit = {},
+    hideCover: Boolean = false,
+    backdropAlpha: () -> Float = { 1f },
+    chromeAlpha: () -> Float = { 1f },
+    panelProgress: () -> Float = { 1f },
+    lyricsCenterProgress: () -> Float = { 0f },
+    lyricsScaleProvider: () -> Float = { 1f },
+    containerCenterYProvider: () -> Float = { 0f },
+    onRequestCollapse: () -> Unit = {},
+    requestedPage: Int? = null,
+    onDismissDragStart: () -> Unit = {},
+    onDismissDragChange: (Float) -> Unit = {},
+    onDismissDragEnd: (Float) -> Unit = {},
+    onDismissDragCancel: () -> Unit = {},
 ) {
     val playback by state.playback.collectAsState()
     val track = state.currentTrack(playback)
@@ -157,25 +192,125 @@ fun PlayerScreen(
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
-    val pagerState = rememberPagerState(pageCount = { PlayerTab.entries.size })
+    val pagerState = rememberPagerState(
+        initialPage = PlayerTab.Cover.ordinal,
+        pageCount = { PlayerTab.entries.size },
+    )
     val scope = rememberCoroutineScope()
     val currentTab = PlayerTab.entries[pagerState.currentPage]
+    val latestOnPageChanged = rememberUpdatedState(onPageChanged)
+
+    // 每次重新进入都回到封面页；收起动画期间旧页仍保留，不必等它销毁才复位。
+    LaunchedEffect(state.screen is Screen.Player) {
+        if (state.screen is Screen.Player && pagerState.currentPage != PlayerTab.Cover.ordinal) {
+            pagerState.scrollToPage(PlayerTab.Cover.ordinal)
+        }
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        latestOnPageChanged.value(pagerState.currentPage)
+    }
+    LaunchedEffect(requestedPage) {
+        val target = requestedPage ?: return@LaunchedEffect
+        if (pagerState.currentPage != target) {
+            pagerState.animateScrollToPage(
+                page = target,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
+        }
+    }
 
     val window = LocalWindowSize.current
     val durationMs = playback.durationMs
     val lyricOffset = track?.lyricOffsetMs ?: 0L
     val scrubState = rememberUpdatedState(scrubbing)
     val scrubFractionState = rememberUpdatedState(scrubFraction)
+    var coverAtTop by remember { mutableStateOf(true) }
+    val latestCoverAtTop = rememberUpdatedState(coverAtTop)
+    val latestDismissStart = rememberUpdatedState(onDismissDragStart)
+    val latestDismissChange = rememberUpdatedState(onDismissDragChange)
+    val latestDismissEnd = rememberUpdatedState(onDismissDragEnd)
+    val latestDismissCancel = rememberUpdatedState(onDismissDragCancel)
+    val density = LocalDensity.current
+    val topDismissZonePx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
+    var playerRootTopPx by remember { mutableFloatStateOf(0f) }
+    var lyricsAnchorPx by remember { mutableFloatStateOf(0f) }
+    var pagerTopInPlayerPx by remember { mutableFloatStateOf(0f) }
+    var pagerHeightPx by remember { mutableFloatStateOf(0f) }
+    var panelHeightPx by remember { mutableFloatStateOf(0f) }
+
+    // 封面页整页可下滑收起，其他页只认顶部区域，避免抢歌词拖动与列表滚动。
+    val dismissModifier = Modifier.pointerInput(currentTab, state.screen is Screen.Player, topDismissZonePx) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val allowed = when (currentTab) {
+                PlayerTab.Cover -> latestCoverAtTop.value || down.position.y <= topDismissZonePx
+                else -> down.position.y <= topDismissZonePx
+            }
+            if (!allowed) return@awaitEachGesture
+
+            var started = false
+            var released = false
+            var velocityDownPxPerSec = 0f
+            var lastY = down.position.y
+            var lastUptime = down.uptimeMillis
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!started) {
+                    if (!change.pressed) break
+                    val travel = change.position - down.position
+                    if (travel.getDistance() > viewConfiguration.touchSlop) {
+                        if (travel.y > 0f && kotlin.math.abs(travel.y) > kotlin.math.abs(travel.x)) {
+                            started = true
+                            change.consume()
+                            latestDismissStart.value()
+                            latestDismissChange.value(travel.y)
+                            lastY = change.position.y
+                            lastUptime = change.uptimeMillis
+                        } else {
+                            break
+                        }
+                    }
+                } else {
+                    change.consume()
+                    if (!change.pressed) {
+                        released = true
+                        latestDismissEnd.value(velocityDownPxPerSec)
+                        break
+                    }
+                    val dtMs = (change.uptimeMillis - lastUptime).coerceAtLeast(1L)
+                    val deltaY = change.position.y - lastY
+                    velocityDownPxPerSec = velocityDownPxPerSec * 0.6f + (deltaY * 1000f / dtMs) * 0.4f
+                    latestDismissChange.value((change.position.y - down.position.y).coerceAtLeast(0f))
+                    lastY = change.position.y
+                    lastUptime = change.uptimeMillis
+                }
+            }
+            if (started && !released) latestDismissCancel.value()
+        }
+    }
 
     // 播放页没有外层 Surface 提供内容色，图标统一取 onSurface
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        // 背景走统一入口：色相由 App 取色后下发，这里只负责出图。
-        FollowBackdrop(
-            style = state.appearance.backdrop,
-            coverUrl = track?.coverUrl ?: playback.coverUrl,
-            modifier = modifier,
+        Box(
+            modifier = modifier
+                .then(dismissModifier)
+                .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    val top = coordinates.positionInRoot().y
+                    if (top != playerRootTopPx) playerRootTopPx = top
+                },
         ) {
+            // 背景单独成层，过渡时只让背景透明度随容器进度变化，不影响上层文字与歌词。
+            FollowBackdrop(
+                style = state.appearance.backdrop,
+                coverUrl = track?.coverUrl ?: playback.coverUrl,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) },
+            ) {}
+
             // 播放页各块都在这一列里限宽居中：手机宽度下上限大于可用宽度，等于没加。
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -186,11 +321,18 @@ fun PlayerScreen(
                         .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(start = 6.dp, end = 6.dp, top = 8.dp),
+                        // 固定顶栏高度：字体加载与元素显隐都不会推动下方封面页的目标位置。
+                        .height(56.dp)
+                        .padding(start = 6.dp, end = 6.dp, top = 8.dp)
+                        .graphicsLayer {
+                            val alpha = chromeAlpha().coerceIn(0f, 1f)
+                            this.alpha = alpha
+                            translationY = -(1f - alpha) * 10.dp.toPx()
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { state.back() }) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                    IconButton(onClick = onRequestCollapse) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起播放页")
                     }
 
                     Spacer(Modifier.weight(1f))
@@ -216,12 +358,41 @@ fun PlayerScreen(
                     }
                 }
 
-                HorizontalPager(
-                    state = pagerState,
+                // 外层不加图层变换：位置读数不受缩放/平移反馈影响，避免手拖时抖动。
+                Box(
                     modifier = Modifier
                         .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .onGloballyPositioned { coordinates ->
+                            pagerTopInPlayerPx = coordinates.positionInRoot().y - playerRootTopPx
+                            pagerHeightPx = coordinates.size.height.toFloat()
+                        },
+                ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val centered = lyricsCenterProgress().coerceIn(0f, 1f)
+                            if (centered > 0f && pagerHeightPx > 0f) {
+                                val scaleTarget = lyricsScaleProvider().coerceIn(0f, 1f)
+                                val scaleValue = 1f - (1f - scaleTarget) * centered
+                                // 歌词页顶部与 pager 顶部对齐，当前行中心就是本地锚点。
+                                val localAnchorY = lyricsAnchorPx
+                                val pivotFraction = (localAnchorY / pagerHeightPx).coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin(0.5f, pivotFraction)
+                                scaleX = scaleValue
+                                scaleY = scaleValue
+                                val targetLocalY = containerCenterYProvider() - pagerTopInPlayerPx
+                                translationY = (targetLocalY - localAnchorY) * centered
+                            } else {
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                scaleX = 1f
+                                scaleY = 1f
+                                translationY = 0f
+                            }
+                        },
                     verticalAlignment = Alignment.Top,
                 ) { page ->
                     Box(
@@ -231,6 +402,18 @@ fun PlayerScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         when (PlayerTab.entries[page]) {
+                            PlayerTab.Cover -> CoverPanel(
+                                state = state,
+                                track = track,
+                                maxWidth = window.playerMaxWidth,
+                                hideCover = hideCover,
+                                chromeAlpha = chromeAlpha,
+                                onCoverBoundsChanged = onCoverBoundsChanged,
+                                onCoverAtTopChanged = { atTop ->
+                                    if (atTop != coverAtTop) coverAtTop = atTop
+                                },
+                            )
+
                             PlayerTab.Lyrics -> Box(
                                 modifier = Modifier
                                     .widthIn(max = window.playerMaxWidth)
@@ -239,7 +422,20 @@ fun PlayerScreen(
                                     // 而不是盖一层背景色——盖色在亮色封面上会变成一道深色方框。
                                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                     .drawWithContent {
-                                        drawContent()
+                                        val centered = lyricsCenterProgress().coerceIn(0f, 1f)
+                                        if (centered > 0f) {
+                                            // 退出时把歌词裁剪到当前句附近的窄视口，避免缩到胶囊后看到相邻句。
+                                            val halfBand = with(density) { 30.sp.toPx() }
+                                            val top = (0f * (1f - centered) + (lyricsAnchorPx - halfBand) * centered)
+                                                .coerceIn(0f, size.height)
+                                            val bottom = (size.height * (1f - centered) + (lyricsAnchorPx + halfBand) * centered)
+                                                .coerceIn(0f, size.height)
+                                            clipRect(top = top, bottom = bottom) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        } else {
+                                            drawContent()
+                                        }
                                         val fadeTop = 72.dp.toPx()
                                         val fadeBottom = 108.dp.toPx()
                                         drawRect(
@@ -264,6 +460,9 @@ fun PlayerScreen(
                                     },
                                     isPlaying = playback.isPlaying && !scrubbing,
                                     paused = !playback.isPlaying,
+                                    onActiveAnchorChanged = { anchor ->
+                                        if (anchor != lyricsAnchorPx) lyricsAnchorPx = anchor
+                                    },
                                     onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
                                     style = LyricStyle.Default,
                                     litColor = playerForeground(),
@@ -280,13 +479,14 @@ fun PlayerScreen(
                                 )
                             }
 
-                            PlayerTab.Info -> TrackInfoPanel(
+                            PlayerTab.Stats -> StatsInfoPanel(
                                 state = state,
                                 track = track,
                                 maxWidth = window.playerMaxWidth,
                             )
                         }
                     }
+                }
                 }
 
                 playback.error?.let { message ->
@@ -297,28 +497,46 @@ fun PlayerScreen(
                     )
                 }
 
-                Controls(
-                    modifier = Modifier.widthIn(max = window.playerMaxWidth),
-                    track = track,
-                    isPlaying = playback.isPlaying,
-                    isBuffering = playback.isBuffering,
-                    durationMs = durationMs,
-                    shuffle = playback.shuffle,
-                    repeatMode = playback.repeatMode,
-                    scrubbing = scrubbing,
-                    scrubFraction = scrubFraction,
-                    onScrub = { fraction ->
-                        scrubbing = true
-                        scrubFraction = fraction
-                    },
-                    onScrubFinished = {
-                        scrubbing = false
-                        Playback.controller.seekTo((durationMs * scrubFraction).toLong())
-                    },
-                    onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
-                    rhythmEnabled = state.appearance.panelRhythmEnabled,
-                    rhythmIntensity = state.appearance.panelRhythmStrength,
-                )
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = window.playerMaxWidth)
+                        .fillMaxWidth()
+                        .offset {
+                            val progress = panelProgress().coerceIn(0f, 1f)
+                            val travel = if (panelHeightPx > 0f) {
+                                panelHeightPx + with(density) { 12.dp.toPx() }
+                            } else {
+                                with(density) { 220.dp.toPx() }
+                            }
+                            IntOffset(0, ((1f - progress) * travel).roundToInt())
+                        }
+                        .onSizeChanged { size ->
+                            panelHeightPx = size.height.toFloat()
+                        },
+                ) {
+                    Controls(
+                        modifier = Modifier.fillMaxWidth(),
+                        track = track,
+                        isPlaying = playback.isPlaying,
+                        isBuffering = playback.isBuffering,
+                        durationMs = durationMs,
+                        shuffle = playback.shuffle,
+                        repeatMode = playback.repeatMode,
+                        scrubbing = scrubbing,
+                        scrubFraction = scrubFraction,
+                        onScrub = { fraction ->
+                            scrubbing = true
+                            scrubFraction = fraction
+                        },
+                        onScrubFinished = {
+                            scrubbing = false
+                            Playback.controller.seekTo((durationMs * scrubFraction).toLong())
+                        },
+                        onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
+                        rhythmEnabled = state.appearance.panelRhythmEnabled,
+                        rhythmIntensity = state.appearance.panelRhythmStrength,
+                    )
+                }
             }
         }
     }
@@ -420,28 +638,28 @@ private fun TabSwitcher(
     }
 }
 
-// 信息视图只读，改信息走右上角菜单；艺人、专辑可点进详情
+// 封面页与统计页分工：封面页只放展示信息，曲目卡片、艺人与收听统计放到统计页
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
 /**
- * 信息视图：封面、曲目信息、收听统计与艺人卡片。
- *
- * 编辑信息、匹配元数据与歌词偏移都收在右上角的菜单里，这里只读不改；
- * 统计与艺人两块用 [InfoCard] 承载，与趋势页、统计页共用同一种卡片容器。
+ * 封面页：大封面、歌名、艺人与专辑入口。
  */
 @Composable
-private fun TrackInfoPanel(
+private fun CoverPanel(
     state: FollowAppState,
     track: Track?,
     maxWidth: Dp,
+    hideCover: Boolean,
+    chromeAlpha: () -> Float,
+    onCoverBoundsChanged: (Rect) -> Unit,
+    onCoverAtTopChanged: (Boolean) -> Unit,
 ) {
-    val cardColors = playerForeground(0.10f)
-    val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
-
+    val scrollState = rememberScrollState()
+    LaunchedEffect(scrollState.value) { onCoverAtTopChanged(scrollState.value == 0) }
     Column(
         modifier = Modifier
             .widthIn(max = maxWidth)
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
@@ -452,64 +670,111 @@ private fun TrackInfoPanel(
             modifier = Modifier
                 .widthIn(max = 400.dp)
                 .fillMaxWidth(0.82f)
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .onGloballyPositioned { coordinates ->
+                    onCoverBoundsChanged(coordinates.boundsInRoot())
+                }
+                // 封面共享变形期间隐藏本页封面，由动画层的封面接管；布局与测量保持不变。
+                .graphicsLayer { alpha = if (hideCover) 0f else 1f },
             cornerRadius = FollowRadius.largeIncreased,
-            // 信息页的封面是大图，取原图而不是缩略图。
+            // 封面页的封面是大图，取原图而不是缩略图。
             thumbnailSizePx = null,
         )
 
         Spacer(Modifier.height(20.dp))
 
-        Text(
-            text = track?.title ?: "未在播放",
-            style = FollowTypeEmphasized.headlineSmall,
-            color = playerForeground(),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
-        if (trackArtists.isNotEmpty()) {
-            ClickableArtistNames(
-                artists = trackArtists,
-                onSelect = { artist -> state.openArtist(artist.name, artist.id) },
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.titleSmall,
-                color = playerForeground(0.8f),
-                separatorColor = playerForeground(0.55f),
-                horizontalArrangement = Arrangement.Center,
+        // 过渡时封面页文字随顶部 UI 一起隐藏/出现，只留下封面作为缩放主体。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val alpha = chromeAlpha().coerceIn(0f, 1f)
+                    this.alpha = alpha
+                    translationY = (1f - alpha) * 8.dp.toPx()
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = track?.title ?: "未在播放",
+                style = FollowTypeEmphasized.headlineSmall,
+                color = playerForeground(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
-        }
+            Spacer(Modifier.height(4.dp))
+            val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
+            if (trackArtists.isNotEmpty()) {
+                ClickableArtistNames(
+                    artists = trackArtists,
+                    onSelect = { artist -> state.openArtist(artist.name, artist.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = playerForeground(0.8f),
+                    separatorColor = playerForeground(0.55f),
+                    horizontalArrangement = Arrangement.Center,
+                )
+            }
 
-        if (!track?.album.isNullOrBlank()) {
-            val albumName = track.album
-            val primaryArtist = track.artists.firstOrNull().orEmpty()
-            Spacer(Modifier.height(2.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(FollowRadius.medium))
-                    .clickable { state.openAlbum(null, albumName, primaryArtist) }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = albumName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = playerForeground(0.66f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "查看专辑",
-                    tint = playerForeground(0.55f),
-                    modifier = Modifier.size(16.dp),
-                )
+            if (!track?.album.isNullOrBlank()) {
+                val albumName = track.album
+                val primaryArtist = track.artists.firstOrNull().orEmpty()
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(FollowRadius.medium))
+                        .clickable { state.openAlbum(null, albumName, primaryArtist) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = albumName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = playerForeground(0.66f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "查看专辑",
+                        tint = playerForeground(0.55f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+/**
+ * 统计页：曲目信息、艺人资料与收听统计。
+ *
+ * 编辑信息、匹配元数据与歌词偏移都收在右上角的菜单里，这里只读不改；
+ * 各块用 [InfoCard] 承载，与趋势页、统计页共用同一种卡片容器。
+ */
+@Composable
+private fun StatsInfoPanel(
+    state: FollowAppState,
+    track: Track?,
+    maxWidth: Dp,
+) {
+    val cardColors = playerForeground(0.10f)
+    val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
+    val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
+    // 歌手资料按单个人检索：整串「A/B/C」在两家接口里都查不到。
+    val primaryArtist = track?.artists?.firstOrNull().orEmpty()
+    LaunchedEffect(primaryArtist) { state.loadArtistProfile(primaryArtist) }
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = maxWidth)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(12.dp))
 
         InfoCard(
             title = "曲目信息",
@@ -553,6 +818,24 @@ private fun TrackInfoPanel(
         Spacer(Modifier.height(12.dp))
 
         InfoCard(
+            title = "艺人",
+            containerColor = cardColors,
+            contentColor = playerForeground(),
+            border = cardBorder,
+        ) {
+            ArtistSummary(
+                artist = primaryArtist,
+                source = track?.metadataSource,
+                profileState = state.artistProfile,
+                allArtists = trackArtists,
+                onOpenArtist = { artist -> state.openArtist(artist.name, artist.id) },
+                onOpenAllArtists = { state.openArtistPicker(trackArtists) },
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        InfoCard(
             title = "收听统计",
             containerColor = cardColors,
             contentColor = playerForeground(),
@@ -588,28 +871,6 @@ private fun TrackInfoPanel(
                     labelColor = playerForeground(0.62f),
                 )
             }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // 歌手资料按单个人检索：整串「A/B/C」在两家接口里都查不到。
-        val primaryArtist = track?.artists?.firstOrNull().orEmpty()
-        LaunchedEffect(primaryArtist) { state.loadArtistProfile(primaryArtist) }
-
-        InfoCard(
-            title = "艺人",
-            containerColor = cardColors,
-            contentColor = playerForeground(),
-            border = cardBorder,
-        ) {
-            ArtistSummary(
-                artist = primaryArtist,
-                source = track?.metadataSource,
-                profileState = state.artistProfile,
-                allArtists = trackArtists,
-                onOpenArtist = { artist -> state.openArtist(artist.name, artist.id) },
-                onOpenAllArtists = { state.openArtistPicker(trackArtists) },
-            )
         }
 
         Spacer(Modifier.height(28.dp))
