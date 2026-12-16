@@ -566,6 +566,7 @@ fun AppleMusicLyrics(
                         translationLayout = row.translation,
                         speakerLayout = row.speakerLayout,
                         textTopPx = row.textTopPx,
+                        alignRight = row.alignRight,
                         active = isHighlighted,
                         past = isPast,
                         distance = distance,
@@ -782,6 +783,7 @@ private fun LyricLineRow(
     translationLayout: TextLayoutResult?,
     speakerLayout: TextLayoutResult?,
     textTopPx: Float,
+    alignRight: Boolean,
     active: Boolean,
     past: Boolean,
     distance: Int,
@@ -937,16 +939,17 @@ private fun LyricLineRow(
                 val padH = LyricSpeakerChipPadding.toPx()
                 val chipHeight = speaker.size.height.toFloat()
                 val chipWidth = speaker.size.width + padH * 2f
+                val chipLeft = if (alignRight) (size.width - chipWidth).coerceAtLeast(0f) else 0f
                 drawRoundRect(
                     color = litColor.copy(alpha = 0.12f),
-                    topLeft = Offset.Zero,
+                    topLeft = Offset(chipLeft, 0f),
                     size = Size(chipWidth, chipHeight),
                     cornerRadius = CornerRadius(chipHeight / 2f, chipHeight / 2f),
                 )
                 drawText(
                     textLayoutResult = speaker,
                     color = litColor.copy(alpha = 0.78f),
-                    topLeft = Offset(padH, 0f),
+                    topLeft = Offset(chipLeft + padH, 0f),
                 )
             }
             translate(top = textTopPx) {

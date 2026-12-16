@@ -49,6 +49,8 @@ class LyricLayout private constructor(
         val speakerLayout: TextLayoutResult?,
         /** 主行文字相对行顶的纵偏移：有歌手标签时为标签高度加间距。 */
         val textTopPx: Float,
+        /** 对唱右声部行：主行与译文右对齐，小标签也靠右。 */
+        val alignRight: Boolean,
         /** 该行静态占用高度，含行后间距；圆点行静态不占位。 */
         val heightPx: Float,
         /** 圆点行完全展开时开辟的高度；歌词行等于 [heightPx]。 */
@@ -117,7 +119,11 @@ class LyricLayout private constructor(
 
         val bold = measurer.measure(
             text = line.text,
-            style = baseStyle(style, style.activeWeight),
+            style = baseStyle(
+                style = style,
+                weight = style.activeWeight,
+                textAlign = if (row.alignRight) TextAlign.End else TextAlign.Start,
+            ),
             constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1)),
         )
 
@@ -134,12 +140,13 @@ class LyricLayout private constructor(
     }
 
     companion object {
-        /** 主歌词的文本样式：只有字重随状态变化，字号与行高恒定。 */
-        private fun baseStyle(style: LyricStyle, weight: FontWeight) = TextStyle(
+        /** 主歌词的文本样式：字重与对齐随行状态变化，字号与行高恒定。 */
+        private fun baseStyle(style: LyricStyle, weight: FontWeight, textAlign: TextAlign) = TextStyle(
             fontFamily = style.fontFamily,
             fontSize = style.fontSize,
             lineHeight = style.lineHeight,
             fontWeight = weight,
+            textAlign = textAlign,
         )
 
         private fun backingStyle(style: LyricStyle) = TextStyle(
@@ -176,7 +183,6 @@ class LyricLayout private constructor(
             style: LyricStyle,
             weights: Pair<FontWeight, FontWeight> = style.inactiveWeight to style.activeWeight,
         ): LyricLayout {
-            val baseStyle = baseStyle(style, weights.first)
             val translationStyle = TextStyle(
                 fontFamily = style.fontFamily,
                 fontSize = style.translationFontSize,
@@ -184,13 +190,14 @@ class LyricLayout private constructor(
                 fontWeight = FontWeight.Normal,
             )
             val backingStyle = backingStyle(style)
-        val speakerStyle = TextStyle(
-            fontFamily = style.fontFamily,
-            fontSize = style.speakerFontSize,
-            lineHeight = style.speakerLineHeight,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Start,
-        )
+            val speakerStyle = TextStyle(
+                fontFamily = style.fontFamily,
+                fontSize = style.speakerFontSize,
+                lineHeight = style.speakerLineHeight,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Start,
+            )
+            val rightAlignedSpeakers = duetRightAlignedSpeakers(lines)
 
             val constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1))
             // 对唱歌手小标签占行高并将主行下移
@@ -241,6 +248,7 @@ class LyricLayout private constructor(
                         contentHeightPx = lineHeightPx,
                         speakerLayout = null,
                         textTopPx = 0f,
+                        alignRight = false,
                         heightPx = 0f,
                         openHeightPx = lineHeightPx + gapPx,
                         topPx = cursor,
@@ -252,9 +260,19 @@ class LyricLayout private constructor(
 
                 val mainIndex = entry.first
                 val line = lines[mainIndex]
-                val layout = measurer.measure(text = line.text, style = baseStyle, constraints = constraints)
+                val alignRight = rightAlignedSpeakers.contains(line.speaker)
+                val alignment = if (alignRight) TextAlign.End else TextAlign.Start
+                val layout = measurer.measure(
+                    text = line.text,
+                    style = baseStyle(style, weights.first, alignment),
+                    constraints = constraints,
+                )
                 val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
-                    measurer.measure(text = text, style = translationStyle, constraints = constraints)
+                    measurer.measure(
+                        text = text,
+                        style = translationStyle.copy(textAlign = alignment),
+                        constraints = constraints,
+                    )
                 }
                 val speakerLayout = line.speaker
                     ?.takeIf { line.speakerMarked }
@@ -298,6 +316,7 @@ class LyricLayout private constructor(
                     contentHeightPx = contentHeight,
                     speakerLayout = speakerLayout,
                     textTopPx = textTopPx,
+                    alignRight = alignRight,
                     heightPx = contentHeight + gapPx,
                     openHeightPx = contentHeight + gapPx,
                     topPx = cursor,
@@ -315,4 +334,21 @@ class LyricLayout private constructor(
             )
         }
     }
+}
+
+/**
+ * 按首次出现顺序给对唱歌手分配左右声部：第一位居左、第二位居右，之后交替。
+ *
+ * 只统计主行（副行跟着主行，不单独决定声部）；没有歌手的行不参与。
+ */
+internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
+    val seen = mutableSetOf<String>()
+    val right = mutableSetOf<String>()
+    for (line in lines) {
+        if (line.isBacking) continue
+        val speaker = line.speaker?.takeIf { it.isNotBlank() } ?: continue
+        if (!seen.add(speaker)) continue
+        if (seen.size % 2 == 0) right += speaker
+    }
+    return right
 }
