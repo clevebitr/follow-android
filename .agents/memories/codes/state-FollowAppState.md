@@ -68,3 +68,20 @@
   不依赖 `rememberCoroutineScope`（那个会随界面销毁而被取消，收集器停掉后再也不会恢复）。
 - 单例还顺带保证了歌词、面板与页面状态在重建后仍然一致。
 - 曲目被移出曲库后必须停止播放并清空队列，否则会出现「显示未在播放、声音还在响」。
+
+
+# 冷启动与切歌链路的主线程约束
+
+- 点歌展开时会触发几类同步工作，任何一项留在主线程都会表现为卡顿或动画丢失：
+  `LyricsRepository` 的磁盘缓存读取与 JSON 解码（改为整体 `withContext(Dispatchers.Default)`）、
+  `BilibiliApi.resolve/refreshAudio`（含 Ktor 客户端懒初始化，改为后台线程并预热 `FollowHttp`）、
+  `LibraryStore.save` 的整库序列化写盘（改为容量 1 的 `Channel` 合并队列，后台单协程顺序写）、
+  `AppLog` 每写一行回读整份日志裁剪（改为维护近似字节数，超限才回读，裁剪后按真实文件长度回填）。
+- 曲库只读索引按 `tracks` 引用缓存 `Map`，避免切歌/播放回调里反复线性查找整库。
+- `pendingTrackId` 在解析与起播前先撑起界面展示，真实切歌回调追上后清掉；
+  `playRequestToken` 保证连续点歌时旧解析结果不会抢播；被取消的解析要把遗留的
+  `ImportState.Loading` 收成 `Idle`，否则导入面板会一直转圈。
+- 曲库落盘请求带单调 `libraryRevision`，消费协程与同步写共用 `Mutex`：清空曲库时若后台
+  正在写旧快照，`tryLock` 失败后把空库请求排到队尾覆盖，不能让旧快照在清空之后落盘。
+- 取词请求带 `lyricRequestToken`：切曲、手动选词与清空曲库后，旧协程的缓存/网络结果
+  不得回写 `lyrics` 与 `lyricState`。

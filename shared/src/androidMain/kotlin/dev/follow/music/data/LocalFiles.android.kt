@@ -48,6 +48,11 @@ actual object LocalFiles {
         runCatching { resolve(name).delete() }
     }
 
+    actual fun byteSize(name: String): Long {
+        val file = resolve(name)
+        return if (file.isFile) runCatching { file.length() }.getOrDefault(0L) else 0L
+    }
+
     actual fun list(prefix: String): List<String> {
         val parent = File(root, prefix.substringBeforeLast('/', ""))
         val namePrefix = prefix.substringAfterLast('/')

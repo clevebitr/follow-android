@@ -23,5 +23,8 @@ expect object LocalFiles {
 
     fun remove(name: String)
 
+    /** 文件字节数；不存在时返回 0，用于日志截断这类只需长度判断的场景。 */
+    fun byteSize(name: String): Long
+
     fun list(prefix: String): List<String>
 }

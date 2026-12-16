@@ -19,6 +19,12 @@ object AppLog {
     /** 单条堆栈的上限：极端递归会把日志刷爆。 */
     private const val MAX_STACK_CHARS = 8_000
 
+    /**
+     * 当前日志文件的近似字节数，避免每写一行都把整份日志读回来判断长度。
+     * 首次写入时用文件长度初始化（老日志可能已经接近上限）。
+     */
+    private var approxBytes: Long = -1L
+
     fun info(tag: String, message: String) = write("I", tag, message)
 
     fun warn(tag: String, message: String) = write("W", tag, message)
@@ -39,7 +45,10 @@ object AppLog {
 
     fun read(): String = LocalFiles.read(FILE).orEmpty()
 
-    fun clear() = LocalFiles.remove(FILE)
+    fun clear() {
+        approxBytes = -1L
+        LocalFiles.remove(FILE)
+    }
 
     fun path(): String = FILE
 
@@ -54,17 +63,31 @@ object AppLog {
         }
 
         val line = "$stamp $level/$tag: ${message.replace('\n', ' ')}\n"
+        if (approxBytes < 0L) approxBytes = LocalFiles.byteSize(FILE)
+        // 只累加长度，超限才回读裁剪；每写一行都读整份日志会拖住主线程
+        // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         LocalFiles.append(FILE, line)
-        trimIfNeeded()
+        approxBytes += line.encodeToByteArray().size
+        if (approxBytes > MAX_BYTES) trimIfNeeded()
     }
 
     private fun trimIfNeeded() {
-        val text = LocalFiles.read(FILE) ?: return
-        if (text.length <= MAX_BYTES) return
+        val text = LocalFiles.read(FILE) ?: run {
+            approxBytes = 0L
+            return
+        }
+        val fileBytes = LocalFiles.byteSize(FILE)
+        if (fileBytes <= MAX_BYTES) {
+            approxBytes = fileBytes
+            return
+        }
 
         val keepFrom = (text.length * 0.4).toInt()
         val newline = text.indexOf('\n', keepFrom)
-        val kept = if (newline >= 0) text.substring(newline + 1) else text.takeLast(MAX_BYTES / 2)
+        val kept = if (newline >= 0) text.substring(newline + 1) else text.substring(keepFrom)
         LocalFiles.write(FILE, kept)
+        // 裁剪以真实文件长度收尾：中文日志的字符数与字节数差三倍，
+        // 用字符数回填近似值会让下一次超限判断延迟很多。
+        approxBytes = LocalFiles.byteSize(FILE)
     }
 }

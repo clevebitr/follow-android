@@ -5,9 +5,11 @@ import dev.follow.music.core.secureImageUrl
 import dev.follow.music.core.Track
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
@@ -38,7 +40,16 @@ class LyricsRepository(
     private val providers: List<LyricProvider> = AllLyricProviders,
 ) {
 
-    suspend fun autoMatch(track: Track, subtitleUrl: String?): Result<LyricDocument> {
+    suspend fun autoMatch(track: Track, subtitleUrl: String?): Result<LyricDocument> =
+        withContext(Dispatchers.Default) { autoMatchBlocking(track, subtitleUrl) }
+    // 读缓存与解析 JSON 不在主线程做，点击曲目展开播放页时不会被一次同步读盘卡住
+    // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+
+    /**
+     * 取词主体：磁盘读缓存、JSON 解析与网络请求都在后台线程完成，
+     * 主线程只接收结果并更新界面状态。
+     */
+    private suspend fun autoMatchBlocking(track: Track, subtitleUrl: String?): Result<LyricDocument> {
         val previous = readCache(track)
         if (previous != null && isLyricCacheFresh(previous.savedAtMs, nowMs())) {
             return Result.success(previous.document)
@@ -78,9 +89,9 @@ class LyricsRepository(
     }
 
     /** 取仍在有效期内的歌词缓存；过期缓存由 [autoMatch] 内部退回使用。 */
-    fun cached(track: Track): CachedLyric? {
-        val record = readCache(track) ?: return null
-        return record.takeIf { isLyricCacheFresh(it.savedAtMs, nowMs()) }
+    suspend fun cached(track: Track): CachedLyric? = withContext(Dispatchers.Default) {
+        val record = readCache(track) ?: return@withContext null
+        record.takeIf { isLyricCacheFresh(it.savedAtMs, nowMs()) }
     }
 
     private fun readCache(track: Track): CachedLyric? {
@@ -96,7 +107,10 @@ class LyricsRepository(
      * [markWordSync] 为 true 时并发探测每条候选是否有逐字歌词（网易云查 yrc），
      * 供手动筛选面板打标记；元数据匹配只取标题与歌手，不必多花这组请求。
      */
-    suspend fun search(term: String, markWordSync: Boolean = false): List<LyricCandidate> {
+    suspend fun search(term: String, markWordSync: Boolean = false): List<LyricCandidate> =
+        withContext(Dispatchers.Default) { searchBlocking(term, markWordSync) }
+
+    private suspend fun searchBlocking(term: String, markWordSync: Boolean): List<LyricCandidate> {
         if (term.isBlank()) return emptyList()
 
         val merged = mutableListOf<LyricCandidate>()
@@ -118,15 +132,18 @@ class LyricsRepository(
     }
 
     /** 取候选的封面：QQ 在搜索结果里就有，网易云要再查一次详情。 */
-    suspend fun coverFor(candidate: LyricCandidate): String? {
+    suspend fun coverFor(candidate: LyricCandidate): String? = withContext(Dispatchers.Default) {
         val url = when (candidate.provider) {
             NeteaseProvider.id -> candidate.coverUrl.ifBlank { NeteaseProvider.coverFor(candidate.id) }
             else -> candidate.coverUrl
         }
-        return secureImageUrl(url)
+        secureImageUrl(url)
     }
 
-    suspend fun load(candidate: LyricCandidate, track: Track): Result<LyricDocument> {
+    suspend fun load(candidate: LyricCandidate, track: Track): Result<LyricDocument> =
+        withContext(Dispatchers.Default) { loadBlocking(candidate, track) }
+
+    private suspend fun loadBlocking(candidate: LyricCandidate, track: Track): Result<LyricDocument> {
         val provider = lyricProvider(candidate.provider)
             ?: return Result.failure(IllegalStateException("未知歌词源 ${candidate.provider}"))
 

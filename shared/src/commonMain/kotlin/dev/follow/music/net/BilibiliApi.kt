@@ -8,6 +8,8 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -105,7 +107,7 @@ object BilibiliApi {
         val subtitleUrl: String?,
     )
 
-    suspend fun resolve(rawInput: String): Resolved {
+    suspend fun resolve(rawInput: String): Resolved = withContext(Dispatchers.Default) {
         val direct = BilibiliLinks.parseVideoId(rawInput)
         val videoId = direct
             ?: BilibiliLinks.parseVideoId(followShortLink(rawInput))
@@ -145,7 +147,7 @@ object BilibiliApi {
 
         val subtitleUrl = fetchSubtitleUrl(videoId, cid)
 
-        return Resolved(
+        Resolved(
             playable = PlayableTrack(track = track, audioUrl = audioUrl),
             cid = cid,
             subtitleUrl = subtitleUrl,
@@ -153,10 +155,11 @@ object BilibiliApi {
     }
 
     /** 仅刷新音轨地址，用于旧链接过期后的重试。 */
-    suspend fun refreshAudio(videoId: BilibiliLinks.VideoId, cid: Long): String {
-        val play = fetchPlayUrl(videoId, cid)
-        return pickAudio(play) ?: throw ResolveException("音轨地址已过期，且无法重新获取")
-    }
+    suspend fun refreshAudio(videoId: BilibiliLinks.VideoId, cid: Long): String =
+        withContext(Dispatchers.Default) {
+            val play = fetchPlayUrl(videoId, cid)
+            pickAudio(play) ?: throw ResolveException("音轨地址已过期，且无法重新获取")
+        }
 
     private suspend fun fetchView(videoId: BilibiliLinks.VideoId): VideoView {
         val query = when (videoId) {

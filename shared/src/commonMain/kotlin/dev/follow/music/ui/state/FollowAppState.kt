@@ -56,6 +56,7 @@ import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.net.ArtistProfiles
+import dev.follow.music.net.FollowHttp
 import dev.follow.music.net.FollowJson
 import dev.follow.music.net.NeteaseCatalog
 import dev.follow.music.net.NeteaseCharts
@@ -81,8 +82,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -303,6 +307,8 @@ data class SyncState(
     val busy: Boolean get() = testing || uploading || restoring
 }
 
+private data class LibraryPersistRequest(val revision: Long, val snapshot: LibraryState)
+
 /**
  * 进程级界面状态。
  *
@@ -334,6 +340,23 @@ class FollowAppState(
     private val resolved = mutableMapOf<String, PlayableTrack>()
     private val subtitleUrls = mutableMapOf<String, String?>()
     private val prepared = mutableSetOf<String>()
+
+    // 曲库只读索引：currentTrack/trackById 在播放与浮层逐帧绘制中反复调用，
+    // 按 tracks 引用缓存映射，避免每次线性扫描整库；曲库变更时才重建。
+    private var indexedTracks: List<Track>? = null
+    private var tracksById: Map<String, Track> = emptyMap()
+
+    /**
+     * 曲库落盘队列：界面命中率高的操作（选歌、切歌、记一次播放）只需把最新快照丢进来，
+     * 序列化与写盘在后台单协程顺序执行，不占用播放页展开动画的主线程帧。
+     * 容量为 1 的合并队列只保留最后一份快照，连续翻页般的落盘不会堆积。
+     */
+    private val persistRequests = Channel<LibraryPersistRequest>(Channel.CONFLATED)
+    private val libraryWriteLock = Mutex()
+
+    /** 每次落盘请求递增，旧快照在消费时据此跳过；清空曲库也靠它作废排队中的旧写入。 */
+    @Volatile
+    private var libraryRevision: Long = 0L
 
     /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
     // 必须是 Compose 状态：拖动排序每挪一格都要立刻反映到队列列表，
@@ -369,6 +392,16 @@ class FollowAppState(
     var screen by mutableStateOf<Screen>(Screen.Library)
         private set
 
+    /**
+     * 用户刚选中的曲目：播放器实际切歌回调到达前，界面先按它展示封面与曲目信息，
+     * 避免从列表进入播放页或手动切歌时先闪一下旧曲目再替换。
+     */
+    var pendingTrackId by mutableStateOf<String?>(null)
+        private set
+
+    /** 异步解析音轨的会话号：连续选歌时旧的解析结果不得启动播放。 */
+    private var playRequestToken: Long = 0L
+
     private var lastTab: Screen = Screen.Library
 
     var libraryPage by mutableStateOf(LibraryPage.Tracks)
@@ -398,6 +431,9 @@ class FollowAppState(
 
     /** 本次会话里取词失败的曲目 id；元数据变更后据此判断要不要用新信息重搜歌词。 */
     private val lyricFailedTrackIds = mutableSetOf<String>()
+
+    /** 取词请求世代号：换曲、手动选词或清空曲库后，旧请求的结果不得回写界面。 */
+    private var lyricRequestToken: Long = 0L
 
     var lyrics by mutableStateOf<LyricDocument?>(null)
         private set
@@ -492,6 +528,21 @@ class FollowAppState(
         AudioProcessingRuntime.update(audioSettings)
         MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
+        // 冷启动即预热 HTTP 客户端，避免第一次点歌时把客户端初始化压在主线程上。
+        // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+        scope.launch(Dispatchers.Default) {
+            runCatching { FollowHttp }
+        }
+        // 单协程按顺序消费曲库快照：合并后的最后一份一定会在本次写入后落盘。
+        scope.launch(Dispatchers.Default) {
+            for (request in persistRequests) {
+                if (request.revision != libraryRevision) continue
+                libraryWriteLock.withLock {
+                    if (request.revision != libraryRevision) return@withLock
+                    runCatching { LibraryStore.save(request.snapshot) }
+                }
+            }
+        }
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
@@ -503,10 +554,31 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 曲目与播放
 
-    fun currentTrack(state: PlaybackState): Track? =
-        library.tracks.firstOrNull { it.id == state.trackId }
+    fun currentTrack(state: PlaybackState): Track? = trackById(state.trackId)
 
-    fun trackById(id: String?): Track? = library.tracks.firstOrNull { it.id == id }
+    /** 界面展示用的曲目：用户刚选中的 pending 优先，切歌回调追上后回到真实播放项。 */
+    fun displayedTrack(state: PlaybackState): Track? {
+        val pending = pendingTrackId
+        if (pending != null) {
+            val pendingTrack = trackById(pending)
+            if (pendingTrack != null) return pendingTrack
+        }
+        return trackById(state.trackId)
+    }
+
+    fun trackById(id: String?): Track? {
+        if (id == null) return null
+        val tracks = library.tracks
+        if (indexedTracks !== tracks) {
+            val map = HashMap<String, Track>(tracks.size.coerceAtLeast(4))
+            for (track in tracks) {
+                if (!map.containsKey(track.id)) map[track.id] = track
+            }
+            tracksById = map
+            indexedTracks = tracks
+        }
+        return tracksById[id]
+    }
 
     /**
      * 统计墙的数据快照。
@@ -819,7 +891,7 @@ class FollowAppState(
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         // 通用入口默认不算在歌单头上；从歌单起播的路径会在调用后再标回去。
         listeningPlaylistId = null
-        val currentId = playback.value.trackId
+        val currentId = pendingTrackId ?: playback.value.trackId
         if (!restart && currentId == track.id) {
             navigateTo(Screen.Player)
             return
@@ -847,6 +919,10 @@ class FollowAppState(
     /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 起播。 */
     private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
         listeningPlaylistId = null
+        val requestToken = ++playRequestToken
+        pendingTrackId = track.id.takeIf { it != playback.value.trackId }
+        // 切到缓存曲目或本地曲目时不会重新进入 Loading，先收掉被放弃解析的加载态。
+        if (!importSession.loading && importState is ImportState.Loading) importState = ImportState.Idle
         navigateTo(Screen.Player)
         // 没有显式上下文（用户只是点了某一首）时，按曲库随机铺一条队列，
         // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
@@ -873,6 +949,7 @@ class FollowAppState(
         scope.launch {
             runCatching { BilibiliApi.resolve(track.pageUrl) }
                 .onSuccess { result ->
+                    if (requestToken != playRequestToken) return@onSuccess
                     importState = ImportState.Idle
                     val playable = result.playable.copy(
                         track = mergeMetadata(result.playable.track, track),
@@ -880,11 +957,14 @@ class FollowAppState(
                     resolved[track.id] = playable
                     subtitleUrls[track.id] = result.subtitleUrl
 
+                    if (track.id != playback.value.trackId) pendingTrackId = track.id
                     Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
                     loadLyrics(track, result.subtitleUrl)
                     prepareNext(track.id)
                 }
                 .onFailure { error ->
+                    if (requestToken != playRequestToken) return@onFailure
+                    if (pendingTrackId == track.id) pendingTrackId = null
                     AppLog.error("play", "音轨解析失败：${track.title}", error)
                     importState = ImportState.Failure(error.message ?: "音轨解析失败")
                 }
@@ -1025,6 +1105,13 @@ class FollowAppState(
 
     fun removeTrack(track: Track) {
         val playing = playback.value.trackId == track.id
+        if (pendingTrackId == track.id) {
+            pendingTrackId = null
+            playRequestToken += 1
+            if (!importSession.loading && importState is ImportState.Loading) {
+                importState = ImportState.Idle
+            }
+        }
 
         library = library.copy(
             tracks = library.tracks.filterNot { it.id == track.id },
@@ -1041,6 +1128,7 @@ class FollowAppState(
         // 移出正在播放的曲目必须同时停掉播放器，
         // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
         if (playing) {
+            lyricRequestToken += 1
             lyrics = null
             lyricsTrackId = null
             lyricState = LyricLoadState.Idle
@@ -2236,6 +2324,15 @@ class FollowAppState(
     // ---------------------------------------------------------------- 歌词
 
     fun loadLyrics(track: Track, subtitleUrl: String? = null) {
+        // 同一首曲目已经在取词或已有可用歌词时不重复发起：
+        // 列表选歌会同时触发 playFrom 与播放回调两条路径，重复取词只会多一次清空与请求。
+        val existingState = lyricState
+        if (lyricsTrackId == track.id &&
+            (existingState is LyricLoadState.Loading || existingState is LyricLoadState.Ready)
+        ) {
+            return
+        }
+        val token = ++lyricRequestToken
         lyricsTrackId = track.id
         lyrics = null
         lyricState = LyricLoadState.Loading
@@ -2243,11 +2340,13 @@ class FollowAppState(
         scope.launch {
             lyricsRepository.autoMatch(track, subtitleUrl ?: subtitleUrls[track.id])
                 .onSuccess { document ->
+                    if (token != lyricRequestToken || lyricsTrackId != track.id) return@onSuccess
                     lyricFailedTrackIds.remove(track.id)
                     lyrics = document
                     lyricState = LyricLoadState.Ready(document.sourceLabel.ifBlank { "本地歌词" })
                 }
                 .onFailure { error ->
+                    if (token != lyricRequestToken || lyricsTrackId != track.id) return@onFailure
                     lyricFailedTrackIds += track.id
                     AppLog.warn("lyrics", "取词失败：${track.title} / ${error.message}")
                     lyricState = LyricLoadState.Failure(
@@ -2318,11 +2417,13 @@ class FollowAppState(
 
     fun applyCandidate(candidate: LyricCandidate) {
         val track = currentTrack(playback.value) ?: return
+        val token = ++lyricRequestToken
         search = search.copy(loading = true, message = null)
 
         scope.launch {
             lyricsRepository.load(candidate, track)
                 .onSuccess { document ->
+                    if (token != lyricRequestToken) return@onSuccess
                     lyricFailedTrackIds.remove(track.id)
                     lyrics = document
                     lyricsTrackId = track.id
@@ -2379,6 +2480,12 @@ class FollowAppState(
     }
 
     fun clearLibrary() {
+        pendingTrackId = null
+        playRequestToken += 1
+        lyricRequestToken += 1
+        if (!importSession.loading && importState is ImportState.Loading) {
+            importState = ImportState.Idle
+        }
         library = LibraryState()
         resolved.clear()
         subtitleUrls.clear()
@@ -2394,7 +2501,9 @@ class FollowAppState(
         lyricFailedTrackIds.clear()
         clearLocalCovers()
         Playback.controller.stop()
-        persistLibrary()
+        // 清空操作不可延迟：先同步落盘；后台正写旧快照时改排队到末尾覆盖，避免旧库回写。
+        persistLibraryNow()
+        refreshStats()
         storage = storage.copy(message = "曲库与歌单已清空")
     }
 
@@ -2544,6 +2653,14 @@ class FollowAppState(
     private fun onPlaybackEvent(snapshot: PlaybackState) {
         val id = snapshot.trackId
         val wasPaused = paused
+
+        // 真实切歌回调追上了用户选择就清掉临时展示；实际已经切到别的曲目时也不能继续压着旧选择。
+        val pending = pendingTrackId
+        if (pending != null) {
+            if (id == pending || (id != null && id != trackedTrackId)) {
+                pendingTrackId = null
+            }
+        }
 
         // 曲目一旦不在曲库里就不再播放：队列里残留的媒体项会让状态与界面脱节。
         if (id != null && trackById(id) == null) {
@@ -2853,18 +2970,34 @@ class FollowAppState(
         }
     }
 
+    private fun librarySnapshot(): LibraryState = LibraryState(
+        tracks = library.tracks,
+        playlists = library.playlists,
+        currentTrackId = playback.value.trackId,
+        history = library.history,
+        libraryGrid = library.libraryGrid,
+        artistStats = library.artistStats,
+    )
+
     private fun persistLibrary() {
-        LibraryStore.save(
-            LibraryState(
-                tracks = library.tracks,
-                playlists = library.playlists,
-                currentTrackId = playback.value.trackId,
-                history = library.history,
-                libraryGrid = library.libraryGrid,
-                artistStats = library.artistStats,
-            ),
-        )
+        val revision = ++libraryRevision
+        persistRequests.trySend(LibraryPersistRequest(revision, librarySnapshot()))
         refreshStats()
+    }
+
+    /** 清空曲库这类不可延迟的写入：空闲时同步落盘，后台正在写旧快照时排队到它之后覆盖。 */
+    private fun persistLibraryNow() {
+        val revision = ++libraryRevision
+        val snapshot = librarySnapshot()
+        if (libraryWriteLock.tryLock()) {
+            try {
+                runCatching { LibraryStore.save(snapshot) }
+            } finally {
+                libraryWriteLock.unlock()
+            }
+            return
+        }
+        persistRequests.trySend(LibraryPersistRequest(revision, snapshot))
     }
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
