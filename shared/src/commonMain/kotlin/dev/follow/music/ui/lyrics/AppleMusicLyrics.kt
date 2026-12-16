@@ -34,8 +34,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -562,6 +564,8 @@ fun AppleMusicLyrics(
                         line = line,
                         textLayout = if (isFocused) (activeTextLayout ?: textLayout) else textLayout,
                         translationLayout = row.translation,
+                        speakerLayout = row.speakerLayout,
+                        textTopPx = row.textTopPx,
                         active = isHighlighted,
                         past = isPast,
                         distance = distance,
@@ -776,6 +780,8 @@ private fun LyricLineRow(
     line: LyricLine,
     textLayout: TextLayoutResult,
     translationLayout: TextLayoutResult?,
+    speakerLayout: TextLayoutResult?,
+    textTopPx: Float,
     active: Boolean,
     past: Boolean,
     distance: Int,
@@ -927,7 +933,25 @@ private fun LyricLineRow(
                 }
             }
 
-            drawRow()
+            speakerLayout?.let { speaker ->
+                val padH = LyricSpeakerChipPadding.toPx()
+                val chipHeight = speaker.size.height.toFloat()
+                val chipWidth = speaker.size.width + padH * 2f
+                drawRoundRect(
+                    color = litColor.copy(alpha = 0.12f),
+                    topLeft = Offset.Zero,
+                    size = Size(chipWidth, chipHeight),
+                    cornerRadius = CornerRadius(chipHeight / 2f, chipHeight / 2f),
+                )
+                drawText(
+                    textLayoutResult = speaker,
+                    color = litColor.copy(alpha = 0.78f),
+                    topLeft = Offset(padH, 0f),
+                )
+            }
+            translate(top = textTopPx) {
+                drawRow()
+            }
         }
     }
 }
@@ -1245,6 +1269,9 @@ private val BackingSlideDp = 10.dp
  * 对应 AMLL 在 0~100 刻度上的 0.01；必须大于 0，Compose 弹簧用它做归一化除数。
  */
 private const val LyricFloatVisibilityThreshold = 0.0001f
+
+/** 对唱歌手小标签左右留白。 */
+private val LyricSpeakerChipPadding = 8.dp
 
 /** 句尾离开高亮时的亮度淡出时长，对齐 AMLL 亮度层的 0.45s 交叉淡出。 */
 private const val LyricInactiveFadeMs = 450

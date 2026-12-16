@@ -19,6 +19,8 @@ import dev.follow.music.core.LyricWord
 // agents see: .agents/memories/codes/lyrics-LrcParser.md#LRC 与 yrc 的格式差异
 // 整行圆括号按和声副行解析
 // agents see: .agents/memories/codes/lyrics-LrcParser.md#和声副行的括号判定
+// 行首「名字：」按对唱歌手前缀解析
+// agents see: .agents/memories/codes/lyrics-LrcParser.md#对唱歌手前缀解析
 object LrcParser {
 
     private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
@@ -35,14 +37,14 @@ object LrcParser {
         val text = raw.replace("\r\n", "\n").replace('\r', '\n')
         val offset = OFFSET_TAG.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
 
-        val lines = when {
+        val parsed = when {
             looksLikeQrc(text) -> parseQrc(text)
             looksLikeYrc(text) -> parseYrc(text)
             else -> parseLrc(text)
         }.map { it.shift(offset) }
             .filter { it.text.isNotBlank() || it.words.isNotEmpty() }
             .sortedBy { it.startMs }
-            .withTailDuration()
+        val lines = applyDuetSpeakers(parsed).withTailDuration()
 
         return LyricDocument(lines = lines, sourceLabel = sourceLabel)
     }
@@ -355,6 +357,95 @@ object LrcParser {
         endMs = (endMs + offsetMs).coerceAtLeast(0),
         words = words.map { it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs) },
     )
+
+    /**
+     * 解析行首「名字：」对唱歌手前缀，并从正文与词表中同步去掉。
+     *
+     * 只认 1~12 字的短名字/角色（中英文、数字、空格、斜杠与常见人名符号），
+     * 排除作词/作曲/编曲等制作信息；冒号后必须有正文，斜杠可写双人名如「A/B：」。
+     */
+    private fun applyDuetSpeakers(lines: List<LyricLine>): List<LyricLine> {
+        var currentSpeaker: String? = null
+        return lines.map { line ->
+            val prefix = splitDuetPrefix(line.text)
+            if (prefix != null) {
+                currentSpeaker = prefix.name
+                val droppedWords = line.words.takeIf { words ->
+                    words.isNotEmpty() && words.joinToString(separator = "") { it.text } == line.text
+                }?.let { words ->
+                    dropLeadingChars(words, prefix.dropChars)
+                        .takeIf { it.joinToString(separator = "") { word -> word.text } == prefix.content }
+                        ?: emptyList()
+                } ?: line.words
+                line.copy(
+                    text = prefix.content,
+                    words = droppedWords,
+                    speaker = prefix.name,
+                    speakerMarked = true,
+                )
+            } else if (currentSpeaker != null) {
+                line.copy(speaker = line.speaker ?: currentSpeaker, speakerMarked = false)
+            } else {
+                line
+            }
+        }
+    }
+
+    private class DuetPrefix(val name: String, val content: String, val dropChars: Int)
+
+    private val DUET_NAME_CHARS = Regex("""^[\p{L}\p{N}\p{M}·•・.\-_/／&＆\s]+$""")
+
+    /** 单字与短缩写要整词排除，避免误伤名字里带「曲」「词」的歌手。 */
+    private val CREDIT_EXACT = setOf(
+        "词", "曲", "词曲", "词作者", "曲作者", "op", "sp", "p", "a&r", "http", "https",
+    )
+
+    private val CREDIT_KEYWORDS = listOf(
+        "作词", "作曲", "编曲", "制作", "监制", "出品", "发行", "混音", "母带", "录音", "配唱",
+        "和声", "吉他", "贝斯", "键盘", "弦乐", "管乐", "统筹", "企划", "策划", "版权", "翻唱",
+        "原唱", "演唱", "人声", "编辑", "lyric", "composer", "arranger", "producer", "mix",
+        "master", "vocal", "music", "words", "written",
+    )
+
+    private fun splitDuetPrefix(text: String): DuetPrefix? {
+        val colon = text.indexOfFirst { it == '：' || it == ':' }
+        if (colon <= 0) return null
+        val rawName = text.substring(0, colon).trim()
+        if (rawName.isEmpty() || rawName.length > 12) return null
+        if (!rawName.any { it.isLetter() } || !DUET_NAME_CHARS.matches(rawName)) return null
+        if (isCreditName(rawName)) return null
+        val rest = text.substring(colon + 1).trimStart()
+        if (rest.isBlank() || rest.startsWith("//")) return null
+        return DuetPrefix(name = rawName, content = rest, dropChars = text.length - rest.length)
+    }
+
+    private fun isCreditName(rawName: String): Boolean {
+        val normalized = rawName.filterNot { it.isWhitespace() }.lowercase()
+        if (normalized in CREDIT_EXACT) return true
+        return CREDIT_KEYWORDS.any { keyword -> normalized.contains(keyword) }
+    }
+
+    /** 从词表头部删掉指定字符数，余下词保留各自时间。 */
+    private fun dropLeadingChars(words: List<LyricWord>, count: Int): List<LyricWord> {
+        if (count <= 0) return words
+        var remaining = count
+        val result = mutableListOf<LyricWord>()
+        for (word in words) {
+            if (remaining <= 0) {
+                result += word
+                continue
+            }
+            val text = word.text
+            if (text.length <= remaining) {
+                remaining -= text.length
+                continue
+            }
+            val trimmed = text.substring(remaining)
+            remaining = 0
+            if (trimmed.isNotEmpty()) result += word.copy(text = trimmed)
+        }
+        return result
+    }
 
     /** 行结束时间取下一行起点；末行与零长度行补一个可读的驻留时长。 */
     private fun List<LyricLine>.withTailDuration(): List<LyricLine> = mapIndexed { index, line ->

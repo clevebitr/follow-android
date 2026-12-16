@@ -45,6 +45,10 @@ class LyricLayout private constructor(
         val backingOpenHeightPx: Float,
         /** 该行内容高度，不含行后间距；圆点行取一行的行高。 */
         val contentHeightPx: Float,
+        /** 对唱歌手小标签的排版；无标签或非标记行为 null。 */
+        val speakerLayout: TextLayoutResult?,
+        /** 主行文字相对行顶的纵偏移：有歌手标签时为标签高度加间距。 */
+        val textTopPx: Float,
         /** 该行静态占用高度，含行后间距；圆点行静态不占位。 */
         val heightPx: Float,
         /** 圆点行完全展开时开辟的高度；歌词行等于 [heightPx]。 */
@@ -180,12 +184,22 @@ class LyricLayout private constructor(
                 fontWeight = FontWeight.Normal,
             )
             val backingStyle = backingStyle(style)
+        val speakerStyle = TextStyle(
+            fontFamily = style.fontFamily,
+            fontSize = style.speakerFontSize,
+            lineHeight = style.speakerLineHeight,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Start,
+        )
 
             val constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1))
+            // 对唱歌手小标签占行高并将主行下移
+            // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#对唱歌手小标签
             val gapPx = with(density) { style.lineGap.toPx() }
             val translationGapPx = with(density) { style.translationGap.toPx() }
             val lineHeightPx = with(density) { style.lineHeight.toPx() }
             val backingGapPx = with(density) { style.backingGap.toPx() }
+            val speakerGapPx = with(density) { style.speakerGap.toPx() }
             val backingLeftPx = widthPx * style.backingIndentFraction
             val backingConstraints = Constraints(
                 maxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1),
@@ -225,6 +239,8 @@ class LyricLayout private constructor(
                         backingLeftPx = 0f,
                         backingOpenHeightPx = 0f,
                         contentHeightPx = lineHeightPx,
+                        speakerLayout = null,
+                        textTopPx = 0f,
                         heightPx = 0f,
                         openHeightPx = lineHeightPx + gapPx,
                         topPx = cursor,
@@ -240,7 +256,21 @@ class LyricLayout private constructor(
                 val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
                     measurer.measure(text = text, style = translationStyle, constraints = constraints)
                 }
-                var contentHeight = layout.size.height.toFloat()
+                val speakerLayout = line.speaker
+                    ?.takeIf { line.speakerMarked }
+                    ?.let { speaker ->
+                        measurer.measure(
+                            text = speaker,
+                            style = speakerStyle,
+                            constraints = Constraints(),
+                        )
+                    }
+                val textTopPx = if (speakerLayout != null) {
+                    speakerLayout.size.height.toFloat() + speakerGapPx
+                } else {
+                    0f
+                }
+                var contentHeight = textTopPx + layout.size.height.toFloat()
                 if (translation != null) {
                     contentHeight += translationGapPx + translation.size.height
                 }
@@ -266,6 +296,8 @@ class LyricLayout private constructor(
                     backingLeftPx = backingLeftPx,
                     backingOpenHeightPx = backingOpenHeight,
                     contentHeightPx = contentHeight,
+                    speakerLayout = speakerLayout,
+                    textTopPx = textTopPx,
                     heightPx = contentHeight + gapPx,
                     openHeightPx = contentHeight + gapPx,
                     topPx = cursor,

@@ -170,4 +170,76 @@ class LrcParserTest {
         val line: LyricLine = document.lines.single()
         assertEquals(14_000L, line.endMs)
     }
+
+    @Test
+    fun 对唱歌手前缀去正文并向后续行继承() {
+        val raw = """
+            [00:01.00]A：第一句
+            [00:03.00]第二句
+            [00:05.00]B：第三句
+            [00:07.00]第四句
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "test").lines
+
+        assertEquals(listOf("第一句", "第二句", "第三句", "第四句"), lines.map { it.text })
+        assertEquals(listOf("A", "A", "B", "B"), lines.map { it.speaker })
+        assertEquals(listOf(true, false, true, false), lines.map { it.speakerMarked })
+    }
+
+    @Test
+    fun 对唱前缀支持半角冒号角色名与双人名() {
+        val raw = """
+            [00:01.00]男: 第一句
+            [00:02.00]女：第二句
+            [00:03.00]A/B：第三句
+            [00:04.00]合唱：第四句
+            [00:05.00]曲婉婷：第五句
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "test").lines
+
+        assertEquals(listOf("第一句", "第二句", "第三句", "第四句", "第五句"), lines.map { it.text })
+        assertEquals(listOf("男", "女", "A/B", "合唱", "曲婉婷"), lines.map { it.speaker })
+    }
+
+    @Test
+    fun 对唱前缀不误伤制作信息与标点行() {
+        val raw = """
+            [00:01.00]作词：某人
+            [00:02.00]编曲 : 某某
+            [00:03.00]词：某人
+            [00:04.00]注意，这里：不是前缀
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "test").lines
+
+        assertEquals("作词：某人", lines[0].text)
+        assertEquals(null, lines[0].speaker)
+        assertEquals("编曲 : 某某", lines[1].text)
+        assertEquals(null, lines[1].speaker)
+        assertEquals("词：某人", lines[2].text)
+        assertEquals(null, lines[2].speaker)
+        assertEquals("注意，这里：不是前缀", lines[3].text)
+        assertEquals(null, lines[3].speaker)
+    }
+
+    @Test
+    fun 对唱前缀在qrc词级歌词里同步去掉并保留词时间() {
+        val raw = """
+            [0,2000]歌(0,200)手(200,200)：(400,200)你(600,500)好(1100,500)
+            [2000,1300]B(2000,200)：(2200,200)再(2400,400)见(2800,300)
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "QQ")
+
+        assertEquals("你好", lines.lines[0].text)
+        assertEquals(listOf("你", "好"), lines.lines[0].words.map { it.text })
+        assertEquals(600L, lines.lines[0].words[0].startMs)
+        assertEquals(lines.lines[0].text, lines.lines[0].words.joinToString("") { it.text })
+        assertEquals("歌手", lines.lines[0].speaker)
+        assertEquals("再见", lines.lines[1].text)
+        assertEquals("B", lines.lines[1].speaker)
+        assertEquals(listOf("再", "见"), lines.lines[1].words.map { it.text })
+    }
 }

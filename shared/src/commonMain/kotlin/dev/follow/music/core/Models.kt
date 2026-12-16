@@ -94,6 +94,8 @@ data class LyricWord(
  * [words] 多于一段且拼接后与 [text] 一致时才能逐字高亮；
  * 否则整行随时间轴一次性点亮，不做字符级推测。
  * [isBacking] 标记整行被圆括号包裹的和声/对唱副行，展示时作为副行右对齐并紧跟主行。
+ * [speaker] 是从「名字：」前缀解析或向后继承得到的对唱歌手/角色；
+ * [speakerMarked] 表示该行自带前缀，界面在小标签上显示 [speaker]。
  */
 @Serializable
 data class LyricLine(
@@ -103,6 +105,8 @@ data class LyricLine(
     val words: List<LyricWord> = emptyList(),
     val translation: String? = null,
     val isBacking: Boolean = false,
+    val speaker: String? = null,
+    val speakerMarked: Boolean = false,
 ) {
     val hasWordTiming: Boolean
         get() = words.size > 1

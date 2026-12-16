@@ -173,3 +173,14 @@
   句尾上浮回落同理。
 - 透明度进入高亮按 400ms ease，离开高亮按 AMLL 亮度层的 450ms ease-out；
   模糊仍按 400ms ease。句尾词级上浮 450ms 平滑回落，不再让整行跳到 `-0.05em`。
+
+# 对唱歌手小标签
+
+- 只有 `LyricLine.speakerMarked` 的行在主行上方画小标签（圆角胶囊底 + 小字），
+  继承来的 `speaker` 暂不重复展示；副行 `LyricBackingRow` 不画标签。
+- 标签排版记在 `LyricLayout.RowSpec.speakerLayout`，高度计入 `contentHeightPx`，
+  主行起点下移 `textTopPx`；`AppleMusicLyrics` 的 `LyricLineRow` 在 Canvas 里
+  先画标签胶囊，再用 `translate(top = textTopPx)` 画主行与译文，
+  这样既有的擦色/上浮/词级遮罩几何全部相对主行布局，不必改一套坐标。
+- 标签量宽用无界约束得到真实文字宽度，胶囊宽度加左右 padding；
+  行高变化会进 `LyricLayout` 静态测量，不参与逐帧绘制。

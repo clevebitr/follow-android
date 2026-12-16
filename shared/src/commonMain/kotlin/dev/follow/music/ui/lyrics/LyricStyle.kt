@@ -25,6 +25,11 @@ data class LyricStyle(
     val backingLineHeight: TextUnit = 26.sp,
     /** 主行与副行之间的间距。 */
     val backingGap: Dp = 4.dp,
+    /** 对唱歌手小标签的字号与行高。 */
+    val speakerFontSize: TextUnit = 13.sp,
+    val speakerLineHeight: TextUnit = 18.sp,
+    /** 小标签与主行之间的间距。 */
+    val speakerGap: Dp = 6.dp,
     /** 副行左侧缩进比例：行宽按 (1 - 该比例) 排版并右对齐。 */
     val backingIndentFraction: Float = 0.15f,
     val lineGap: Dp = 22.dp,
