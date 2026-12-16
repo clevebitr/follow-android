@@ -273,6 +273,12 @@ fun AppleMusicLyrics(
             wakeSprings.trySend(Unit)
         }
 
+        // 播放推进到新行或重新播放时交回自动跟随；暂停期间不主动把视口拉回焦点。
+        LaunchedEffect(activeRowIndex, isPlaying) {
+            if (!isPlaying || dragging) return@LaunchedEffect
+            if (!autoFollow) autoFollow = true
+        }
+
         // 帧循环只推进仍在运动的行；全部到位后挂起，等待下一次目标更新再唤醒。
         LaunchedEffect(layout, viewportHeightPx) {
             val visibleTop = -viewportHeightPx * LyricSpringRenderOverscanFraction
@@ -350,6 +356,9 @@ fun AppleMusicLyrics(
             }
         }
 
+        val dragLongPressMs = LyricDragLongPressMs
+        val latestIsPlaying = rememberUpdatedState(isPlaying)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -365,16 +374,23 @@ fun AppleMusicLyrics(
                 .pointerInput(layout, maxScrollPx, topSpacerPx, viewportHeightPx) {
                     var velocityPxPerSec = 0f
                     var lastUptimeMs = 0L
+                    var dragStartUptimeMs = 0L
+                    var dragGeneration = 0
                     detectVerticalDragGestures(
                         onDragStart = {
                             dragging = true
                             autoFollow = false
                             velocityPxPerSec = 0f
                             lastUptimeMs = 0L
+                            dragStartUptimeMs = 0L
+                            dragGeneration++
                         },
                         onDragEnd = {
                             dragging = false
                             val flingVelocity = velocityPxPerSec
+                            val longDrag = dragStartUptimeMs > 0L && lastUptimeMs > 0L &&
+                                lastUptimeMs - dragStartUptimeMs >= dragLongPressMs
+                            val generation = dragGeneration
                             scope.launch {
                                 if (abs(flingVelocity) > FlingMinVelocityPxPerSec) {
                                     flingScroll(scroll, flingVelocity, maxScrollPx) { value ->
@@ -382,19 +398,29 @@ fun AppleMusicLyrics(
                                     }
                                 }
                                 delay(resolvedStyle.resumeFollowDelayMs)
-                                autoFollow = true
+                                // 暂停时与长时间按住拖动后不把视口拉回焦点；
+                                // 只有播放中的短暂滑动才恢复自动跟随。
+                                if (!longDrag && latestIsPlaying.value && !dragging &&
+                                    dragGeneration == generation
+                                ) {
+                                    autoFollow = true
+                                }
                             }
                         },
                         onDragCancel = {
                             dragging = false
+                            val generation = dragGeneration
                             scope.launch {
                                 delay(resolvedStyle.resumeFollowDelayMs)
-                                autoFollow = true
+                                if (latestIsPlaying.value && !dragging && dragGeneration == generation) {
+                                    autoFollow = true
+                                }
                             }
                         },
                     ) { change, dragAmount ->
                         change.consume()
                         val uptimeMs = change.uptimeMillis
+                        if (dragStartUptimeMs == 0L) dragStartUptimeMs = uptimeMs
                         if (lastUptimeMs > 0L) {
                             val dtMs = (uptimeMs - lastUptimeMs).coerceAtLeast(1L)
                             // 手指拖动方向与滚动量相反：手指下拖时内容跟着下移、滚动量变小。
@@ -1275,6 +1301,9 @@ private const val LyricFloatVisibilityThreshold = 0.0001f
 
 /** 对唱歌手小标签左右留白。 */
 private val LyricSpeakerChipPadding = 8.dp
+
+/** 手动按住拖动超过这个时长就视为浏览而非短暂滑动，松手后不自动拉回焦点。 */
+private const val LyricDragLongPressMs = 450L
 
 /** 句尾离开高亮时的亮度淡出时长，对齐 AMLL 亮度层的 0.45s 交叉淡出。 */
 private const val LyricInactiveFadeMs = 450

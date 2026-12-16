@@ -124,7 +124,7 @@ class LyricLayout private constructor(
                 weight = style.activeWeight,
                 textAlign = if (row.alignRight) TextAlign.End else TextAlign.Start,
             ),
-            constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1)),
+            constraints = lineConstraints(widthPx, row.alignRight),
         )
 
         return bold.takeIf { it.lineCount == spec.lineCount }
@@ -175,6 +175,16 @@ class LyricLayout private constructor(
             return entries
         }
 
+        /** 右对齐行必须把布宽约束死，否则文本布局宽度只包内容，TextAlign.End 看不出效果。 */
+        private fun lineConstraints(widthPx: Int, alignRight: Boolean): Constraints {
+            val width = widthPx.coerceAtLeast(1)
+            return if (alignRight) {
+                Constraints(minWidth = width, maxWidth = width)
+            } else {
+                Constraints(maxWidth = width)
+            }
+        }
+
         fun measure(
             measurer: TextMeasurer,
             lines: List<LyricLine>,
@@ -199,7 +209,6 @@ class LyricLayout private constructor(
             )
             val rightAlignedSpeakers = duetRightAlignedSpeakers(lines)
 
-            val constraints = Constraints(maxWidth = widthPx.coerceAtLeast(1))
             // 对唱歌手小标签占行高并将主行下移
             // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#对唱歌手小标签
             val gapPx = with(density) { style.lineGap.toPx() }
@@ -208,8 +217,10 @@ class LyricLayout private constructor(
             val backingGapPx = with(density) { style.backingGap.toPx() }
             val speakerGapPx = with(density) { style.speakerGap.toPx() }
             val backingLeftPx = widthPx * style.backingIndentFraction
+            val backingMaxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1)
             val backingConstraints = Constraints(
-                maxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1),
+                minWidth = backingMaxWidth,
+                maxWidth = backingMaxWidth,
             )
 
             val entries = groupEntries(lines)
@@ -262,6 +273,7 @@ class LyricLayout private constructor(
                 val line = lines[mainIndex]
                 val alignRight = rightAlignedSpeakers.contains(line.speaker)
                 val alignment = if (alignRight) TextAlign.End else TextAlign.Start
+                val constraints = lineConstraints(widthPx, alignRight)
                 val layout = measurer.measure(
                     text = line.text,
                     style = baseStyle(style, weights.first, alignment),
@@ -337,18 +349,40 @@ class LyricLayout private constructor(
 }
 
 /**
- * 按首次出现顺序给对唱歌手分配左右声部：第一位居左、第二位居右，之后交替。
+ * 按对唱声部分配右对齐歌手。
  *
- * 只统计主行（副行跟着主行，不单独决定声部）；没有歌手的行不参与。
+ * 主唱永远居左：显式带「主唱」的角色名、没有前缀的行（隐式主唱）都算主唱；
+ * 两者都没有时，第一位出现的歌手当主唱。其余歌手按首次出现顺序交替，
+ * 第一位居右、第二位居左，依次类推——突然冒出的「歌曲家：」不会抢走主唱的左位。
  */
 internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
-    val seen = mutableSetOf<String>()
-    val right = mutableSetOf<String>()
+    val leadKeys = mutableSetOf<String>()
+    val orderedSpeakers = mutableListOf<String?>()
+    val seenSpeakers = mutableSetOf<String>()
     for (line in lines) {
         if (line.isBacking) continue
-        val speaker = line.speaker?.takeIf { it.isNotBlank() } ?: continue
-        if (!seen.add(speaker)) continue
-        if (seen.size % 2 == 0) right += speaker
+        val speaker = line.speaker?.takeIf { it.isNotBlank() }
+        if (speaker == null) {
+            leadKeys += IMPLICIT_LEAD
+            continue
+        }
+        if (isLeadRole(speaker)) leadKeys += speaker
+        if (seenSpeakers.add(speaker)) orderedSpeakers += speaker
+    }
+    if (leadKeys.isEmpty()) {
+        orderedSpeakers.firstOrNull()?.let { leadKeys += it }
+    }
+    val right = mutableSetOf<String>()
+    var guestIndex = 0
+    for (speaker in orderedSpeakers) {
+        if (speaker == null || speaker in leadKeys) continue
+        if (guestIndex % 2 == 0) right += speaker
+        guestIndex++
     }
     return right
 }
+
+private const val IMPLICIT_LEAD = "\u0000implicit-lead"
+
+private fun isLeadRole(speaker: String): Boolean =
+    speaker.filterNot { it.isWhitespace() }.contains("主唱")
