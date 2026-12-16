@@ -215,17 +215,31 @@ fun AppleMusicLyrics(
             }
         }
         val scrollEase = remember { CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f) }
+        val renderTopPx = -viewportHeightPx * LyricSpringRenderOverscanFraction
+        val renderBottomPx = viewportHeightPx * (1f + LyricSpringRenderOverscanFraction)
 
         // 每行独立持有屏幕纵坐标的弹簧：换行时按阶梯延迟更新目标并保留既有速度；
-        // 切歌或首次出词时整列从视口下方两倍高度飞入，新滚入视口的待唱句滞后一拍再弹到位。
+        // 切歌或首次出词时整列从视口下方飞入（保持行间距整体上移，不能全部堆在同一点）。
         val rowMotions = remember(layout, viewportHeightPx) {
             val initialY = viewportHeightPx * 2f
-            // 收起中途才进入组合时直接停在当前句，整列飞入会把无关歌词带进收起裁切带。
-            val snapTarget = if (instantEntry) scrollFor(activeRowIndex) else null
             val spec = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
-            List(layout.rows.size) { index ->
-                val startY = if (snapTarget != null) rowScreenBases[index] - snapTarget else initialY
-                LyricRowMotion(startY, spec)
+            val targetScroll = scrollFor(activeRowIndex)
+            if (instantEntry) {
+                // 收起中途才进入组合时直接停在当前句，整列飞入会把无关歌词带进收起裁切带。
+                List(layout.rows.size) { index ->
+                    LyricRowMotion(rowScreenBases[index] - targetScroll, spec)
+                }
+            } else {
+                val activeFinalY = rowScreenBases.getOrNull(activeRowIndex)
+                    ?.minus(targetScroll) ?: 0f
+                val drop = initialY - activeFinalY
+                List(layout.rows.size) { index ->
+                    val finalY = rowScreenBases[index] - targetScroll
+                    val spacedStart = finalY + drop
+                    // 已经在视口上方很远的行直接停在终点，避免飞入途中横穿视口。
+                    val startY = if (spacedStart < 0f) finalY else spacedStart
+                    LyricRowMotion(startY, spec)
+                }
             }
         }
         val wakeSprings = remember(layout, viewportHeightPx) { Channel<Unit>(Channel.CONFLATED) }
@@ -302,8 +316,6 @@ fun AppleMusicLyrics(
 
         // 帧循环只推进仍在运动的行；全部到位后挂起，等待下一次目标更新再唤醒。
         LaunchedEffect(layout, viewportHeightPx) {
-            val visibleTop = -viewportHeightPx * LyricSpringRenderOverscanFraction
-            val visibleBottom = viewportHeightPx * (1f + LyricSpringRenderOverscanFraction)
             var lastFrameNanos = 0L
             while (true) {
                 val anyMoving = rowMotions.any { !it.spring.arrived() }
@@ -331,8 +343,8 @@ fun AppleMusicLyrics(
                     // 已画在视野内的行却跳出去时也要补写新位置，
                     // 否则跳过写入会让该行停在旧屏幕位置，快速跳转时大量歌词叠在顶/底部。
                     val drawnY = motion.screenY.floatValue
-                    val visibleNext = screenY >= visibleTop && screenY <= visibleBottom
-                    val visibleDrawn = drawnY >= visibleTop && drawnY <= visibleBottom
+                    val visibleNext = screenY >= renderTopPx && screenY <= renderBottomPx
+                    val visibleDrawn = drawnY >= renderTopPx && drawnY <= renderBottomPx
                     if ((visibleNext || visibleDrawn || motion.spring.arrived()) &&
                         abs(drawnY - screenY) > 0.01f
                     ) {
@@ -512,7 +524,13 @@ fun AppleMusicLyrics(
                     val rowOffset = Modifier.offset {
                         IntOffset(0, expandedShiftBefore(rowIndex).roundToInt())
                     }
-                    val screenLayer = Modifier.graphicsLayer { translationY = motion.screenY.floatValue }
+                    val screenLayer = Modifier.graphicsLayer {
+                        val y = motion.screenY.floatValue
+                        translationY = y
+                        // 像 AMLL 一样只渲染渲染带内的行；视野外的行直接剔除透明度，
+                        // 快滑时不会把视口外的歌词叠成一团发白。
+                        this.alpha = if (y >= renderTopPx && y <= renderBottomPx) 1f else 0f
+                    }
 
                     val gap = row.gap
                     if (gap != null) {
@@ -674,9 +692,11 @@ fun AppleMusicLyrics(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    translationY = motion.screenY.floatValue +
+                                    val y = motion.screenY.floatValue +
                                         expandedShiftBefore(rowIndex) +
                                         row.contentHeightPx + backingGapPx
+                                    translationY = y
+                                    this.alpha = if (y >= renderTopPx && y <= renderBottomPx) 1f else 0f
                                 }
                                 .height(with(density) { backingLayout.size.height.toDp() }),
                             line = backingLine,
