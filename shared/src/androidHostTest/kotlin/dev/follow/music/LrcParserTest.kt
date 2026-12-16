@@ -225,6 +225,36 @@ class LrcParserTest {
     }
 
     @Test
+    fun 单独一行的艺术家标签作用于后续歌词() {
+        val raw = """
+            [00:01.00]艺术家：
+            [00:02.00]第一句
+            [00:03.00]第二句
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "test").lines
+
+        assertEquals(listOf("第一句", "第二句"), lines.map { it.text })
+        assertEquals(listOf("艺术家", "艺术家"), lines.map { it.speaker })
+        assertEquals(listOf(true, false), lines.map { it.speakerMarked })
+    }
+
+    @Test
+    fun 无时间轴的艺术家标签作用于下一句歌词() {
+        val raw = """
+            艺术家：
+            [00:02.00]第一句
+            [00:03.00]第二句
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw, "test").lines
+
+        assertEquals(listOf("第一句", "第二句"), lines.map { it.text })
+        assertEquals(listOf("艺术家", "艺术家"), lines.map { it.speaker })
+        assertEquals(listOf(true, false), lines.map { it.speakerMarked })
+    }
+
+    @Test
     fun 对唱前缀在qrc词级歌词里同步去掉并保留词时间() {
         val raw = """
             [0,2000]歌(0,200)手(200,200)：(400,200)你(600,500)好(1100,500)

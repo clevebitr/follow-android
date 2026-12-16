@@ -128,7 +128,18 @@ object LrcParser {
                 val wordDuration = word.groupValues[2].toLongOrNull() ?: 0L
                 words += LyricWord(text = wordText, startMs = wordStart, endMs = wordStart + wordDuration)
             }
-            if (words.isEmpty()) continue
+            if (words.isEmpty()) {
+                // QRC 行没有词级时间戳时（如单独的「艺术家：」标记行）仍保留行文本。
+                val plain = body.trim()
+                if (plain.isNotBlank()) {
+                    lines += LyricLine(
+                        startMs = start,
+                        endMs = if (duration > 0L) start + duration else start,
+                        text = plain,
+                    )
+                }
+                continue
+            }
 
             val content = words.joinToString(separator = "") { it.text }
             if (content.isBlank()) continue
@@ -191,7 +202,18 @@ object LrcParser {
                 .toList()
 
             val joined = words.joinToString(separator = "") { it.text }
-            if (joined.isBlank()) continue
+            if (joined.isBlank()) {
+                // yrc 行没有词级时间戳时（如单独的「艺术家：」标记行）仍保留行文本。
+                val plain = body.trim()
+                if (plain.isNotBlank() && !plain.startsWith("{")) {
+                    lines += LyricLine(
+                        startMs = start,
+                        endMs = start + duration,
+                        text = plain,
+                    )
+                }
+                continue
+            }
 
             val backing = isWrappedByParens(joined)
             val finalWords = if (backing) stripOuterParensFromWords(words) else words
@@ -212,10 +234,18 @@ object LrcParser {
 
     private fun parseLrc(text: String): List<LyricLine> {
         val lines = mutableListOf<LyricLine>()
+        var pendingUntimedSpeaker: String? = null
 
         for (raw in text.lines()) {
             val matches = TIMESTAMP.findAll(raw).toList()
-            if (matches.isEmpty()) continue
+            if (matches.isEmpty()) {
+                // 没有时间轴的「艺术家：」标签行作用到下一句带时间轴的歌词。
+                val marker = splitDuetPrefix(raw.trim())
+                if (marker != null && marker.content.isBlank()) {
+                    pendingUntimedSpeaker = marker.name
+                }
+                continue
+            }
 
             val body = raw.substring(matches.last().range.last + 1)
             val wordStamps = INLINE_WORD.findAll(body).map { it.toMillis() }.toList()
@@ -226,8 +256,15 @@ object LrcParser {
             if (backing) content = stripOuterParens(content)
             val words = splitWords(content, wordStamps)
 
+            var pending = pendingUntimedSpeaker
             for (match in matches) {
                 val start = match.toMillis()
+                if (pending != null) {
+                    // 先插一行同时间戳的标记，交给 applyDuetSpeakers 删行并把标签落到下句。
+                    lines += LyricLine(startMs = start, endMs = start, text = "$pending：")
+                    pending = null
+                    pendingUntimedSpeaker = null
+                }
                 lines += LyricLine(
                     startMs = start,
                     endMs = start,
@@ -362,14 +399,23 @@ object LrcParser {
      * 解析行首「名字：」对唱歌手前缀，并从正文与词表中同步去掉。
      *
      * 只认 1~12 字的短名字/角色（中英文、数字、空格、斜杠与常见人名符号），
-     * 排除作词/作曲/编曲等制作信息；冒号后必须有正文，斜杠可写双人名如「A/B：」。
+     * 排除作词/作曲/编曲等制作信息；斜杠可写双人名如「A/B：」。
+     * 冒号后没有正文的单独标签行（如「艺术家：」换行后再写歌词）只更新当前歌手，
+     * 该行本身丢弃，小标签落到下一句主行上。
      */
     private fun applyDuetSpeakers(lines: List<LyricLine>): List<LyricLine> {
         var currentSpeaker: String? = null
-        return lines.map { line ->
+        var pendingLabel = false
+        val result = mutableListOf<LyricLine>()
+        for (line in lines) {
             val prefix = splitDuetPrefix(line.text)
             if (prefix != null) {
                 currentSpeaker = prefix.name
+                if (prefix.content.isBlank()) {
+                    pendingLabel = true
+                    continue
+                }
+                pendingLabel = false
                 val droppedWords = line.words.takeIf { words ->
                     words.isNotEmpty() && words.joinToString(separator = "") { it.text } == line.text
                 }?.let { words ->
@@ -377,18 +423,21 @@ object LrcParser {
                         .takeIf { it.joinToString(separator = "") { word -> word.text } == prefix.content }
                         ?: emptyList()
                 } ?: line.words
-                line.copy(
+                result += line.copy(
                     text = prefix.content,
                     words = droppedWords,
                     speaker = prefix.name,
                     speakerMarked = true,
                 )
             } else if (currentSpeaker != null) {
-                line.copy(speaker = line.speaker ?: currentSpeaker, speakerMarked = false)
+                val mark = pendingLabel && !line.isBacking
+                if (mark) pendingLabel = false
+                result += line.copy(speaker = line.speaker ?: currentSpeaker, speakerMarked = mark)
             } else {
-                line
+                result += line
             }
         }
+        return result
     }
 
     private class DuetPrefix(val name: String, val content: String, val dropChars: Int)
@@ -415,7 +464,8 @@ object LrcParser {
         if (!rawName.any { it.isLetter() } || !DUET_NAME_CHARS.matches(rawName)) return null
         if (isCreditName(rawName)) return null
         val rest = text.substring(colon + 1).trimStart()
-        if (rest.isBlank() || rest.startsWith("//")) return null
+        if (rest.startsWith("//")) return null
+        // 只有查找冒号与剩余文本：rest 为空时是单独标签行，dropChars 取整行长度。
         return DuetPrefix(name = rawName, content = rest, dropChars = text.length - rest.length)
     }
 
