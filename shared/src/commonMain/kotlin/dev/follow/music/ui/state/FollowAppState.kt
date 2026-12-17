@@ -1013,13 +1013,14 @@ class FollowAppState(
      * 想接着听走显式入口 [resumeFrom]。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
-        // 通用入口默认不算在歌单头上；从歌单起播的路径会在调用后再标回去。
-        listeningPlaylistId = null
         val currentId = pendingTrackId ?: playback.value.trackId
         if (!restart && currentId == track.id) {
+            // 点正在播放的曲目只是切到播放页：不清当前收听所属的歌单。
             navigateTo(Screen.Player)
             return
         }
+        // 通用入口默认不算在歌单头上；从歌单起播的路径会在调用后再标回去。
+        listeningPlaylistId = null
         playFrom(track, startPositionMs = 0L, context = context)
     }
 
@@ -2588,7 +2589,7 @@ class FollowAppState(
                     lyricsTrackId = track.id
                     lyricState = LyricLoadState.Ready(document.sourceLabel)
                     search = search.copy(visible = false, loading = false)
-                    replaceTrack(track.copy(lyricSource = candidate.provider), persist = false)
+                    replaceTrack(track.copy(lyricSource = candidate.provider))
                 }
                 .onFailure { error ->
                     if (token != lyricRequestToken) return@onFailure
@@ -3199,7 +3200,4 @@ class FollowAppState(
         const val SYNC_PATH = "follow/follow-sync.json"
         /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
         const val BATCH_INTERVAL_MS = 400L
-        /** 本地导入后依次预取歌词的间隔，避免批量导入时请求过密。 */
-        const val LOCAL_LYRIC_INTERVAL_MS = 300L
-    }
-}
+        /** 本地导入后依次预取歌词的间隔
