@@ -1127,6 +1127,19 @@ class FollowAppState(
         play(first, context = tracks.map { it.id })
     }
 
+    /**
+     * 从曲库随机抽一首起播；后续队列同样按曲库随机铺开。
+     *
+     * 避开当前曲目：抽到同一首时 [play] 会走「同一首」分支只跳播放页，不起播。
+     */
+    fun shuffleAll() {
+        val tracks = tracksWithSource()
+        if (tracks.isEmpty()) return
+        val currentId = pendingTrackId ?: playback.value.trackId
+        val candidates = tracks.filter { it.id != currentId }.ifEmpty { tracks }
+        play(candidates.random())
+    }
+
     fun playPlaylist(playlist: Playlist) {
         val tracks = playlist.trackIds
             .mapNotNull { id -> trackById(id) }

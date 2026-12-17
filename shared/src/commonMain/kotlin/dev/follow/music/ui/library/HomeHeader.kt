@@ -2,6 +2,7 @@ package dev.follow.music.ui.library
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,7 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,15 +36,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ArtistStat
+import dev.follow.music.core.DailyListening
 import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
 import dev.follow.music.core.artistKey
 import dev.follow.music.core.continueListeningTrack
+import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.playlistCoverOf
 import dev.follow.music.core.recentlyAddedTracks
 import dev.follow.music.core.resumePointMs
 import dev.follow.music.core.topListenTrackForArtist
@@ -47,31 +58,56 @@ import dev.follow.music.core.topListenedArtists
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalArtworkPalette
+import dev.follow.music.ui.theme.currentIsDarkTheme
+import dev.follow.music.ui.theme.rememberFluidColors
 
-/** 聚合块入场的总时长；三段错落都落在这一条进度里。 */
+/** 聚合块入场的总时长；各段错落都落在这一条进度里。 */
 private const val HomeEntranceMs = 420
 
 /** 错落入场时每段的位移距离；只挪几像素，不参与布局测量。 */
 private val HomeEntranceRise = 6.dp
 
+/** 主卡封面的边长与圆角；圆角取 20dp 档。 */
+private val HeroCoverSize = 104.dp
+private val HeroPlaySize = 56.dp
+
+/** 小组件方块的高度：两颗并排时等高。 */
+private val WidgetTileHeight = 112.dp
+
+/** 近七日迷你柱状图的柱子尺寸。 */
+private val BarWidth = 3.dp
+private val BarGap = 2.dp
+private val BarMaxHeight = 14.dp
+private val BarMinHeight = 3.dp
+
 /** 最近添加横排里每格的封面边长与格宽。 */
 private val RecentTileSize = 96.dp
+
+/** 歌单横排里每格的封面边长与格宽。 */
+private val PlaylistTileSize = 112.dp
 
 /** 常听艺人圆头像的边长、圆角与格宽。 */
 private val ArtistAvatarSize = 56.dp
 private val ArtistAvatarCorner = 28.dp
 private val ArtistCellWidth = 72.dp
 
+/** 主卡封面色调的不透明度上限。 */
+private const val HeroTintDark = 0.26f
+private const val HeroTintLight = 0.14f
+
 // 聚合块只消费既有字段，入场只播一次
 // agents see: .agents/memories/codes/ui-HomeHeader.md#聚合块的入场与高度约束
 /**
- * 曲库页的聚合头部：继续收听、最近添加与常听艺人。
+ * 曲库页的聚合头部：主卡（继续收听 / 开始收听）、今日收听与随机播放、最近添加、
+ * 歌单与常听艺人。
  *
- * 只消费既有字段（续播点、加入时间、艺人收听统计），不新增数据层；
+ * 只消费既有字段（续播点、加入时间、艺人收听统计、统计快照），不新增数据层；
  * 各段在没有数据时整块不渲染，因此空曲库与新建曲库都不会露出空洞。
  * 头部本身不带外边距，横向留白由外层列表的 contentPadding 给出。
  */
@@ -83,8 +119,17 @@ internal fun HomeHeader(
     onEntranceEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val continueTrack = remember(tracks) { continueListeningTrack(tracks) }
+    val resumeTrack = remember(tracks) { continueListeningTrack(tracks) }
+    // 没有可续播的曲目时主卡不消失，改用最新加入的一首作为「开始收听」。
+    val heroTrack = remember(resumeTrack, tracks) {
+        resumeTrack ?: tracks.filterNot { it.pendingSource }.maxByOrNull { it.addedAtMs }
+    }
     val recentAdded = remember(tracks) { recentlyAddedTracks(tracks) }
+    val playlists = state.playlists()
+    val tracksById = remember(tracks) { tracks.associateBy { it.id } }
+    val playlistCovers = remember(playlists, tracksById) {
+        playlists.associate { playlist -> playlist.id to playlistCoverOf(playlist, tracksById) }
+    }
     val artists = remember(state.library.artistStats) { topListenedArtists(state.library.artistStats) }
     val artistCovers = remember(artists, tracks) {
         artists.associate { it.name to topListenTrackForArtist(tracks, it.name)?.coverUrl }
@@ -101,17 +146,24 @@ internal fun HomeHeader(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (continueTrack != null) {
-            EntranceSection(reveal = reveal, start = 0f, end = 0.7f) {
-                ContinueCard(
-                    track = continueTrack,
-                    onResume = { state.resumeFrom(continueTrack) },
+        if (heroTrack != null) {
+            EntranceSection(reveal = reveal, start = 0f, end = 0.55f) {
+                ContinueHero(
+                    track = heroTrack,
+                    resuming = resumeTrack != null,
+                    onAction = {
+                        if (resumeTrack != null) state.resumeFrom(heroTrack) else state.play(heroTrack)
+                    },
                 )
             }
         }
 
+        EntranceSection(reveal = reveal, start = 0.08f, end = 0.65f) {
+            HomeWidgetRow(state = state)
+        }
+
         if (recentAdded.isNotEmpty()) {
-            EntranceSection(reveal = reveal, start = 0.15f, end = 0.85f) {
+            EntranceSection(reveal = reveal, start = 0.18f, end = 0.78f) {
                 Column {
                     HomeSectionTitle("最近添加")
                     Spacer(Modifier.height(8.dp))
@@ -127,8 +179,29 @@ internal fun HomeHeader(
             }
         }
 
+        if (playlists.isNotEmpty()) {
+            EntranceSection(reveal = reveal, start = 0.28f, end = 0.88f) {
+                Column {
+                    HomeSectionTitle("歌单")
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            PlaylistTile(
+                                playlist = playlist,
+                                coverUrl = playlistCovers[playlist.id],
+                                onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
+                            )
+                        }
+                        item(key = "new-playlist") {
+                            NewPlaylistTile(onClick = { state.openPlaylistEditor() })
+                        }
+                    }
+                }
+            }
+        }
+
         if (artists.isNotEmpty()) {
-            EntranceSection(reveal = reveal, start = 0.3f, end = 1f) {
+            EntranceSection(reveal = reveal, start = 0.38f, end = 1f) {
                 Column {
                     HomeSectionTitle("常听艺人")
                     Spacer(Modifier.height(8.dp))
@@ -175,68 +248,92 @@ private fun HomeSectionTitle(text: String) {
     )
 }
 
-/** 继续收听卡：大封面、曲名与续播进度，整卡可点即续播。 */
+/**
+ * 主卡：大封面、曲名与续播进度。
+ *
+ * 有续播点时是「继续收听」，整卡点击即续播；没有续播点时换成最新加入的一首，
+ * 标题改为「开始收听」，不显示进度。底色叠一层当前封面色调，和整窗环境色场同族。
+ */
 @Composable
-private fun ContinueCard(
+private fun ContinueHero(
     track: Track,
-    onResume: () -> Unit,
+    resuming: Boolean,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val dark = currentIsDarkTheme
+    val lead = rememberFluidColors(LocalArtworkPalette.current).lead
+    val tint = remember(lead, dark) {
+        Brush.horizontalGradient(
+            0f to lead.copy(alpha = if (dark) HeroTintDark else HeroTintLight),
+            1f to Color.Transparent,
+        )
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HomeSectionTitle("继续收听")
+        HomeSectionTitle(if (resuming) "继续收听" else "开始收听")
         Surface(
-            onClick = onResume,
+            onClick = onAction,
             shape = RoundedCornerShape(FollowRadius.extraLarge),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CoverArt(
-                    url = track.coverUrl,
-                    modifier = Modifier.size(72.dp),
-                    cornerRadius = FollowRadius.large,
-                    thumbnailSizePx = ImageThumbMedium,
+            Box {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(tint),
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = track.displayArtist.ifBlank { "未知来源" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    ResumeProgress(track = track)
-                }
-                Spacer(Modifier.width(10.dp))
-                // 装饰性图标：整卡已经可点，这里不再套第二层可点击容器。
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(40.dp),
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
+                    CoverArt(
+                        url = track.coverUrl,
+                        modifier = Modifier.size(HeroCoverSize),
+                        cornerRadius = FollowRadius.largeIncreased,
+                        thumbnailSizePx = ImageThumbMedium,
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = track.displayArtist.ifBlank { "未知来源" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (resuming) {
+                            Spacer(Modifier.height(12.dp))
+                            ResumeProgress(track = track)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    // 装饰性图标：整卡已经可点，这里不再套第二层可点击容器。
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(HeroPlaySize),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -244,17 +341,17 @@ private fun ContinueCard(
     }
 }
 
-/** 续播进度：一条细轨道加已听时长。 */
+/** 续播进度：粗一点的轨道加「已听 / 总时长」。 */
 @Composable
 private fun ResumeProgress(track: Track) {
     val resumeMs = resumePointMs(track)
     val totalMs = track.durationMs
     val fraction = if (totalMs > 0L) (resumeMs.toFloat() / totalMs).coerceIn(0f, 1f) else 0f
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(6.dp)
                 .clip(CapsuleShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         ) {
@@ -266,9 +363,226 @@ private fun ResumeProgress(track: Track) {
             )
         }
         Text(
-            text = "听到 ${formatDuration(resumeMs)}",
+            text = "${formatDuration(resumeMs)} / ${formatDuration(totalMs)}",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 两颗并排的小组件：今日收听与随机播放。 */
+@Composable
+private fun HomeWidgetRow(state: FollowAppState) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        TodayListeningTile(
+            state = state,
+            modifier = Modifier.weight(1f),
+        )
+        ShuffleTile(
+            onShuffle = { state.shuffleAll() },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 今日收听：今日时长、近七日迷你柱状图与连续天数，点击进统计页。 */
+@Composable
+private fun TodayListeningTile(
+    state: FollowAppState,
+    modifier: Modifier = Modifier,
+) {
+    val stats = state.stats
+    Surface(
+        onClick = { state.navigateTo(Screen.Stats) },
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.height(WidgetTileHeight),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "今日收听",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = formatListenDuration(stats.todayPlayedMs),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeeklyBars(daily = stats.daily)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (stats.streakDays > 0) "连续 ${stats.streakDays} 天" else "近七日",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 近七日迷你柱状图：高度按窗口内峰值归一，今日用实色。 */
+@Composable
+private fun WeeklyBars(daily: List<DailyListening>) {
+    val peak = remember(daily) { daily.maxOfOrNull { it.listenedMs } ?: 0L }
+    Row(
+        modifier = Modifier.height(BarMaxHeight),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(BarGap),
+    ) {
+        daily.forEachIndexed { index, day ->
+            val ratio = if (peak > 0L) (day.listenedMs.toFloat() / peak).coerceIn(0f, 1f) else 0f
+            Box(
+                modifier = Modifier
+                    .width(BarWidth)
+                    .height(BarMinHeight + (BarMaxHeight - BarMinHeight) * ratio)
+                    .clip(CapsuleShape)
+                    .background(
+                        if (index == daily.lastIndex) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+/** 随机播放：曲库随机抽一首起播。 */
+@Composable
+private fun ShuffleTile(
+    onShuffle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onShuffle,
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.height(WidgetTileHeight),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "随机播放",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "来一首",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = "从曲库随机播放",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 歌单的一格：封面在上，名称与首数在下面。 */
+@Composable
+private fun PlaylistTile(
+    playlist: Playlist,
+    coverUrl: String?,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(PlaylistTileSize)
+            .clickable(onClick = onClick),
+    ) {
+        CoverArt(
+            url = coverUrl,
+            modifier = Modifier.size(PlaylistTileSize),
+            cornerRadius = FollowRadius.large,
+            thumbnailSizePx = ImageThumbMedium,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = playlist.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "${playlist.trackIds.size} 首",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 歌单横排末尾的新建位。 */
+@Composable
+private fun NewPlaylistTile(onClick: () -> Unit) {
+    Column(modifier = Modifier.width(PlaylistTileSize)) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(FollowRadius.large),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.size(PlaylistTileSize),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "新建歌单",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }
