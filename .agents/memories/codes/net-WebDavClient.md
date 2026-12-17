@@ -24,13 +24,15 @@
 # 明文与地址
 
 - 局域网 NAS 的 WebDAV 多为 HTTP，Android 9 起默认拦截明文请求，
-  清单里用 `usesCleartextTraffic="true"` 放行，HTTPS 不受影响。
+  清单里 `usesCleartextTraffic="true"` 保留，但运行时由设置页的「允许不加密的 HTTP 连接」开关把关：
+  `WebDavConfig.allowInsecureHttp` 默认关闭，未开启时 HTTP 地址不能用于测试、上传与恢复。
 - 地址未写协议时补 `https://`，统一去掉末尾斜杠再拼路径，避免双斜杠与缺协议导致的连接失败。
 - 每次响应都要读掉正文，尤其是重定向与错误响应，否则 OkHttp 连接无法复用并可能泄漏。
 
 # 凭据存放
 
 - 密码以明文存在应用私有目录的 `webdav.json` 里：目录只有本应用可读，
+  云备份与换机迁移规则（`backup_rules.xml`、`data_extraction_rules.xml`）已排除该文件；
   为此引入加密库不划算；设备被 root 或装了同签名调试包时凭据可能被读到，
   这一点在设置页与文档里都写明，不做静默承诺。
 - `webdav.json` 属于设置类文件，写入走 `LocalFiles.writeAtomic`，避免写到一半被杀读成默认值。

@@ -197,7 +197,7 @@
 - 离屏的统计墙不能在每次起播刷新统计时跟着重组：被盖住或不在当前分区时不要读 `state.stats`，
   用上一次可见快照占位；否则 84 格热力图与卡片会一起消耗展开帧预算。
 - 点歌链路里所有磁盘与网络初始化都不得留在主线程：`LyricsRepository` 读缓存/解析 JSON 走
-  `Dispatchers.Default`，`BilibiliApi.resolve/refreshAudio` 在后台线程，`LibraryStore` 落盘走
+  `Dispatchers.Default`，`BilibiliApi.resolve` 在后台线程，`LibraryStore` 落盘走
   合并队列单协程，`AppLog` 只按字节数判断截断而不是每写一行读整份日志，`FollowHttp` 在
   `FollowAppState` 创建时预热。
 

@@ -21,7 +21,7 @@
 
 # 一次性提示
 
-- 导入结果这类反馈走 `notices` 通道，由界面用 Snackbar 展示，不再驻留页面文字：
+- 导入结果这类反馈走 `notices` 通道，由界面底部胶囊提示条展示，不再驻留页面文字：
   成功提示没有可操作内容，占着列表一行反而抢走输入框的注意力。
 - 失败提示仍留在原地，用户往往要对照输入框重试。
 - 提示通道用 `MutableSharedFlow` 而不是 `StateFlow`：同一句提示可能连续出现两次，
@@ -74,9 +74,12 @@
 
 - 点歌展开时会触发几类同步工作，任何一项留在主线程都会表现为卡顿或动画丢失：
   `LyricsRepository` 的磁盘缓存读取与 JSON 解码（改为整体 `withContext(Dispatchers.Default)`）、
-  `BilibiliApi.resolve/refreshAudio`（含 Ktor 客户端懒初始化，改为后台线程并预热 `FollowHttp`）、
+  `BilibiliApi.resolve`（含 Ktor 客户端懒初始化，改为后台线程并预热 `FollowHttp`）、
   `LibraryStore.save` 的整库序列化写盘（改为容量 1 的 `Channel` 合并队列，后台单协程顺序写）、
   `AppLog` 每写一行回读整份日志裁剪（改为维护近似字节数，超限才回读，裁剪后按真实文件长度回填）。
+- 曲库与设置文件的启动读取同样放在后台：`FollowAppState` 构造时先以默认值渲染，
+  读完一次性回填并把 `bootLoaded` 置真；播放事件订阅、分享意图消费、浮层恢复与通知进播放页
+  都要等 `bootLoaded` 之后，否则空曲库会被当成真实状态落盘或被旧数据覆盖。
 - 曲库只读索引按 `tracks` 引用缓存 `Map`，避免切歌/播放回调里反复线性查找整库。
 - `pendingTrackId` 在解析与起播前先撑起界面展示，真实切歌回调追上后清掉；
   `playRequestToken` 保证连续点歌时旧解析结果不会抢播；被取消的解析要把遗留的
