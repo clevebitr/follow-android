@@ -14,23 +14,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +47,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.Track
@@ -48,6 +59,7 @@ import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.LoadingIndicator
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportSessionState
+import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
@@ -96,6 +108,9 @@ fun ImportMusicSheet(state: FollowAppState) {
                     onClose = { state.dismissImportSheet() },
                 )
 
+                // 顶栏入口拉起的空态：尚未提交链接，给输入框与两个导入动作。
+                session.trackId == null -> ImportInputSection(state = state)
+
                 else -> {
                     val track = state.trackById(session.trackId)
                     if (track == null) {
@@ -109,6 +124,91 @@ fun ImportMusicSheet(state: FollowAppState) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** 面板的未提交态：链接输入框、粘贴与解析，以及本地音频入口。 */
+@Composable
+private fun ImportInputSection(state: FollowAppState) {
+    val clipboard = LocalClipboardManager.current
+    val loading = state.importState is ImportState.Loading
+    val failure = state.importState as? ImportState.Failure
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = state.input,
+            onValueChange = { state.input = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("粘贴哔哩哔哩分享链接或 BV 号") },
+            trailingIcon = {
+                if (state.input.isNotEmpty()) {
+                    IconButton(onClick = { state.input = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清空")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { state.submitInput(state.input) }),
+            shape = RoundedCornerShape(FollowRadius.large),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalButton(onClick = { state.importFromClipboard(clipboard.getText()?.text) }) {
+                Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("粘贴")
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "解析中",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FilledIconButton(
+                    onClick = { state.submitInput(state.input) },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "解析")
+                }
+            }
+        }
+
+        if (failure != null) {
+            Text(
+                text = failure.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        FilledTonalButton(
+            onClick = { state.chooseLocalAudioFiles() },
+            enabled = !state.localImportBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (state.localImportBusy) "正在导入本地歌曲" else "导入本地歌曲")
         }
     }
 }

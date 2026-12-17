@@ -18,6 +18,7 @@ import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.BilibiliLinks
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.LibrarySort
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Playlist
@@ -38,6 +39,7 @@ import dev.follow.music.core.artistKey
 import dev.follow.music.core.mergePayloads
 import dev.follow.music.core.mergeSyncPayload
 import dev.follow.music.core.requireSupportedVersion
+import dev.follow.music.core.resumePointMs
 import dev.follow.music.core.syncPayloadOf
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.core.FloatingLyricsSettings
@@ -724,6 +726,12 @@ class FollowAppState(
         }
     }
 
+    /** 展开导入面板，停在未提交的输入态；面板内的输入与两个导入动作由它承接。 */
+    fun openImportSheet() {
+        if (importSession.visible) return
+        importSession = ImportSessionState(visible = true)
+    }
+
     /** 关闭导入面板；解析中关闭时取消本次解析并复位。 */
     fun dismissImportSheet() {
         val wasLoading = importSession.loading
@@ -964,13 +972,7 @@ class FollowAppState(
      * 暂停点的当前值：不足 3 秒或距结尾不足 5 秒都算没有，
      * 界面据此决定要不要给出「继续上次」的入口。
      */
-    fun resumePointOf(track: Track): Long {
-        val position = track.resumePositionMs
-        val duration = track.durationMs
-        if (position < RESUME_MIN_MS) return 0L
-        if (duration > 0 && position > duration - RESUME_TAIL_MS) return 0L
-        return position
-    }
+    fun resumePointOf(track: Track): Long = resumePointMs(track)
 
     /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 起播。 */
     private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
@@ -1216,6 +1218,15 @@ class FollowAppState(
 
     fun toggleLibraryGrid() {
         library = library.copy(libraryGrid = !library.libraryGrid)
+        persistLibrary()
+    }
+
+    /** 曲库的排序方式，随曲库一起落盘。 */
+    val librarySort: LibrarySort get() = library.librarySort
+
+    fun selectLibrarySort(sort: LibrarySort) {
+        if (library.librarySort == sort) return
+        library = library.copy(librarySort = sort)
         persistLibrary()
     }
 
@@ -3073,8 +3084,6 @@ class FollowAppState(
 
     private companion object {
         const val PROGRESS_FLUSH_MS = 10_000L
-        const val RESUME_MIN_MS = 3_000L
-        const val RESUME_TAIL_MS = 5_000L
         /** 提示通道的缓冲容量；提示只用于反馈结果，满了就丢。 */
         const val NOTICE_BUFFER = 8
         /** 单次进度差值上限：超过它视为拖动或跳转，不计入收听时长。 */
