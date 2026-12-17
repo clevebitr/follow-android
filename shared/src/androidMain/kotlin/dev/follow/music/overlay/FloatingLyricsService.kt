@@ -51,6 +51,8 @@ class FloatingLyricsService : Service() {
     private lateinit var host: FloatingLyricsWindowHost
     private var settings = FloatingLyricsSettings()
     private var visible = true
+    /** 用户主动隐藏（双击浮层或通知栏关闭显示）：锁屏解锁后不得自动恢复。 */
+    private var hiddenByUser = false
     private var fadeJob: Job? = null
     private var lyricsRequestTrackId: String? = null
     private var lastPlayWhenReady: Boolean? = null
@@ -67,7 +69,7 @@ class FloatingLyricsService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> setVisible(false)
-                Intent.ACTION_USER_PRESENT -> setVisible(true)
+                Intent.ACTION_USER_PRESENT -> if (!hiddenByUser) setVisible(true)
                 // 转屏与分屏后窗口坐标就失效了，按保存的分数重新摆一次。
                 Intent.ACTION_CONFIGURATION_CHANGED -> host.update(settings)
             }
@@ -96,7 +98,10 @@ class FloatingLyricsService : Service() {
                     0f
                 }
             }
-            onDoubleTap = { setVisible(false) }
+            onDoubleTap = {
+                hiddenByUser = true
+                setVisible(false)
+            }
             onLockRequest = { setLocked(true) }
             onPlacementChanged = { placement ->
                 settings = settings.copy(placement = placement)
@@ -143,7 +148,10 @@ class FloatingLyricsService : Service() {
             }
 
             ACTION_REFRESH -> refreshFromStore()
-            ACTION_TOGGLE -> setVisible(!visible)
+            ACTION_TOGGLE -> {
+                hiddenByUser = visible
+                setVisible(!visible)
+            }
             ACTION_UNLOCK -> setLocked(false)
             ACTION_STOP -> {
                 // 从通知栏关闭等价于用户关掉开关，否则下次启动又会被自动拉起。
