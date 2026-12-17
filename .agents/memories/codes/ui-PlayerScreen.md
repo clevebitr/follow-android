@@ -168,6 +168,12 @@
   粒子相位更新或滑块重组，就会不断吃掉展开帧预算。
 - `rememberPlaybackFraction` 增加 `enabled` 门槛：`playerChromeSettled` 之前不订阅进度，
   动画收尾后先对齐当前位置再继续跟随；`PlayerScreen` 与 `App` 把这把开关传到进度条。
+- 但门槛开启后滑块会从 0 直接跳到当前位置，展开结束时缺少擦入过渡：`PlaybackSlider`
+  在 `progressEnabled` 翻真后再自左向右揭开整条进度条，曲线复用 `ProgressRevealEasing`，
+  但时长用较短的 `PlayerProgressRevealMs`（900ms），比胶囊底色的 3000ms 更利索。
+  reveal 用 `Animatable` 且只在 `drawWithContent` 里读取，逐帧只重画不重组，不能把 reveal
+  读进组合或用 `animateFloatAsState` 改 Slider 的 value，否则每帧重组滑块并刷语义值；
+  门槛关闭时同步 snap 回 0，下次展开重新擦入。
 - 流体背景的相位推进在 `pauseRhythm` 期间直接跳过写入，慢速流动暂停半秒肉眼无感，
   动画帧上不再出现 80 毫秒一次的语义检查。
 - 控制面板滑入改用 `graphicsLayer { translationY }` 而不是 `Modifier.offset`：

@@ -7,7 +7,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -16,6 +15,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -121,6 +121,8 @@ import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.ui.components.CapsuleProgressBackground
 import dev.follow.music.ui.components.CapsuleProgressFillAlpha
+import dev.follow.music.ui.components.ProgressRevealEasing
+import dev.follow.music.ui.components.ProgressRevealMs
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.LocalTabContentVisible
@@ -1271,6 +1273,47 @@ private data class TrackDisplay(
     val coverUrl: String?,
 )
 
+/** 胶囊切歌过渡的展示快照：只跟展示字段变化，统计落盘不触发。 */
+@Immutable
+private data class MiniTrackInfo(
+    val id: String?,
+    val title: String,
+    val artist: String,
+)
+
+@Immutable
+private data class MiniCoverKey(
+    val id: String?,
+    val coverUrl: String?,
+)
+
+/** 胶囊切歌过渡与播放页保持同一套淡入淡出节奏，封面带轻微放大入场。 */
+private fun miniCoverTransition(): ContentTransform {
+    val enter = fadeIn(
+        animationSpec = tween(durationMillis = 280, delayMillis = 40, easing = FastOutSlowInEasing),
+    ) + scaleIn(
+        initialScale = 0.94f,
+        animationSpec = spring(
+            dampingRatio = FollowMotion.DEFAULT_SPATIAL_DAMPING,
+            stiffness = FollowMotion.DEFAULT_SPATIAL_STIFFNESS,
+        ),
+    )
+    val exit = fadeOut(
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+    )
+    return enter togetherWith exit
+}
+
+private fun miniTextTransition(): ContentTransform {
+    val enter = fadeIn(
+        animationSpec = tween(durationMillis = 240, delayMillis = 60, easing = FastOutSlowInEasing),
+    )
+    val exit = fadeOut(
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+    )
+    return enter togetherWith exit
+}
+
 @Immutable
 private data class PlaybackDisplay(
     val trackId: String?,
@@ -1588,18 +1631,10 @@ private const val CapsuleLyricFadeMs = 320
 /** 胶囊落地后控件渐显时长；与进度底色擦入分开，进度更慢一拍。 */
 private const val CapsuleElementRevealMs = 420
 
-/** 胶囊进度底色慢速自左向右擦入的时长。 */
-private const val CapsuleProgressRevealMs = 3000
-
-/**
- * 进度擦入曲线：保留缓入缓出起伏，但首尾保留基础速度，
- * 避免末段速度落到每帧不足一像素、裁剪边呈台阶状导致微微卡顿。
- */
-private val CapsuleProgressRevealEasing = CubicBezierEasing(0.4f, 0.1f, 0.6f, 0.9f)
-
+/** 胶囊进度底色慢速自左向右擦入的规格，与播放页进度条共用同一套曲线。 */
 private val CapsuleProgressRevealSpec: FiniteAnimationSpec<Float> = tween(
-    durationMillis = CapsuleProgressRevealMs,
-    easing = CapsuleProgressRevealEasing,
+    durationMillis = ProgressRevealMs,
+    easing = ProgressRevealEasing,
 )
 
 /** 冷启动胶囊从底部滑入的时长与淡入时长。 */
@@ -1705,6 +1740,8 @@ private fun MiniPlayer(
     val cancelThresholdPx = with(density) { ScrubCancelThreshold.toPx() }
     val bezelPx = with(density) { MiniPlayerBezel.toPx() }
     val scrubEnabled = !queueOpen && title.isNotBlank()
+    val miniInfo = remember(trackId, title, artist) { MiniTrackInfo(trackId, title, artist) }
+    val miniCover = remember(trackId, coverUrl) { MiniCoverKey(trackId, coverUrl) }
 
     Box(
         modifier = Modifier
@@ -1856,8 +1893,10 @@ private fun MiniPlayer(
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            CoverArt(
-                                url = coverUrl,
+                            // 封面外框与手势保持在固定容器上，内部封面切歌时才做淡变；
+                            // 过渡状态只跟展示快照，不读库引用或完整曲目对象。
+                            // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
+                            Box(
                                 modifier = Modifier
                                     .size(52.dp)
                                     .onGloballyPositioned { coordinates ->
@@ -1920,8 +1959,21 @@ private fun MiniPlayer(
                                             }
                                         }
                                     },
-                                cornerRadius = FollowRadius.medium,
-                            )
+                            ) {
+                                AnimatedContent(
+                                    targetState = miniCover,
+                                    transitionSpec = { miniCoverTransition().using(SizeTransform(clip = false)) },
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                    label = "mini-cover-change",
+                                ) { shown ->
+                                    CoverArt(
+                                        url = shown.coverUrl,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = FollowRadius.medium,
+                                    )
+                                }
+                            }
 
                             Spacer(Modifier.width(12.dp))
 
@@ -1934,20 +1986,30 @@ private fun MiniPlayer(
                                         translationY = (1f - r) * 6.dp.toPx()
                                     },
                             ) {
-                                Text(
-                                    text = title.ifBlank { "未在播放" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = artist.ifBlank { " " },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                AnimatedContent(
+                                    targetState = miniInfo,
+                                    transitionSpec = { miniTextTransition().using(SizeTransform(clip = false)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterStart,
+                                    label = "mini-info-change",
+                                ) { shown ->
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = shown.title.ifBlank { "未在播放" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = shown.artist.ifBlank { " " },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
 
                             Spacer(Modifier.width(4.dp))

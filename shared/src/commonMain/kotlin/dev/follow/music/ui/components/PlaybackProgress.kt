@@ -1,5 +1,8 @@
 package dev.follow.music.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -15,6 +18,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -53,6 +57,18 @@ fun rememberPlaybackFraction(
     if (durationMs <= 0L) return 0f
     return fraction
 }
+
+/** 胶囊进度底色的擦入时长。 */
+internal const val ProgressRevealMs = 3000
+
+/** 播放页底部进度条的擦入时长：展开完成后快速利索地揭开。 */
+private const val PlayerProgressRevealMs = 900
+
+/**
+ * 进度擦入曲线：保留缓入缓出起伏，但首尾保留基础速度，
+ * 避免末段速度落到每帧不足一像素、裁剪边呈台阶状导致微微卡顿。
+ */
+internal val ProgressRevealEasing = CubicBezierEasing(0.4f, 0.1f, 0.6f, 0.9f)
 
 /** 胶囊进度底色的不透明度；迷你胶囊与落地显影共用同一档。 */
 internal const val CapsuleProgressFillAlpha = 0.26f
@@ -172,13 +188,47 @@ fun PlaybackSlider(
 ) {
     val liveFraction = rememberPlaybackFraction(durationMs, progressEnabled)
     val value = if (scrubbing) scrubFraction else liveFraction
+    val reveal = remember { Animatable(0f) }
+    val latestEnabled = rememberUpdatedState(progressEnabled)
+    LaunchedEffect(reveal) {
+        snapshotFlow { latestEnabled.value() }
+            .distinctUntilChanged()
+            .collectLatest { enabled ->
+                if (!enabled) {
+                    reveal.snapTo(0f)
+                    return@collectLatest
+                }
+                reveal.snapTo(0f)
+                reveal.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = PlayerProgressRevealMs,
+                        easing = ProgressRevealEasing,
+                    ),
+                )
+            }
+    }
 
     Slider(
         value = value,
         onValueChange = onScrub,
         onValueChangeFinished = onScrubFinished,
         enabled = durationMs > 0L,
-        modifier = modifier,
+        // 展开完成后再自左向右揭开整条进度条；reveal 只在绘制阶段读取，
+        // 逐帧只重画不重组，也不提前订阅进度。
+        // agents see: .agents/memories/codes/ui-PlayerScreen.md#过渡期间的进度订阅与语义树检查
+        modifier = modifier.drawWithContent {
+            val shown = reveal.value.coerceIn(0f, 1f)
+            if (shown <= 0f) return@drawWithContent
+            if (shown >= 1f) {
+                drawContent()
+            } else {
+                val content = this
+                clipRect(right = size.width * shown) {
+                    content.drawContent()
+                }
+            }
+        },
         colors = SliderDefaults.colors(
             thumbColor = thumbColor,
             activeTrackColor = activeColor,
