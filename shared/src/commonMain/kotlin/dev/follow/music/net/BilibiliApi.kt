@@ -154,13 +154,6 @@ object BilibiliApi {
         )
     }
 
-    /** 仅刷新音轨地址，用于旧链接过期后的重试。 */
-    suspend fun refreshAudio(videoId: BilibiliLinks.VideoId, cid: Long): String =
-        withContext(Dispatchers.Default) {
-            val play = fetchPlayUrl(videoId, cid)
-            pickAudio(play) ?: throw ResolveException("音轨地址已过期，且无法重新获取")
-        }
-
     private suspend fun fetchView(videoId: BilibiliLinks.VideoId): VideoView {
         val query = when (videoId) {
             is BilibiliLinks.VideoId.ByBvid -> "bvid=${videoId.bvid}"
