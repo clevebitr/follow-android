@@ -1501,17 +1501,20 @@ class FollowAppState(
             return
         }
 
-        val cached = RemoteCatalogStore.loadArtistProfileByName(name)
-        if (cached != null) {
-            artistProfileCache[name] = cached.profile
-            artistProfile = ArtistProfileState(artistName = name, profile = cached.profile)
-            if (RemoteCatalogStore.isFresh(cached.fetchedAtMs)) return
-        } else {
-            artistProfile = ArtistProfileState(artistName = name, loading = true)
-        }
-
-        val hadCache = cached != null
+        artistProfile = ArtistProfileState(artistName = name, loading = true)
         scope.launch {
+            // 目录缓存读写都在后台做，回调主线程时再核对请求号。
+            val cached = withContext(Dispatchers.Default) {
+                RemoteCatalogStore.loadArtistProfileByName(name)
+            }
+            if (token != profileRequestToken) return@launch
+            if (cached != null) {
+                artistProfileCache[name] = cached.profile
+                artistProfile = ArtistProfileState(artistName = name, profile = cached.profile)
+                if (RemoteCatalogStore.isFresh(cached.fetchedAtMs)) return@launch
+            }
+
+            val hadCache = cached != null
             runCatching { ArtistProfiles.fetch(name) }
                 .onSuccess { profile ->
                     if (token != profileRequestToken) return@onSuccess
@@ -1522,8 +1525,11 @@ class FollowAppState(
                         return@onSuccess
                     }
                     artistProfileCache[name] = profile
-                    RemoteCatalogStore.saveArtistProfile(profile)
-                    RemoteCatalogStore.saveArtistProfileByName(profile)
+                    withContext(Dispatchers.Default) {
+                        RemoteCatalogStore.saveArtistProfile(profile)
+                        RemoteCatalogStore.saveArtistProfileByName(profile)
+                    }
+                    if (token != profileRequestToken) return@onSuccess
                     artistProfile = ArtistProfileState(artistName = name, profile = profile)
                 }
                 .onFailure { error ->
@@ -1651,12 +1657,22 @@ class FollowAppState(
         if (!isCurrentDetail(page, token)) return
         val name = page.name
         var id = page.artistId
-        val cachedByName = if (id == null) RemoteCatalogStore.loadArtistProfileByName(name) else null
+        val cachedByName = if (id == null) {
+            withContext(Dispatchers.Default) { RemoteCatalogStore.loadArtistProfileByName(name) }
+        } else {
+            null
+        }
         if (id == null) id = cachedByName?.profile?.artistId
 
-        val cachedProfile = (id?.let { RemoteCatalogStore.loadArtistProfile(it) }) ?: cachedByName
-        val cachedAlbums = id?.let { RemoteCatalogStore.loadArtistAlbums(it) }
-        val cachedSongs = id?.let { RemoteCatalogStore.loadArtistSongs(it) }
+        val cachedProfile = (id?.let { artistId ->
+            withContext(Dispatchers.Default) { RemoteCatalogStore.loadArtistProfile(artistId) }
+        }) ?: cachedByName
+        val cachedAlbums = id?.let { artistId ->
+            withContext(Dispatchers.Default) { RemoteCatalogStore.loadArtistAlbums(artistId) }
+        }
+        val cachedSongs = id?.let { artistId ->
+            withContext(Dispatchers.Default) { RemoteCatalogStore.loadArtistSongs(artistId) }
+        }
         if (cachedProfile != null || cachedAlbums != null || cachedSongs != null) {
             artistDetail = artistDetail.copy(
                 artistId = id ?: artistDetail.artistId,
@@ -1689,8 +1705,10 @@ class FollowAppState(
             if (profile != null) {
                 id = profile.artistId ?: id
                 artistProfileCache[profile.name] = profile
-                RemoteCatalogStore.saveArtistProfile(profile)
-                RemoteCatalogStore.saveArtistProfileByName(profile)
+                withContext(Dispatchers.Default) {
+                    RemoteCatalogStore.saveArtistProfile(profile)
+                    RemoteCatalogStore.saveArtistProfileByName(profile)
+                }
                 artistDetail = artistDetail.copy(
                     artistId = id,
                     profile = profile,
@@ -1738,7 +1756,9 @@ class FollowAppState(
                 if (!isCurrentArtistLoad(artistId, token)) return
                 val merged = ((if (replace) emptyList() else artistDetail.albums) + page.items)
                     .distinctBy { it.id }
-                RemoteCatalogStore.saveArtistAlbums(artistId, merged, page.hasMore)
+                withContext(Dispatchers.Default) {
+                    RemoteCatalogStore.saveArtistAlbums(artistId, merged, page.hasMore)
+                }
                 artistDetail = artistDetail.copy(
                     albums = merged,
                     albumsHasMore = page.hasMore,
@@ -1775,7 +1795,9 @@ class FollowAppState(
                 if (!isCurrentArtistLoad(artistId, token)) return
                 val merged = ((if (replace) emptyList() else artistDetail.songs) + page.items)
                     .distinctBy { it.id }
-                RemoteCatalogStore.saveArtistSongs(artistId, merged, page.total, page.hasMore)
+                withContext(Dispatchers.Default) {
+                    RemoteCatalogStore.saveArtistSongs(artistId, merged, page.total, page.hasMore)
+                }
                 artistDetail = artistDetail.copy(
                     songs = merged,
                     songsTotal = page.total,
@@ -1816,7 +1838,9 @@ class FollowAppState(
         if (!isCurrentDetail(page, token)) return
         var id = page.albumId
         if (id == null) {
-            id = RemoteCatalogStore.loadAlbumId(page.artist, page.name)?.id
+            id = withContext(Dispatchers.Default) {
+                RemoteCatalogStore.loadAlbumId(page.artist, page.name)?.id
+            }
             if (id == null) {
                 if (isCurrentDetail(page, token)) {
                     albumDetail = albumDetail.copy(loading = true, failure = null)
@@ -1832,13 +1856,15 @@ class FollowAppState(
                     albumDetail = albumDetail.copy(loading = false, refreshing = false, failure = message)
                     return
                 }
-                RemoteCatalogStore.saveAlbumId(page.artist, page.name, resolved)
+                withContext(Dispatchers.Default) {
+                    RemoteCatalogStore.saveAlbumId(page.artist, page.name, resolved)
+                }
                 id = resolved
             }
         }
         val albumId = id
 
-        val cached = RemoteCatalogStore.loadAlbum(albumId)
+        val cached = withContext(Dispatchers.Default) { RemoteCatalogStore.loadAlbum(albumId) }
         if (cached != null) {
             if (isCurrentDetail(page, token)) {
                 albumDetail = albumDetail.copy(
@@ -1859,7 +1885,7 @@ class FollowAppState(
         runCatching { NeteaseCatalog.album(albumId) }
             .onSuccess { detail ->
                 if (!isCurrentDetail(page, token)) return
-                RemoteCatalogStore.saveAlbum(detail)
+                withContext(Dispatchers.Default) { RemoteCatalogStore.saveAlbum(detail) }
                 albumDetail = albumDetail.copy(
                     albumId = albumId,
                     detail = detail,
