@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.media3.session)
+    implementation(libs.kotlinx.coroutines.android)
 
     implementation(compose.runtime)
     implementation(compose.ui)
