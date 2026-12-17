@@ -227,7 +227,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // 自己按分数摆位置，不让系统再套一层系统栏 inset。
+                // 自己按分数摆位置，不让系统再附加一层系统栏 inset。
                 setFitInsetsTypes(0)
             }
         }
@@ -299,11 +299,11 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
     }
 
     /**
-     * 按当前屏幕与窗口实际尺寸重摆一次。
+     * 按当前屏幕与窗口实际尺寸重新定位一次。
      *
-     * 尺寸还没量出来时不摆，留给布局回调：按 0 算出来的位置一定是错的。
-     * 拖动期间一律不摆：此时窗口坐标归手指，而 `settings.placement` 还是拖动前的旧分数，
-     * 一次重摆（换歌、改字号、转屏广播）就会把窗口扯回原位，松手再存下的也就是那个被扯回的位置。
+     * 尺寸还没量出来时不定位，留给布局回调：按 0 算出来的位置一定是错的。
+     * 拖动期间一律不重新定位：此时窗口坐标由拖动控制，而 `settings.placement` 还是拖动前的旧分数，
+     * 一次重摆（换歌、改字号、转屏广播）就会把窗口拉回原位，松手再存下的也就是那个被拉回的位置。
      */
     private fun placeWindow() {
         if (draggingWindow) return

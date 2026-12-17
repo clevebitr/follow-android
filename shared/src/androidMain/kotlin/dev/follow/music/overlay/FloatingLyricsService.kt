@@ -72,7 +72,7 @@ class FloatingLyricsService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> setVisible(false)
                 Intent.ACTION_USER_PRESENT -> if (!hiddenByUser) setVisible(true)
-                // 转屏与分屏后窗口坐标就失效了，按保存的分数重新摆一次。
+                // 转屏与分屏后窗口坐标就失效了，按保存的位置比例重新计算位置。
                 Intent.ACTION_CONFIGURATION_CHANGED -> host.update(settings)
             }
         }
@@ -123,7 +123,7 @@ class FloatingLyricsService : Service() {
         AppLog.info("floating", "前台服务已启动")
 
         // 挂窗口失败（权限被收回、窗口被系统拒绝）时只记日志并自我停止：
-        // 让 START_STICKY 反复重启去撞同一个异常，会变成崩溃循环。
+        // 让 START_STICKY 反复重启并触发同一个异常，会变成崩溃循环。
         val attachError = runCatching { host.attach(settings) }.exceptionOrNull()
         if (attachError != null) {
             AppLog.stack("floating", "悬浮窗挂载失败", attachError)

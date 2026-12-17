@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
  *
  * 与榜单、歌词同属网页端私有接口，只取展示用元数据，不涉及音频地址。
  * 接口在旧字段（`artists` / `album` / `duration`）与新字段（`ar` / `al` / `dt`）
- * 之间摇摆，解析时两种都认，按存在哪个取哪个。
+ * 之间摇摆，解析时两种字段都识别，取实际存在的那个。
  */
 object NeteaseCatalog {
 

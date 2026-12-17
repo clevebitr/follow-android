@@ -353,7 +353,7 @@ fun App(
     // 首次布局的一次性开销不落在任何一段动画的帧上，总耗时不变。
     // agents see: .agents/memories/codes/ui-App.md#冷启动先准备播放页再放胶囊入场
     var playerPreparing by remember { mutableStateOf(false) }
-    // 胶囊进场自己驱动：先隐藏组合好迷你条，播放页准备好后再滑入，
+    // 胶囊入场由单独的动画驱动：先隐藏组合好迷你条，播放页准备好后再滑入，
     // 避免首次组合与测量落在入场动画的帧上。
     var capsulePresent by remember { mutableStateOf(trackDisplay != null) }
     val capsuleEnter = remember { Animatable(if (trackDisplay != null) 1f else 0f) }
@@ -473,7 +473,7 @@ fun App(
         minOf(effectiveChromeProgress().coerceIn(0f, 1f), coverContentProgress.value.coerceIn(0f, 1f))
     }
     val effectiveLyricsCenterProgress: () -> Float = {
-        // 封面页不参与歌词页的缩放居中，否则 pager 变换会带着已隐藏的封面坐标一起跑，
+        // 封面页不参与歌词页的缩放居中，否则 pager 变换会同时改变已隐藏的封面坐标，
         // 封面变形的目标矩形跟着漂移，快速下滑时图片会被带到胶囊下方。
         if (playerPage != PlayerPageLyrics) {
             0f
@@ -2238,7 +2238,7 @@ private fun MiniPlayer(
 
 /**
  * 迷你播放条的进度底色宿主：把隐藏状态的读取放进这个小组合，
- * 过渡结束后隐藏标记翻转只重组这一小块，不带着整条胶囊重走一遍。
+ * 过渡结束后隐藏标记翻转只重组这一小块，不会让整条胶囊重新组合。
  */
 @Composable
 private fun CapsuleProgressHost(
