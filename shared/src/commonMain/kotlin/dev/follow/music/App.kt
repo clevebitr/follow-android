@@ -754,10 +754,6 @@ fun App(
                     // 首帧组合与测量完成后再让胶囊滑入，入场帧只剩位移与淡变。
                     capsuleEnter.animateTo(1f, tween(durationMillis = CapsuleEnterMs, easing = EmphasizedEasing))
                     withFrameNanos { }
-                } else if (trackDisplay != null && capsuleEnter.value < 0.999f) {
-                    // 中途点开时若胶囊还在入场，先等它落定再展开。
-                    capsuleEnter.animateTo(1f, tween(durationMillis = CapsuleEnterMs, easing = EmphasizedEasing))
-                    withFrameNanos { }
                 }
                 keepPlayer = true
                 // 手势拖拽已把过渡层拉起来时，只需收尾；点击/通知打开则从胶囊开始新编排。
@@ -1417,8 +1413,8 @@ private fun TabContent(
 
         Screen.FloatingLyrics -> FloatingLyricsStyleScreen(state = state)
 
-        // 播放页是全屏页，不会走分区容器，这里只是补全穷举。
-        Screen.Player -> PlayerScreen(state = state)
+        // 播放页是全屏页，不会走分区容器，这里只为穷举分支占位。
+        Screen.Player -> Unit
     }
 }
 
