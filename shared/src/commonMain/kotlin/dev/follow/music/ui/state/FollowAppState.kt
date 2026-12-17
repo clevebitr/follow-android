@@ -502,6 +502,10 @@ class FollowAppState(
     var chart by mutableStateOf(ChartState())
         private set
 
+    /** 榜单请求的当前任务与世代号：切榜后旧结果不得回写新榜。 */
+    private var chartJob: Job? = null
+    private var chartRequestToken: Long = 0L
+
     var appearance by mutableStateOf(AppearanceStore.load())
         private set
 
@@ -1817,7 +1821,11 @@ class FollowAppState(
     /** 切换榜单并重新拉取；同一榜单重复点击不重复请求。 */
     fun selectChart(target: MusicChart) {
         if (chart.chart == target && (chart.loading || chart.entries.isNotEmpty())) return
-        chart = chart.copy(chart = target, entries = emptyList(), failure = null)
+        // 切榜先取消旧请求并解除加载态，否则 loadChart 会因为旧请求仍在加载而直接返回。
+        chartJob?.cancel()
+        chartJob = null
+        chartRequestToken += 1
+        chart = chart.copy(chart = target, entries = emptyList(), loading = false, failure = null)
         loadChart()
     }
 
@@ -1826,16 +1834,19 @@ class FollowAppState(
         if (chart.loading) return
 
         val target = chart.chart
+        val token = ++chartRequestToken
         chart = chart.copy(loading = true, failure = null)
         AppLog.info("chart", "拉取榜单：${target.title}")
 
-        scope.launch {
+        chartJob = scope.launch {
             NeteaseCharts.fetch(target)
                 .onSuccess { entries ->
+                    if (token != chartRequestToken || chart.chart != target) return@onSuccess
                     chart = chart.copy(loading = false, entries = entries, failure = null)
                     if (entries.isEmpty()) chart = chart.copy(failure = "榜单暂时没有内容")
                 }
                 .onFailure { error ->
+                    if (token != chartRequestToken || chart.chart != target) return@onFailure
                     AppLog.warn("chart", "榜单拉取失败：${error.message}")
                     chart = chart.copy(
                         loading = false,
