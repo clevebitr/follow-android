@@ -505,7 +505,7 @@ fun App(
                 launch {
                     capsuleProgressReveal.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(CapsuleProgressRevealMs, easing = EmphasizedEasing),
+                        animationSpec = CapsuleProgressRevealSpec,
                     )
                 }
             }
@@ -546,7 +546,7 @@ fun App(
                 launch {
                     capsuleProgressReveal.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(CapsuleProgressRevealMs, easing = EmphasizedEasing),
+                        animationSpec = CapsuleProgressRevealSpec,
                     )
                 }
                 launch {
@@ -1589,7 +1589,18 @@ private const val CapsuleLyricFadeMs = 320
 private const val CapsuleElementRevealMs = 420
 
 /** 胶囊进度底色慢速自左向右擦入的时长。 */
-private const val CapsuleProgressRevealMs = 1200
+private const val CapsuleProgressRevealMs = 3000
+
+/**
+ * 进度擦入曲线：保留缓入缓出起伏，但首尾保留基础速度，
+ * 避免末段速度落到每帧不足一像素、裁剪边呈台阶状导致微微卡顿。
+ */
+private val CapsuleProgressRevealEasing = CubicBezierEasing(0.4f, 0.1f, 0.6f, 0.9f)
+
+private val CapsuleProgressRevealSpec: FiniteAnimationSpec<Float> = tween(
+    durationMillis = CapsuleProgressRevealMs,
+    easing = CapsuleProgressRevealEasing,
+)
 
 /** 冷启动胶囊从底部滑入的时长与淡入时长。 */
 private const val CapsuleEnterMs = 260
