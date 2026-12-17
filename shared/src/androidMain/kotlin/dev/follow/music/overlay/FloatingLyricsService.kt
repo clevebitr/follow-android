@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.compose.runtime.snapshotFlow
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.LyricClock
@@ -31,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -192,7 +194,6 @@ class FloatingLyricsService : Service() {
 
                 val track = state.currentTrack(playback)
                 ensureLyrics(track?.id)
-                host.setLyrics(state.lyrics?.lines.orEmpty())
 
                 if (lastPlayWhenReady != playback.playWhenReady) {
                     lastPlayWhenReady = playback.playWhenReady
@@ -200,6 +201,16 @@ class FloatingLyricsService : Service() {
                 }
                 notifyState()
             }
+        }
+        // 歌词加载完成不一定会伴随播放状态或进度变化（缓冲、暂停时进度不动），
+        // 因此单独监听歌词本身，加载完就立刻推到画布并刷新通知。
+        scope.launch {
+            snapshotFlow { state.lyrics?.lines.orEmpty() }
+                .distinctUntilChanged()
+                .collect { lines ->
+                    host.setLyrics(lines)
+                    notifyState()
+                }
         }
     }
 
