@@ -19,7 +19,6 @@ import androidx.core.app.ServiceCompat
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.LyricClock
-import dev.follow.music.core.Track
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.player.Playback
@@ -60,7 +59,8 @@ class FloatingLyricsService : Service() {
     // 通知内容只在可见性、锁定、曲目或歌词状态变化时重建，
     // 不跟着 120ms 的进度上报反复 notify。
     private var notificationInitialized = false
-    private var notificationTrack: Track? = null
+    private var notificationTrackId: String? = null
+    private var notificationTitle: String? = null
     private var notificationHasLyrics = false
     private var notificationVisible = false
     private var notificationLocked = false
@@ -303,10 +303,14 @@ class FloatingLyricsService : Service() {
         val state = AppState.get()
         val playback = Playback.controller.state.value
         val track = state.currentTrack(playback)
+        val trackId = track?.id
+        val title = track?.displayName ?: "悬浮歌词"
         val hasLyrics = state.lyrics != null
+        // 曲库落盘会换掉曲目对象但内容不变，因此按 id 与标题比较，不用对象引用。
         if (!force &&
             notificationInitialized &&
-            notificationTrack === track &&
+            notificationTrackId == trackId &&
+            notificationTitle == title &&
             notificationHasLyrics == hasLyrics &&
             notificationVisible == visible &&
             notificationLocked == settings.locked
@@ -314,7 +318,8 @@ class FloatingLyricsService : Service() {
             return
         }
         notificationInitialized = true
-        notificationTrack = track
+        notificationTrackId = trackId
+        notificationTitle = title
         notificationHasLyrics = hasLyrics
         notificationVisible = visible
         notificationLocked = settings.locked
