@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.text.style.TextOverflow
 
@@ -51,6 +52,9 @@ fun rememberFollowTopBarState(): FollowTopBarState {
  *
  * 副标题不放在顶栏里：折叠后两行文字挤在 64dp 的高度里很难看，
  * 因此由各页面作为列表首项呈现，随内容一起滚走。
+ *
+ * 页面背后有渐层时传 `overAmbient = true`：展开态用透明底让渐层透上来，
+ * 折叠后仍换成不透明的 surface，滚动的内容不会从标题下面穿出来。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,6 +64,7 @@ fun FollowTopBar(
     modifier: Modifier = Modifier,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
+    overAmbient: Boolean = false,
 ) {
     LargeTopAppBar(
         title = {
@@ -75,7 +80,7 @@ fun FollowTopBar(
         // 状态栏高度由外层 Scaffold 统一让开，这里再加一次会多出一条空白。
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = if (overAmbient) Color.Transparent else MaterialTheme.colorScheme.surface,
             scrolledContainerColor = MaterialTheme.colorScheme.surface,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             navigationIconContentColor = MaterialTheme.colorScheme.onSurface,

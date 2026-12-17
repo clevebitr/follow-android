@@ -266,7 +266,7 @@ private fun ResumeProgress(track: Track) {
             )
         }
         Text(
-            text = "看到 ${formatDuration(resumeMs)}",
+            text = "听到 ${formatDuration(resumeMs)}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -282,7 +282,6 @@ private fun RecentTrackTile(
     Column(
         modifier = Modifier
             .width(RecentTileSize)
-            .clip(RoundedCornerShape(FollowRadius.large))
             .clickable(onClick = onPlay),
     ) {
         CoverArt(
@@ -318,7 +317,6 @@ private fun ArtistAvatarTile(
     Column(
         modifier = Modifier
             .width(ArtistCellWidth)
-            .clip(RoundedCornerShape(FollowRadius.large))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

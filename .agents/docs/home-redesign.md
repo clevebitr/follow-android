@@ -66,10 +66,11 @@
   无封面时退回 `DefaultSeedColor` 的同族低饱和色。
 - 继续收听：取 `resumePositionMs > 0` 且 `lastPlayedAtMs` 最近的一首，卡片含封面、曲名、续播点与进度，
   点击调用既有 `resumeFrom`。
-- 最近添加：`addedAtMs` 倒序前 10，横向滚动，点击直接播放。
+- 最近添加：`addedAtMs` 倒序前 10，横向滚动，点击直接播放；格子不整体裁圆角，避免下方文字被裁断。
 - 常听艺人：`artistStats` 前 10，圆形头像取该艺人最常听曲目（`topListenTrackForArtist`）的封面，
   点击进入既有 `openArtist`。
 - 曲库为空时聚合块整块不渲染，由空库引导占据首屏；派生列表以 `remember` 缓存，组合期不做遍历。
+- 列表与网格共用同一个懒网格与同一份滚动状态，切换排列只改列数，不跳回顶部。
 
 ### 可用性补齐
 
@@ -86,7 +87,7 @@
 
 - 体块对比：聚合区用 `FollowRadius.extraLarge` 卡片与 `surfaceContainerLow/High` 分层，
   列表行保持紧凑且行间距由 8dp 收到 6dp。
-- 当前播放行：底色由 `secondaryContainer` 改为 `primaryContainer`，行内叠 2dp 进度线，
+- 当前播放行：底色由 `secondaryContainer` 改为 `primaryContainer`，已播放部分用强调色填充行背景，
   封面由 52dp 增至 56dp，右侧时长让位给 `PlayingBars`。
 - 大字标度：`LibraryHeader` 的曲目数与累计时长用 `FollowTypeEmphasized.headlineSmall`，
   次信息用 `labelMedium`；首页此前未使用 display/headline 档，此为 M3E 的主要辨识特征。
@@ -99,7 +100,7 @@
   不叠加其他转场，避免整屏重排。
 - 面板与引导的展开沿用 `animateContentSize`；所有动画只用 `FollowMotion` 既有弹簧与时长，
   不新增缓动曲线。
-- 聚合块位于 `LazyColumn`/`LazyVerticalGrid` 的首项，随列表滚出视野，不常驻绘制。
+- 聚合块位于懒网格的首项，随列表滚出视野，不常驻绘制；渐层是固定绘制层，透明度只在绘制阶段读。
 
 ### 数据结构与接口
 

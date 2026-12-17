@@ -1,6 +1,7 @@
 package dev.follow.music.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,14 +26,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -77,11 +76,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -111,7 +114,6 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlayingUi
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
-import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
@@ -156,82 +158,123 @@ fun LibraryScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        FollowTopBar(
-            title = "Follow",
-            state = topBar,
-            actions = {
-                when (page) {
-                    LibraryPage.Tracks -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) query = ""
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = if (searchOpen) "关闭搜索" else "搜索曲库",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = { state.openImportSheet() }) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddLink,
-                                contentDescription = "导入音乐",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { state.openPlaylistEditor() }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
-                        }
-                        PlaylistsMoreMenu(
-                            hasPlaylists = state.playlists().isNotEmpty(),
-                            onImport = { state.pickSharedPlaylist() },
-                            onExport = { state.openPlaylistExport() },
-                        )
-                    }
-                }
-            },
+    // 渐层铺在整页背后：顶栏展开态用透明底把它透上来，从页首一路淡下，顶栏下沿不留硬边。
+    val surface = MaterialTheme.colorScheme.surface
+    val dark = currentIsDarkTheme
+    val fluid = rememberFluidColors(LocalArtworkPalette.current)
+    val wash = remember(fluid.lead, surface, dark) {
+        Brush.verticalGradient(
+            0f to fluid.lead.copy(alpha = 0f),
+            HomeWashPeakStop to fluid.lead.copy(alpha = if (dark) 0.30f else 0.20f),
+            1f to surface.copy(alpha = 0f),
         )
+    }
+    val hasTracks = remember(state.library.tracks) {
+        state.library.tracks.any { !it.pendingSource }
+    }
+    val washVisible = when (page) {
+        LibraryPage.Tracks -> query.isBlank() && hasTracks
+        LibraryPage.Playlists -> state.playlists().isNotEmpty()
+    }
+    val washAlpha by animateFloatAsState(
+        targetValue = if (washVisible) 1f else 0f,
+        label = "home-wash",
+    )
 
-        AnimatedVisibility(
-            visible = page == LibraryPage.Tracks && searchOpen,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            LibrarySearchField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
-        }
-
-        LibraryPageChips(
-            current = page,
-            onSelect = { target -> state.selectLibraryPage(target) },
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
-
-        HorizontalPager(
-            state = pagerState,
+    Box(modifier = modifier.fillMaxSize()) {
+        // 渐层放在整页最底层，透明度只改绘制层；横向遮罩让两侧淡出，宽屏不出现竖直硬边。
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-        ) { index ->
-            when (LibraryPage.entries[index]) {
-                LibraryPage.Tracks -> TracksPage(
-                    state = state,
-                    playing = state.playingUi,
-                    topBar = topBar,
-                    gridMode = state.libraryGrid,
-                    query = query,
-                )
+                .height(HomeWashHeight)
+                .graphicsLayer {
+                    alpha = washAlpha
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawBehind {
+                    drawRect(brush = wash)
+                    drawRect(brush = WashEdgeMask, blendMode = BlendMode.DstIn)
+                },
+        )
 
-                LibraryPage.Playlists -> PlaylistsPage(state = state)
+        Column(modifier = Modifier.fillMaxSize()) {
+            FollowTopBar(
+                title = "Follow",
+                state = topBar,
+                overAmbient = true,
+                actions = {
+                    when (page) {
+                        LibraryPage.Tracks -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) query = ""
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = if (searchOpen) "关闭搜索" else "搜索曲库",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { state.openImportSheet() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddLink,
+                                    contentDescription = "导入音乐",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { state.openPlaylistEditor() }) {
+                                Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                            }
+                            PlaylistsMoreMenu(
+                                hasPlaylists = state.playlists().isNotEmpty(),
+                                onImport = { state.pickSharedPlaylist() },
+                                onExport = { state.openPlaylistExport() },
+                            )
+                        }
+                    }
+                },
+            )
+
+            AnimatedVisibility(
+                visible = page == LibraryPage.Tracks && searchOpen,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                LibrarySearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                )
+            }
+
+            LibraryPageChips(
+                current = page,
+                onSelect = { target -> state.selectLibraryPage(target) },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) { index ->
+                when (LibraryPage.entries[index]) {
+                    LibraryPage.Tracks -> TracksPage(
+                        state = state,
+                        playing = state.playingUi,
+                        topBar = topBar,
+                        gridMode = state.libraryGrid,
+                        query = query,
+                    )
+
+                    LibraryPage.Playlists -> PlaylistsPage(state = state)
+                }
             }
         }
     }
@@ -345,146 +388,83 @@ private fun TracksPage(
             )
         }
 
-        // 头部渐层随内容滚走，这里把它铺在列表后面：髡列表的横向留白不影响它铺满全宽。
-        val surface = MaterialTheme.colorScheme.surface
-        val dark = currentIsDarkTheme
-        val fluid = rememberFluidColors(LocalArtworkPalette.current)
-        val wash = remember(fluid.lead, surface, dark) {
-            Brush.verticalGradient(
-                listOf(
-                    fluid.lead.copy(alpha = if (dark) 0.34f else 0.22f),
-                    surface.copy(alpha = 0f),
-                ),
-            )
-        }
-
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (tracks.isNotEmpty() && !searching) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(HomeWashHeight)
-                        .background(wash),
-                )
-            }
-
-            if (gridMode) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = window.libraryTileMinSize),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(topBar.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 4.dp,
-                        bottom = LocalBottomBarsInset.current + 24.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (tracks.isEmpty()) {
-                        item(key = "guide", span = { GridItemSpan(maxLineSpan) }) {
-                            EmptyLibraryGuide(state = state)
-                        }
-                    } else {
-                        if (!searching) {
-                            item(key = "home", span = { GridItemSpan(maxLineSpan) }) {
-                                HomeHeader(
-                                    state = state,
-                                    tracks = tracks,
-                                    playEntrance = !homeEntered,
-                                    onEntranceEnd = { homeEntered = true },
-                                )
-                            }
-                        }
-
-                        item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-                            LibraryHeader(
-                                count = visibleTracks.size,
-                                totalDurationMs = visibleDurationMs,
-                                sort = sort,
-                                onSort = { state.selectLibrarySort(it) },
-                                grid = gridMode,
-                                onToggleGrid = { state.toggleLibraryGrid() },
-                                onPlayAll = { state.playAll() },
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                        }
-
-                        if (visibleTracks.isEmpty()) {
-                            item(key = "no-match", span = { GridItemSpan(maxLineSpan) }) {
-                                NoMatchHint()
-                            }
-                        } else {
-                            items(visibleTracks, key = { it.id }) { track ->
-                                LibraryGridCell(
-                                    track = track,
-                                    playing = playing,
-                                    selectionMode = selectionMode,
-                                    selected = track.id in selectedIds,
-                                    actions = actions,
-                                    onToggleSelect = { toggleSelection(track) },
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        }
-                    }
+        // 列表与网格共用同一个懒网格：切换排列方式只改列数，滚动位置不丢，不会跳回顶部。
+        // 列表模式只有一列，条目仍然占满整行。
+        val gridState = rememberLazyGridState()
+        LazyVerticalGrid(
+            columns = if (gridMode) {
+                GridCells.Adaptive(minSize = window.libraryTileMinSize)
+            } else {
+                GridCells.Fixed(1)
+            },
+            state = gridState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBar.nestedScrollConnection),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 4.dp,
+                bottom = LocalBottomBarsInset.current + 24.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (gridMode) 10.dp else 6.dp),
+        ) {
+            if (tracks.isEmpty()) {
+                item(key = "guide", span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyLibraryGuide(state = state)
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(topBar.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 4.dp,
-                        bottom = LocalBottomBarsInset.current + 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (tracks.isEmpty()) {
-                        item(key = "guide") { EmptyLibraryGuide(state = state) }
-                    } else {
-                        if (!searching) {
-                            item(key = "home") {
-                                HomeHeader(
-                                    state = state,
-                                    tracks = tracks,
-                                    playEntrance = !homeEntered,
-                                    onEntranceEnd = { homeEntered = true },
-                                )
-                            }
-                        }
+                if (!searching) {
+                    item(key = "home", span = { GridItemSpan(maxLineSpan) }) {
+                        HomeHeader(
+                            state = state,
+                            tracks = tracks,
+                            playEntrance = !homeEntered,
+                            onEntranceEnd = { homeEntered = true },
+                        )
+                    }
+                }
 
-                        item(key = "header") {
-                            LibraryHeader(
-                                count = visibleTracks.size,
-                                totalDurationMs = visibleDurationMs,
-                                sort = sort,
-                                onSort = { state.selectLibrarySort(it) },
-                                grid = gridMode,
-                                onToggleGrid = { state.toggleLibraryGrid() },
-                                onPlayAll = { state.playAll() },
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                    LibraryHeader(
+                        count = visibleTracks.size,
+                        totalDurationMs = visibleDurationMs,
+                        sort = sort,
+                        onSort = { state.selectLibrarySort(it) },
+                        grid = gridMode,
+                        onToggleGrid = { state.toggleLibraryGrid() },
+                        onPlayAll = { state.playAll() },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
+                if (visibleTracks.isEmpty()) {
+                    item(key = "no-match", span = { GridItemSpan(maxLineSpan) }) {
+                        NoMatchHint()
+                    }
+                } else {
+                    items(visibleTracks, key = { it.id }) { track ->
+                        if (gridMode) {
+                            LibraryGridCell(
+                                track = track,
+                                playing = playing,
+                                selectionMode = selectionMode,
+                                selected = track.id in selectedIds,
+                                actions = actions,
+                                onToggleSelect = { toggleSelection(track) },
+                                modifier = Modifier.animateItem(),
                             )
-                        }
-
-                        if (visibleTracks.isEmpty()) {
-                            item(key = "no-match") { NoMatchHint() }
                         } else {
-                            items(visibleTracks, key = { it.id }) { track ->
-                                TrackRow(
-                                    track = track,
-                                    playing = playing,
-                                    selectionMode = selectionMode,
-                                    selected = track.id in selectedIds,
-                                    actions = actions,
-                                    onToggleSelect = { toggleSelection(track) },
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
+                            TrackRow(
+                                track = track,
+                                playing = playing,
+                                selectionMode = selectionMode,
+                                selected = track.id in selectedIds,
+                                actions = actions,
+                                onToggleSelect = { toggleSelection(track) },
+                                modifier = Modifier.animateItem(),
+                            )
                         }
                     }
                 }
@@ -854,6 +834,14 @@ private fun TrackRow(
             ),
     ) {
         Box {
+            // 进度底色铺在内容背后：已播放部分从左往右填一层强调色，随后由外层 Surface 裁圆角。
+            if (active) {
+                PlaybackFill(
+                    durationMs = track.durationMs,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+
             Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -979,52 +967,36 @@ private fun TrackRow(
                     }
                 }
             }
-
-            // 进度线压在行底部：只在当前播放行出现，订阅点收在这一小组合里。
-            if (active) {
-                PlaybackLine(
-                    durationMs = track.durationMs,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.align(Alignment.BottomStart),
-                )
-            }
         }
     }
 }
 
+// 当前播放行的进度底色单独成组，逐帧刷新不带着整行重组
+// agents see: .agents/memories/codes/ui-HomeHeader.md#聚合块的入场与高度约束
 /**
- * 当前播放行底部的细进度线。
+ * 当前播放行的进度底色：已播放部分从左往右铺一层强调色。
  *
  * 进度订阅只在这一小组合里，逐次进度刷新不会让整行重组。
  */
 @Composable
-private fun PlaybackLine(
+private fun PlaybackFill(
     durationMs: Long,
-    color: Color,
     modifier: Modifier = Modifier,
 ) {
     val visible = LocalTabContentVisible.current
     val fraction = rememberPlaybackFraction(durationMs = durationMs, enabled = { visible })
+    val color = MaterialTheme.colorScheme.primary.copy(alpha = PlaybackFillAlpha)
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, bottom = 5.dp)
-            .height(2.dp)
-            .clip(CapsuleShape)
-            .background(color.copy(alpha = 0.22f)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction)
-                .fillMaxHeight()
-                .background(color),
-        )
-    }
+        modifier = modifier.drawBehind {
+            if (fraction > 0f) {
+                drawRect(color = color, size = Size(size.width * fraction, size.height))
+            }
+        },
+    )
 }
+
+/** 进度底色的不透明度：能看出已播放的段落，又不压住行内文字。 */
+private const val PlaybackFillAlpha = 0.22f
 
 /**
  * 正在播放的律动条。
@@ -1199,5 +1171,19 @@ private fun NoMatchHint() {
     )
 }
 
-/** 头部渐层的高度：向下淡出到 surface，超过这个高度不再有可见颜色。 */
-private val HomeWashHeight = 260.dp
+/** 头部渐层的高度：从页首淡入再淡出到 surface，覆盖顶栏、徽章与整块聚合头部。 */
+private val HomeWashHeight = 560.dp
+
+/** 渐层峰值所在位置：上沿先淡入，页首不留色块边界。 */
+private const val HomeWashPeakStop = 0.28f
+
+/** 渐层两侧的横向淡出比例：宽屏上分区被限宽居中，两侧淡到透明才不出现竖直硬边。 */
+private const val HomeWashEdgeFade = 0.08f
+
+/** 渐层两侧的淡出遮罩，配合 DstIn 只作用于渐层自身。 */
+private val WashEdgeMask = Brush.horizontalGradient(
+    0f to Color.Transparent,
+    HomeWashEdgeFade to Color.Black,
+    1f - HomeWashEdgeFade to Color.Black,
+    1f to Color.Transparent,
+)
