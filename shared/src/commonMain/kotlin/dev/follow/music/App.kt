@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -96,6 +97,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -167,6 +171,7 @@ import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
 import dev.follow.music.ui.trends.TrendsScreen
 import dev.follow.music.platform.FloatingLyricsHost
+import dev.follow.music.ui.theme.AmbientBackdrop
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.EmphasizedEasing
@@ -187,6 +192,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -1454,12 +1461,49 @@ private fun MainShell(
         LocalBottomBarsInset provides barsHeight,
         LocalTabContentVisible provides (state.screen !is Screen.Player && state.detailStack.isEmpty()),
     ) {
+        // 滚动期间暂停环境色场的相位推进：把滚动帧的预算让给内容，停手一小段后再恢复漂移。
+        // 滚动信号走容量为 1 的合并流，不在滚动帧上写 Compose 状态，免得宿主逐帧重组。
+        val scrollActive = remember { mutableStateOf(false) }
+        val scrollSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+        LaunchedEffect(Unit) {
+            scrollSignals.collectLatest {
+                scrollActive.value = true
+                delay(AmbientScrollIdleMs)
+                scrollActive.value = false
+            }
+        }
+        val scrollWatcher = remember {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (available.y != 0f || available.x != 0f) scrollSignals.tryEmit(Unit)
+                    return Offset.Zero
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+                .background(MaterialTheme.colorScheme.surface)
+                .nestedScroll(scrollWatcher),
             contentAlignment = Alignment.TopCenter,
         ) {
+            // 全局环境色场：四个分区共用同一层，切分区不重放；播放页、下级页面与
+            // 详情页有自己的整屏内容或背景，此时停掉 80ms 的相位推进，不在后台空转。
+            AmbientBackdrop(
+                paused = {
+                    scrollActive.value ||
+                        state.detailStack.isNotEmpty() ||
+                        (state.screen != Screen.Library &&
+                            state.screen != Screen.Trends &&
+                            state.screen != Screen.Stats &&
+                            state.screen != Screen.Settings)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(AmbientHeightFraction),
+            )
+
             // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
             // 反过来写时最小约束已被撑满，宽度收不回来。
             Box(
@@ -1683,6 +1727,12 @@ private fun lyricSwapSizeTransform(): SizeTransform {
     val size = spring<IntSize>(dampingRatio = 0.9f, stiffness = 420f)
     return SizeTransform(clip = false, sizeAnimationSpec = { _, _ -> size })
 }
+
+/** 全局环境色场占屏高的比例：画面上部一段，往下淡出到 surface。 */
+private const val AmbientHeightFraction = 0.62f
+
+/** 滚动停手后多久恢复色场漂移；太短会在惯性滑动收尾时反复启停，太长则恢复得迟钝。 */
+private const val AmbientScrollIdleMs = 260L
 
 /** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
 private val NavBarOnlyHeight: Dp = 82.dp

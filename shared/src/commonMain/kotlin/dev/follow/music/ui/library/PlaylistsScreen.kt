@@ -68,6 +68,7 @@ import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.InfoCard
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.MediaActionSheet
 import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.MetricCell
@@ -116,11 +117,13 @@ fun PlaylistsPage(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .topEdgeFade(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 4.dp,
+            top = 16.dp,
             bottom = LocalBottomBarsInset.current + 24.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -1,7 +1,6 @@
 package dev.follow.music.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -102,6 +101,7 @@ import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.rememberPlaybackFraction
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.TagBadge
@@ -110,7 +110,6 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlayingUi
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
-import dev.follow.music.ui.theme.AmbientBackdrop
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
@@ -152,36 +151,11 @@ fun LibraryScreen(
         }
     }
 
-    // 环境色场铺在整页背后：顶栏展开态用透明底把它透上来，色场从页首一路淡下。
-    val hasTracks = remember(state.library.tracks) {
-        state.library.tracks.any { !it.pendingSource }
-    }
-    val washVisible = when (page) {
-        LibraryPage.Tracks -> query.isBlank() && hasTracks
-        LibraryPage.Playlists -> state.playlists().isNotEmpty()
-    }
-    val washAlpha by animateFloatAsState(
-        targetValue = if (washVisible) 1f else 0f,
-        label = "home-wash",
-    )
-    // 分区不可见（播放页盖住或切到别的分区）时停掉色场推进，不在后台空转。
-    val tabVisible = LocalTabContentVisible.current
-
     Box(modifier = modifier.fillMaxSize()) {
-        // 色场放在整页最底层，透明度只在绘制阶段读取；上下沿与两侧的淡出由它自己收边。
-        AmbientBackdrop(
-            paused = { !tabVisible || !washVisible },
-            alpha = { washAlpha },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(HomeWashHeight),
-        )
-
         Column(modifier = Modifier.fillMaxSize()) {
             FollowTopBar(
                 title = "Follow",
                 state = topBar,
-                overAmbient = true,
                 actions = {
                     when (page) {
                         LibraryPage.Tracks -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -380,11 +354,12 @@ private fun TracksPage(
             state = gridState,
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
+                .nestedScroll(topBar.nestedScrollConnection)
+                .topEdgeFade(),
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 4.dp,
+                top = 16.dp,
                 bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1150,6 +1125,3 @@ private fun NoMatchHint() {
             .padding(horizontal = 24.dp, vertical = 40.dp),
     )
 }
-
-/** 环境色场的高度：覆盖顶栏、徽章与整块聚合头部，再往下淡出。 */
-private val HomeWashHeight = 560.dp

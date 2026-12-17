@@ -78,6 +78,7 @@ import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionActions
 import dev.follow.music.ui.components.ListSectionButton
@@ -149,11 +150,12 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
+                .nestedScroll(topBar.nestedScrollConnection)
+                .topEdgeFade(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 12.dp,
+                top = 16.dp,
                 bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),

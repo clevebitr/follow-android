@@ -53,8 +53,8 @@ fun rememberFollowTopBarState(): FollowTopBarState {
  * 副标题不放在顶栏里：折叠后两行文字挤在 64dp 的高度里很难看，
  * 因此由各页面作为列表首项呈现，随内容一起滚走。
  *
- * 页面背后有渐层时传 `overAmbient = true`：展开态用透明底让渐层透上来，
- * 折叠后仍换成不透明的 surface，滚动的内容不会从标题下面穿出来。
+ * 底色恒为透明，让整窗底层的环境色场透上来：分区页的内容不铺到顶栏下面，
+ * 顶栏只在色场之上呈现标题与动作，折叠与否都不需要不透明底。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,7 +64,6 @@ fun FollowTopBar(
     modifier: Modifier = Modifier,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
-    overAmbient: Boolean = false,
 ) {
     LargeTopAppBar(
         title = {
@@ -80,8 +79,8 @@ fun FollowTopBar(
         // 状态栏高度由外层 Scaffold 统一让开，这里再加一次会多出一条空白。
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = if (overAmbient) Color.Transparent else MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
             actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,

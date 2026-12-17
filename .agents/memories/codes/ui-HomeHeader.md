@@ -16,17 +16,10 @@
 
 # 渐层头图与切换页面的状态
 
-- 环境色场复用播放页的流体背景（`ui/theme/Backdrop.kt` 的 `AmbientBackdrop`），
-  是 `LibraryScreen` 最底层一块固定高度（560dp）的绘制层，不是某个列表项：
-  放在列表项里会随内容滚走、还会被列表的横向 `contentPadding` 裁出硬边；
-  放在 `HorizontalPager` 内则会被分页容器裁掉，且只有曲目页有、歌单页没有。
-- 顶栏是不透明的 `surface`，色场若只在顶栏下方出现，顶栏下沿就是一道硬边。
-  `FollowTopBar` 的 `overAmbient = true` 让展开态背景透明、折叠后仍回到不透明
-  `surface`，色场才能从页首连续淡下来。
-- 色场上下沿与两侧靠 `DstIn` 遮罩淡出，遮罩与 `Offscreen` 合成策略等细节见
-  `ui-Theme.md#分区页复用流体色场`；`paused` 要带上 `LocalTabContentVisible`，
-  播放页盖住或切到别的分区时停掉 80ms 的相位推进。透明度动画值只在 `graphicsLayer`
-  里读，不在组合期读。
+- 环境色场是整窗级的（`App.kt` 根容器 + `AmbientBackdrop`），不再放在
+  `LibraryScreen` 里：分区页会被分页容器裁掉、宽度受限，且只有曲目页有。
+  顶栏恒透明、内容上沿的渐隐、滚动期间暂停等衔接约束见
+  `ui-Theme.md#整窗环境色场与滚动衔接`。
 - 曲目页的列表与网格共用同一个 `LazyVerticalGrid` 与同一份 `rememberLazyGridState`：
   切换排列只改列数（`Fixed(1)` / `Adaptive`），换成两个独立的懒容器时滚动位置会丢，
   表现就是切一下跳回顶部。

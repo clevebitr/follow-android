@@ -63,6 +63,7 @@ import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.core.TrackListening
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.LocalTabContentVisible
@@ -119,7 +120,8 @@ fun StatsWall(
             state = gridState,
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
+                .nestedScroll(topBar.nestedScrollConnection)
+                .topEdgeFade(),
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
