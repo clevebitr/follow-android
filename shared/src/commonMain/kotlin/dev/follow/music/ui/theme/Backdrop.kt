@@ -167,9 +167,10 @@ private fun BoxScope.FluidBackdrop(
 /**
  * 应用环境色场：铺在整窗底层的流体背景，高度由调用方给定。
  *
- * 与播放页的流体背景共用同一套色场、柔光与遮罩，区别只在收边：
- * 播放页铺满整屏、由遮罩自己收住；这里只在给定高度内出现，
- * 上下沿用 DstIn 遮罩淡出，接到页面上不出现矩形边界。宽度铺满整窗，无须两侧收边。
+ * 与播放页的流体背景共用同一套色场与柔光，区别在底色过渡与收边：
+ * 播放页的底色是「基底 -> surface -> 次色」两段，中段几处折点落在同一高度，
+ * 在只占上部一条的色场里会显出一道横向色带；这里改为整段单向过渡，
+ * 上沿满强度、下沿用 DstIn 遮罩单调淡出到透明。宽度铺满整窗，无须两侧收边。
  *
  * 性能上沿用流体档的全部约束：位置按 80ms 一跳推进、画刷在 drawWithCache 里预生成、
  * 成层后每跳只重画这一层。色场本身是柔和的渐变，按半分辨率绘制再放大两倍，
@@ -186,7 +187,7 @@ fun AmbientBackdrop(
     val surface = MaterialTheme.colorScheme.surface
     val dark = currentIsDarkTheme
     val field = rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused)
-    val scrim = remember(surface, dark) { fluidScrimBrush(surface, dark) }
+    val scrim = remember(surface, dark) { ambientScrimBrush(surface, dark) }
 
     Box(modifier = modifier) {
         Box(
@@ -197,30 +198,43 @@ fun AmbientBackdrop(
                     scaleX = 2f
                     scaleY = 2f
                     transformOrigin = TransformOrigin(0f, 0f)
-                    // 上下沿的 DstIn 遮罩只作用于这层色场，不牵连同层之外的界面。
+                    // 下沿的 DstIn 遮罩只作用于这层色场，不牵连同层之外的界面。
                     compositingStrategy = CompositingStrategy.Offscreen
                 }
                 .drawWithCache {
-                    val baseBrush = fluidBaseBrush(field.colors, surface, dark)
+                    val baseBrush = ambientBaseBrush(field.colors, dark)
                     val blobBrushes = fluidBlobBrushes(field.colors)
-                    val verticalMask = Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        AmbientPeakStop to Color.Black,
+                    val bottomMask = Brush.verticalGradient(
+                        0f to Color.Black,
                         1f to Color.Transparent,
                     )
                     onDrawWithContent {
                         drawContent()
                         drawFluidField(field = field, baseBrush = baseBrush, blobBrushes = blobBrushes)
                         drawRect(brush = scrim)
-                        drawRect(brush = verticalMask, blendMode = BlendMode.DstIn)
+                        drawRect(brush = bottomMask, blendMode = BlendMode.DstIn)
                     }
                 },
         )
     }
 }
 
-/** 环境色场峰值所在位置：画面上沿先淡入一段，状态栏与顶栏下沿都不留硬边。 */
-private const val AmbientPeakStop = 0.28f
+/**
+ * 环境色场的底色过渡：整段单向，不在中途落回 `surface`。
+ *
+ * 播放页那版底色在 45% 处经过一次 `surface`，遮罩也在同一位置换段：
+ * 整屏时看不出来，裁到画面上部一条后几处折点叠齐，会显出一道横向色带。
+ */
+private fun ambientBaseBrush(colors: FluidColors, dark: Boolean): Brush = Brush.verticalGradient(
+    0f to colors.base.copy(alpha = if (dark) 0.55f else 0.22f),
+    1f to colors.accent.copy(alpha = if (dark) 0.40f else 0.16f),
+)
+
+/** 环境色场的遮罩：整段线性加厚，不设中段折点。 */
+private fun ambientScrimBrush(surface: Color, dark: Boolean): Brush = Brush.verticalGradient(
+    0f to surface.copy(alpha = if (dark) 0.14f else 0.55f),
+    1f to surface.copy(alpha = if (dark) 0.75f else 0.90f),
+)
 
 /** 色场的底层竖向过渡；浅色档整体压淡，否则按深色观感调过的底色会发灰。 */
 private fun fluidBaseBrush(colors: FluidColors, surface: Color, dark: Boolean): Brush =
