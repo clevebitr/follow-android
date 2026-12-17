@@ -128,7 +128,7 @@ fun SettingsScreen(
     storage: StorageState,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(Unit) { state.refreshStorage() }
+    // 存储统计由根部在切到设置页时统一刷新（App 的 LaunchedEffect(state.screen)），这里不重复触发。
 
     val clipboard = LocalClipboardManager.current
     var confirmClearLibrary by remember { mutableStateOf(false) }

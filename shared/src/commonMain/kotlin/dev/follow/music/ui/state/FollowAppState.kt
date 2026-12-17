@@ -2640,33 +2640,43 @@ class FollowAppState(
     // ---------------------------------------------------------------- 设置
 
     fun refreshStorage() {
-        storage = storage.copy(
-            usages = StorageAdmin.usage(),
-            rootPath = StorageAdmin.rootPath(),
-            logPath = StorageAdmin.logPath(),
-        )
+        scope.launch {
+            // 目录遍历可能很慢，放到后台算完再回填界面。
+            val usages = withContext(Dispatchers.Default) { StorageAdmin.usage() }
+            storage = storage.copy(
+                usages = usages,
+                rootPath = StorageAdmin.rootPath(),
+                logPath = StorageAdmin.logPath(),
+            )
+        }
     }
 
     fun clearMediaCaches() {
-        val freed = StorageAdmin.clearMediaCaches()
-        // 磁盘上的目录缓存已删，内存里的歌手资料缓存也一并作废，下次重新拉。
-        artistProfileCache.clear()
-        artistProfile = ArtistProfileState()
-        refreshStorage()
-        storage = storage.copy(message = "已清理歌词、封面与音乐资料缓存，释放 ${formatBytes(freed)}")
-        AppLog.info("storage", "清理媒体缓存，释放 $freed 字节")
+        scope.launch {
+            val freed = withContext(Dispatchers.Default) { StorageAdmin.clearMediaCaches() }
+            // 磁盘上的目录缓存已删，内存里的歌手资料缓存也一并作废，下次重新拉。
+            artistProfileCache.clear()
+            artistProfile = ArtistProfileState()
+            refreshStorage()
+            storage = storage.copy(message = "已清理歌词、封面与音乐资料缓存，释放 ${formatBytes(freed)}")
+            AppLog.info("storage", "清理媒体缓存，释放 $freed 字节")
+        }
     }
 
     fun clearImageCache() {
-        val freed = StorageAdmin.clearImageCache()
-        refreshStorage()
-        storage = storage.copy(message = "已清理封面缓存，释放 ${formatBytes(freed)}")
+        scope.launch {
+            val freed = withContext(Dispatchers.Default) { StorageAdmin.clearImageCache() }
+            refreshStorage()
+            storage = storage.copy(message = "已清理封面缓存，释放 ${formatBytes(freed)}")
+        }
     }
 
     fun clearLogs() {
-        StorageAdmin.clearLogs()
-        refreshStorage()
-        storage = storage.copy(message = "日志已清空")
+        scope.launch {
+            withContext(Dispatchers.Default) { StorageAdmin.clearLogs() }
+            refreshStorage()
+            storage = storage.copy(message = "日志已清空")
+        }
     }
 
     fun readLog(): String = AppLog.read()
