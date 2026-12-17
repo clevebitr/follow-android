@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,8 @@ private class AndroidPlayerController(
     override val progress: StateFlow<PlaybackProgress> = mutableProgress.asStateFlow()
 
     private var controller: MediaController? = null
+    private var released = false
+    private var connectAttempt = 0
     private var ticker: Job? = null
     private var pendingQueue: List<PlayableTrack>? = null
     private var pendingIndex: Int = 0
@@ -75,18 +78,25 @@ private class AndroidPlayerController(
     }
 
     private fun connect() {
+        if (released || controller != null) return
         val token = SessionToken(context, ComponentName(context, FollowPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
 
         future.addListener(
             {
+                if (released) {
+                    runCatching { future.get() }.getOrNull()?.release()
+                    return@addListener
+                }
                 val mediaController = runCatching { future.get() }.getOrElse { error ->
-                    // 连不上后台服务时界面不会自己好起来，必须把原因写进状态里。
+                    // 连不上后台服务时界面不会自己好起来，必须把原因写进状态里，并隔一会儿再试。
                     mutableState.value = mutableState.value.copy(
                         error = "无法连接后台播放服务：${error.message ?: error::class.simpleName}",
                     )
+                    scheduleReconnect()
                     return@addListener
                 }
+                connectAttempt = 0
                 controller = mediaController
                 mutableState.value = mutableState.value.copy(error = null)
                 mediaController.addListener(listener)
@@ -101,6 +111,16 @@ private class AndroidPlayerController(
             },
             MoreExecutors.directExecutor(),
         )
+    }
+
+    /** 连接失败后隔一小段时间重试，次数有上限，避免无限重连。 */
+    private fun scheduleReconnect() {
+        if (released || connectAttempt >= MAX_CONNECT_RETRIES) return
+        connectAttempt += 1
+        scope.launch {
+            delay(RECONNECT_DELAY_MS)
+            connect()
+        }
     }
 
     private fun applyQueue(
@@ -233,7 +253,9 @@ private class AndroidPlayerController(
     }
 
     override fun release() {
+        released = true
         stopTicker()
+        scope.cancel()
         controller?.removeListener(listener)
         controller?.release()
         controller = null
@@ -337,5 +359,7 @@ private class AndroidPlayerController(
         const val POSITION_POLL_MS = 120L
         const val SEEK_SETTLE_TOLERANCE_MS = 800L
         const val SEEK_SETTLE_TIMEOUT_MS = 1_200L
+        const val MAX_CONNECT_RETRIES = 3
+        const val RECONNECT_DELAY_MS = 1_000L
     }
 }
