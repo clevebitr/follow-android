@@ -36,21 +36,27 @@ enum class MusicChart(val remoteId: Long, val title: String) {
 fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? =
     matchLocalTrack(tracks, entry.title, entry.artist)
 
-/** 按标题与艺人匹配本地曲库；榜单条目与远程目录歌曲共用这条规则。 */
+/**
+ * 按标题与艺人匹配本地曲库；榜单条目、远程目录歌曲与趋势页共用这条规则。
+ *
+ * 占位曲目没有音频源，不参与匹配：榜单与目录条目点下去要能直接播放。
+ */
 fun matchLocalTrack(tracks: List<Track>, rawTitle: String, rawArtist: String): Track? {
     if (tracks.isEmpty()) return null
 
     val title = normalizeChartText(rawTitle)
     if (title.isEmpty()) return null
     val artist = normalizeChartText(rawArtist)
+    val candidates = tracks.filterNot { it.pendingSource }
+    if (candidates.isEmpty()) return null
 
-    val exact = tracks.firstOrNull { track ->
+    val exact = candidates.firstOrNull { track ->
         normalizeChartText(track.title) == title &&
             (artist.isEmpty() || track.artists.any { name -> nameMatches(name, artist) })
     }
     if (exact != null) return exact
 
-    return tracks.firstOrNull { track ->
+    return candidates.firstOrNull { track ->
         val localTitle = normalizeChartText(track.title)
         localTitle.isNotEmpty() && (localTitle.contains(title) || title.contains(localTitle))
     }
