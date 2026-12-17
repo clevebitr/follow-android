@@ -10,6 +10,168 @@ import androidx.compose.ui.unit.Density
 import dev.follow.music.core.LyricLine
 import kotlin.math.max
 
+/** 单行歌词的排版结果与关键纵向位置，供完整布局与胶囊预览共用。 */
+internal class LyricRowParts(
+    val layout: TextLayoutResult,
+    val translation: TextLayoutResult?,
+    val speakerLayout: TextLayoutResult?,
+    val textTopPx: Float,
+    val contentHeightPx: Float,
+    val backingLayout: TextLayoutResult?,
+    val backingLeftPx: Float,
+    val backingOpenHeightPx: Float,
+)
+
+/** 主歌词的文本样式：字重与对齐随行状态变化，字号与行高恒定。 */
+internal fun lyricBaseStyle(style: LyricStyle, weight: FontWeight, textAlign: TextAlign) = TextStyle(
+    fontFamily = style.fontFamily,
+    fontSize = style.fontSize,
+    lineHeight = style.lineHeight,
+    fontWeight = weight,
+    textAlign = textAlign,
+)
+
+/** 和声/对唱副行的文本样式。 */
+internal fun lyricBackingStyle(style: LyricStyle) = TextStyle(
+    fontFamily = style.fontFamily,
+    fontSize = style.backingFontSize,
+    lineHeight = style.backingLineHeight,
+    fontWeight = style.inactiveWeight,
+    textAlign = TextAlign.End,
+)
+
+/** 右对齐行必须把布宽约束死，否则文本布局宽度只包内容，TextAlign.End 看不出效果。 */
+internal fun lyricLineConstraints(widthPx: Int, alignRight: Boolean): Constraints {
+    val width = widthPx.coerceAtLeast(1)
+    return if (alignRight) {
+        Constraints(minWidth = width, maxWidth = width)
+    } else {
+        Constraints(maxWidth = width)
+    }
+}
+
+/**
+ * 单行歌词测量器：完整歌词布局与胶囊预览都通过它测量当前行，
+ * 保证折行宽度、字重回退、标签与副行间距只有一套口径。
+ */
+// 视口与胶囊预览共用单行排版口径，禁止按缩放字号重排
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
+internal class LyricRowMeasurer(
+    private val measurer: TextMeasurer,
+    private val style: LyricStyle,
+    private val widthPx: Int,
+    density: Density,
+    weights: Pair<FontWeight, FontWeight> = style.inactiveWeight to style.activeWeight,
+) {
+    val gapPx = with(density) { style.lineGap.toPx() }
+    val lineHeightPx = with(density) { style.lineHeight.toPx() }
+    val translationGapPx = with(density) { style.translationGap.toPx() }
+    val backingGapPx = with(density) { style.backingGap.toPx() }
+    val speakerGapPx = with(density) { style.speakerGap.toPx() }
+    val backingLeftPx = widthPx * style.backingIndentFraction
+
+    private val translationStyle = TextStyle(
+        fontFamily = style.fontFamily,
+        fontSize = style.translationFontSize,
+        lineHeight = style.translationLineHeight,
+        fontWeight = FontWeight.Normal,
+    )
+    private val baseStartStyle = lyricBaseStyle(style, weights.first, TextAlign.Start)
+    private val baseEndStyle = lyricBaseStyle(style, weights.first, TextAlign.End)
+    private val translationStart = translationStyle.copy(textAlign = TextAlign.Start)
+    private val translationEnd = translationStyle.copy(textAlign = TextAlign.End)
+    private val backingStyle = lyricBackingStyle(style)
+    private val speakerStyle = TextStyle(
+        fontFamily = style.fontFamily,
+        fontSize = style.speakerFontSize,
+        lineHeight = style.speakerLineHeight,
+        fontWeight = FontWeight.Medium,
+        textAlign = TextAlign.Start,
+    )
+    private val backingMaxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1)
+    private val backingConstraints = Constraints(
+        minWidth = backingMaxWidth,
+        maxWidth = backingMaxWidth,
+    )
+
+    fun measureRow(
+        line: LyricLine,
+        backingLine: LyricLine?,
+        alignRight: Boolean,
+    ): LyricRowParts {
+        val constraints = lyricLineConstraints(widthPx, alignRight)
+        val layout = measurer.measure(
+            text = line.text,
+            style = if (alignRight) baseEndStyle else baseStartStyle,
+            constraints = constraints,
+        )
+        val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
+            measurer.measure(
+                text = text,
+                style = if (alignRight) translationEnd else translationStart,
+                constraints = constraints,
+            )
+        }
+        val speakerLayout = line.speaker
+            ?.takeIf { line.speakerMarked }
+            ?.let { speaker ->
+                measurer.measure(
+                    text = speaker,
+                    style = speakerStyle,
+                    constraints = Constraints(),
+                )
+            }
+        val textTopPx = if (speakerLayout != null) {
+            speakerLayout.size.height.toFloat() + speakerGapPx
+        } else {
+            0f
+        }
+        var contentHeight = textTopPx + layout.size.height.toFloat()
+        if (translation != null) {
+            contentHeight += translationGapPx + translation.size.height
+        }
+        val backingLayout = backingLine?.let { backing ->
+            measurer.measure(
+                text = backing.text,
+                style = backingStyle,
+                constraints = backingConstraints,
+            )
+        }
+        val backingOpenHeight = if (backingLayout != null) {
+            backingGapPx + backingLayout.size.height.toFloat()
+        } else {
+            0f
+        }
+        return LyricRowParts(
+            layout = layout,
+            translation = translation,
+            speakerLayout = speakerLayout,
+            textTopPx = textTopPx,
+            contentHeightPx = contentHeight,
+            backingLayout = backingLayout,
+            backingLeftPx = backingLeftPx,
+            backingOpenHeightPx = backingOpenHeight,
+        )
+    }
+
+    fun measureActiveVariant(
+        line: LyricLine,
+        baseLayout: TextLayoutResult,
+        alignRight: Boolean,
+    ): TextLayoutResult? {
+        val bold = measurer.measure(
+            text = line.text,
+            style = lyricBaseStyle(
+                style = style,
+                weight = style.activeWeight,
+                textAlign = if (alignRight) TextAlign.End else TextAlign.Start,
+            ),
+            constraints = lyricLineConstraints(widthPx, alignRight),
+        )
+        return bold.takeIf { it.lineCount == baseLayout.lineCount }
+    }
+}
+
 /**
  * 歌词的静态排版结果。
  *
@@ -119,12 +281,12 @@ class LyricLayout private constructor(
 
         val bold = measurer.measure(
             text = line.text,
-            style = baseStyle(
+            style = lyricBaseStyle(
                 style = style,
                 weight = style.activeWeight,
                 textAlign = if (row.alignRight) TextAlign.End else TextAlign.Start,
             ),
-            constraints = lineConstraints(widthPx, row.alignRight),
+            constraints = lyricLineConstraints(widthPx, row.alignRight),
         )
 
         return bold.takeIf { it.lineCount == spec.lineCount }
@@ -140,33 +302,6 @@ class LyricLayout private constructor(
     }
 
     companion object {
-        /** 主歌词的文本样式：字重与对齐随行状态变化，字号与行高恒定。 */
-        private fun baseStyle(style: LyricStyle, weight: FontWeight, textAlign: TextAlign) = TextStyle(
-            fontFamily = style.fontFamily,
-            fontSize = style.fontSize,
-            lineHeight = style.lineHeight,
-            fontWeight = weight,
-            textAlign = textAlign,
-        )
-
-        private fun backingStyle(style: LyricStyle) = TextStyle(
-            fontFamily = style.fontFamily,
-            fontSize = style.backingFontSize,
-            lineHeight = style.backingLineHeight,
-            fontWeight = style.inactiveWeight,
-            textAlign = TextAlign.End,
-        )
-
-        /** 右对齐行必须把布宽约束死，否则文本布局宽度只包内容，TextAlign.End 看不出效果。 */
-        private fun lineConstraints(widthPx: Int, alignRight: Boolean): Constraints {
-            val width = widthPx.coerceAtLeast(1)
-            return if (alignRight) {
-                Constraints(minWidth = width, maxWidth = width)
-            } else {
-                Constraints(maxWidth = width)
-            }
-        }
-
         fun measure(
             measurer: TextMeasurer,
             lines: List<LyricLine>,
@@ -175,39 +310,8 @@ class LyricLayout private constructor(
             style: LyricStyle,
             weights: Pair<FontWeight, FontWeight> = style.inactiveWeight to style.activeWeight,
         ): LyricLayout {
-            val translationStyle = TextStyle(
-                fontFamily = style.fontFamily,
-                fontSize = style.translationFontSize,
-                lineHeight = style.translationLineHeight,
-                fontWeight = FontWeight.Normal,
-            )
-            val baseStartStyle = baseStyle(style, weights.first, TextAlign.Start)
-            val baseEndStyle = baseStyle(style, weights.first, TextAlign.End)
-            val translationStart = translationStyle.copy(textAlign = TextAlign.Start)
-            val translationEnd = translationStyle.copy(textAlign = TextAlign.End)
-            val backingStyle = backingStyle(style)
-            val speakerStyle = TextStyle(
-                fontFamily = style.fontFamily,
-                fontSize = style.speakerFontSize,
-                lineHeight = style.speakerLineHeight,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Start,
-            )
+            val kit = LyricRowMeasurer(measurer, style, widthPx, density, weights)
             val rightAlignedSpeakers = duetRightAlignedSpeakers(lines)
-
-            // 对唱歌手小标签占行高并将主行下移
-            // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#对唱歌手小标签
-            val gapPx = with(density) { style.lineGap.toPx() }
-            val translationGapPx = with(density) { style.translationGap.toPx() }
-            val lineHeightPx = with(density) { style.lineHeight.toPx() }
-            val backingGapPx = with(density) { style.backingGap.toPx() }
-            val speakerGapPx = with(density) { style.speakerGap.toPx() }
-            val backingLeftPx = widthPx * style.backingIndentFraction
-            val backingMaxWidth = (widthPx - backingLeftPx).toInt().coerceAtLeast(1)
-            val backingConstraints = Constraints(
-                minWidth = backingMaxWidth,
-                maxWidth = backingMaxWidth,
-            )
 
             val entries = groupLyricEntries(lines)
             val spans = entries.map { (mainIndex, backingIndex) ->
@@ -242,12 +346,12 @@ class LyricLayout private constructor(
                         backingLayout = null,
                         backingLeftPx = 0f,
                         backingOpenHeightPx = 0f,
-                        contentHeightPx = lineHeightPx,
+                        contentHeightPx = kit.lineHeightPx,
                         speakerLayout = null,
                         textTopPx = 0f,
                         alignRight = false,
                         heightPx = 0f,
-                        openHeightPx = lineHeightPx + gapPx,
+                        openHeightPx = kit.lineHeightPx + kit.gapPx,
                         topPx = cursor,
                         startMs = gap.startMs,
                         endMs = gap.endMs,
@@ -258,69 +362,33 @@ class LyricLayout private constructor(
                 val mainIndex = entry.first
                 val line = lines[mainIndex]
                 val alignRight = rightAlignedSpeakers.contains(line.speaker)
-                val constraints = lineConstraints(widthPx, alignRight)
-                val layout = measurer.measure(
-                    text = line.text,
-                    style = if (alignRight) baseEndStyle else baseStartStyle,
-                    constraints = constraints,
-                )
-                val translation = line.translation?.takeIf { it.isNotBlank() }?.let { text ->
-                    measurer.measure(
-                        text = text,
-                        style = if (alignRight) translationEnd else translationStart,
-                        constraints = constraints,
-                    )
-                }
-                val speakerLayout = line.speaker
-                    ?.takeIf { line.speakerMarked }
-                    ?.let { speaker ->
-                        measurer.measure(
-                            text = speaker,
-                            style = speakerStyle,
-                            constraints = Constraints(),
-                        )
-                    }
-                val textTopPx = if (speakerLayout != null) {
-                    speakerLayout.size.height.toFloat() + speakerGapPx
-                } else {
-                    0f
-                }
-                var contentHeight = textTopPx + layout.size.height.toFloat()
-                if (translation != null) {
-                    contentHeight += translationGapPx + translation.size.height
-                }
-
                 val backingIndex = entry.second
-                val backingLine = lines.getOrNull(backingIndex)
-                val backingLayout = backingLine?.let { backing ->
-                    measurer.measure(text = backing.text, style = backingStyle, constraints = backingConstraints)
-                }
-                val backingOpenHeight = if (backingLayout != null) {
-                    backingGapPx + backingLayout.size.height.toFloat()
-                } else {
-                    0f
-                }
+                val parts = kit.measureRow(
+                    line = line,
+                    backingLine = lines.getOrNull(backingIndex),
+                    alignRight = alignRight,
+                )
 
                 rows += RowSpec(
                     lineIndex = mainIndex,
                     gap = null,
-                    layout = layout,
-                    translation = translation,
+                    layout = parts.layout,
+                    translation = parts.translation,
                     backingLineIndex = backingIndex,
-                    backingLayout = backingLayout,
-                    backingLeftPx = backingLeftPx,
-                    backingOpenHeightPx = backingOpenHeight,
-                    contentHeightPx = contentHeight,
-                    speakerLayout = speakerLayout,
-                    textTopPx = textTopPx,
+                    backingLayout = parts.backingLayout,
+                    backingLeftPx = parts.backingLeftPx,
+                    backingOpenHeightPx = parts.backingOpenHeightPx,
+                    contentHeightPx = parts.contentHeightPx,
+                    speakerLayout = parts.speakerLayout,
+                    textTopPx = parts.textTopPx,
                     alignRight = alignRight,
-                    heightPx = contentHeight + gapPx,
-                    openHeightPx = contentHeight + gapPx,
+                    heightPx = parts.contentHeightPx + kit.gapPx,
+                    openHeightPx = parts.contentHeightPx + kit.gapPx,
                     topPx = cursor,
                     startMs = spans[entryIndex].startMs,
                     endMs = spans[entryIndex].endMs,
                 )
-                cursor += contentHeight + gapPx
+                cursor += parts.contentHeightPx + kit.gapPx
             }
 
             return LyricLayout(

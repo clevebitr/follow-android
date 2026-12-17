@@ -130,11 +130,11 @@ import dev.follow.music.ui.components.NoticeBar
 import dev.follow.music.ui.components.QueueList
 import dev.follow.music.ui.components.SheetQueueMaxRows
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
+import dev.follow.music.ui.lyrics.CapsuleLyricPeek
 import dev.follow.music.ui.lyrics.LyricStyle
+import dev.follow.music.ui.lyrics.LyricsMinScale
 import dev.follow.music.ui.lyrics.currentLyricMainLineIndex
-import dev.follow.music.ui.lyrics.duetRightAlignedSpeakers
 import dev.follow.music.ui.lyrics.rememberLyricFontFamily
-import dev.follow.music.ui.lyrics.rememberSmoothPosition
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.ImportMusicSheet
@@ -1521,6 +1521,7 @@ private fun MainShell(
                             },
                             lyricPeekActive = lyricPeekActive,
                             lyricPeekAmount = lyricPeekAmount,
+                            lyricPeekLanded = { state.screen !is Screen.Player },
                             capsuleElementReveal = capsuleElementReveal,
                             capsuleProgressReveal = capsuleProgressReveal,
                             onCapsuleBoundsChanged = onCapsuleBoundsChanged,
@@ -1649,6 +1650,7 @@ private fun MiniPlayer(
     capsuleProgressPaint: () -> Boolean,
     lyricPeekActive: Boolean,
     lyricPeekAmount: () -> Float,
+    lyricPeekLanded: () -> Boolean,
     capsuleElementReveal: () -> Float,
     capsuleProgressReveal: () -> Float,
     onCapsuleBoundsChanged: (Rect) -> Unit,
@@ -2035,6 +2037,7 @@ private fun MiniPlayer(
                     if (lyricPeekActive) {
                         CapsuleLyricPeek(
                             state = state,
+                            peekLanded = lyricPeekLanded,
                             amount = lyricPeekAmount,
                             onOpen = onOpen,
                             modifier = Modifier.fillMaxSize(),
@@ -2124,119 +2127,6 @@ private fun CapsuleProgressHost(
             paintEnabled = paintEnabled,
             modifier = modifier.clip(innerShape),
         )
-    }
-}
-
-/** 胶囊歌词预览的当前句：句号与左右对齐一起作为切换目标。 */
-private data class CapsuleLyricLine(val index: Int, val text: String, val alignRight: Boolean)
-
-// 胶囊歌词预览须与歌词页同步选行外推
-// agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
-/**
- * 收起后直接叠在现有胶囊上的歌词展示：隐藏正常控件与元素，只留当前句，
- * 1 秒后随正常胶囊元素交叉淡入淡出。触摸由这层接管，点按或上滑立刻重开播放页。
- *
- * 句子按播放位置实时计算并与歌词页共用同一套选行与外推口径；收起途中换句也能跟上，
- * 换句用短促的上下交叉淡变，空白行沿用上一句，避免胶囊在预览期间露出普通元素。
- * 水平几何按收起时歌词页缩小后的内容宽度与主/右声部对齐还原，交接瞬间文字不会横移。
- */
-@Composable
-private fun CapsuleLyricPeek(
-    state: FollowAppState,
-    amount: () -> Float,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val playback by state.playback.collectAsState()
-    val fontFamily = rememberLyricFontFamily()
-    val style = remember(fontFamily) { LyricStyle.Default.copy(fontFamily = fontFamily) }
-    val latestOnOpen = rememberUpdatedState(onOpen)
-    val window = LocalWindowSize.current
-    // 收起时歌词页按 LyricsMinScale 以屏幕中心缩放，内容宽度同步缩窄；
-    // 直接铺满胶囊或强制居中会让左右对齐的文字在交接帧跳位置。
-    val lyricViewportWidth = remember(window) {
-        val pageContentWidth = (window.contentMaxWidth - 48.dp).coerceAtLeast(0.dp)
-        minOf(pageContentWidth, window.playerMaxWidth) * LyricsMinScale
-    }
-    val track = state.displayedTrack(playback)
-    val offsetMs = track?.lyricOffsetMs ?: 0L
-    val lines = state.lyrics?.lines
-        ?.takeIf { state.lyricsTrackId == track?.id }
-        .orEmpty()
-    val rightAlignedSpeakers = remember(lines) { duetRightAlignedSpeakers(lines) }
-    val smoothPosition = rememberSmoothPosition(
-        position = { Playback.controller.progress.value.positionMs - offsetMs },
-        isPlaying = playback.isPlaying,
-        anchorKey = track?.id to offsetMs,
-    )
-    val shownLine by remember(lines, rightAlignedSpeakers) {
-        derivedStateOf {
-            val index = currentLyricMainLineIndex(lines, smoothPosition.value)
-            var display = index
-            while (display > 0 && lines.getOrNull(display)?.text.isNullOrBlank()) display--
-            val line = lines.getOrNull(display)
-            CapsuleLyricLine(
-                index = display,
-                text = line?.text?.trim().orEmpty(),
-                alignRight = rightAlignedSpeakers.contains(line?.speaker),
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                var opened = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    change.consume()
-                    if (!change.pressed) {
-                        if (!opened) latestOnOpen.value()
-                        break
-                    }
-                    val travel = change.position - down.position
-                    if (!opened && travel.y < 0f && abs(travel.y) > abs(travel.x) &&
-                        travel.getDistance() > viewConfiguration.touchSlop
-                    ) {
-                        opened = true
-                        latestOnOpen.value()
-                    }
-                }
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        AnimatedContent(
-            targetState = shownLine,
-            transitionSpec = {
-                // 与长按进度气泡共用同一套换句：按时间方向做弹簧滑动加淡变。
-                lyricSwapTransition(targetState.index >= initialState.index)
-                    .using(lyricSwapSizeTransform())
-            },
-            modifier = Modifier
-                .width(lyricViewportWidth)
-                .graphicsLayer { alpha = amount().coerceIn(0f, 1f) },
-            contentAlignment = Alignment.Center,
-            label = "capsule-lyric-line",
-        ) { line ->
-            Text(
-                text = line.text,
-                style = TextStyle(
-                    fontFamily = style.fontFamily,
-                    fontSize = style.fontSize * LyricsMinScale,
-                    lineHeight = style.lineHeight * LyricsMinScale,
-                    fontWeight = style.activeWeight,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (line.alignRight) TextAlign.End else TextAlign.Start,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
     }
 }
 
@@ -2438,9 +2328,6 @@ private val MiniPlayerRowHeight: Dp = MiniPlayerCollapsedHeight - MiniPlayerBeze
 
 /** 展开后的外胶囊高度：队列区仍能露出三首多一点。 */
 private val MiniPlayerExpandedHeight: Dp = 340.dp
-
-/** 歌词退场时等比缩小的下限：再小就只靠容器裁剪，保证胶囊里仍可读。 */
-private const val LyricsMinScale = 0.55f
 
 /** 下滑跟手时，用拖动进度的前 1/4 就完成歌词视口高度居中。 */
 private const val LyricsCenterLeadFactor = 4f

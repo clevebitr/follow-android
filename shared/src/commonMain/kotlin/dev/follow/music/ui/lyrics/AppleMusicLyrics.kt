@@ -1511,9 +1511,6 @@ private const val LyricSnapJumpScreens = 9f
  */
 private const val LyricFloatVisibilityThreshold = 0.0001f
 
-/** 对唱歌手小标签左右留白。 */
-private val LyricSpeakerChipPadding = 8.dp
-
 /** 手动按住拖动超过这个时长就视为浏览而非短暂滑动，松手后不自动拉回焦点。 */
 private const val LyricDragLongPressMs = 450L
 

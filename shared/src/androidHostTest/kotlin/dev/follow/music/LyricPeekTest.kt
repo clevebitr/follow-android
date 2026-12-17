@@ -2,6 +2,8 @@ package dev.follow.music
 
 import dev.follow.music.core.LyricLine
 import dev.follow.music.ui.lyrics.currentLyricMainLineIndex
+import dev.follow.music.ui.lyrics.lyricPeekFitScale
+import dev.follow.music.ui.lyrics.lyricPeekSwitchDistance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -55,5 +57,46 @@ class LyricPeekTest {
         )
         assertEquals(0, currentLyricMainLineIndex(lines, 500))
         assertEquals(1, currentLyricMainLineIndex(lines, 2_000))
+    }
+
+    @Test
+    fun 胶囊预览默认保持与视口相同的缩放() {
+        assertEquals(0.55f, lyricPeekFitScale(600f, 300f, 858f, 120f))
+    }
+
+    @Test
+    fun 内容高度超出胶囊时等比缩小() {
+        val scale = lyricPeekFitScale(600f, 180f, 858f, 360f)
+        assertEquals(0.5f, scale, 0.0001f)
+    }
+
+    @Test
+    fun 内容宽度超出胶囊时也等比缩小() {
+        val scale = lyricPeekFitScale(300f, 600f, 858f, 120f)
+        assertEquals(300f / 858f, scale, 0.0001f)
+    }
+
+    @Test
+    fun 可用尺寸缺失时退回视口缩放不产生零比例() {
+        assertEquals(0.55f, lyricPeekFitScale(0f, 0f, 858f, 360f))
+    }
+
+    @Test
+    fun 胶囊换句行程保证旧行完全越过裁剪上沿() {
+        val available = 200f
+        val oldHeight = 80f
+        val newHeight = 60f
+        val gap = 20f
+        val distance = lyricPeekSwitchDistance(available, oldHeight, newHeight, gap)
+        // 旧行中心目标为 -distance，其下沿须不高于裁剪上沿 -available / 2。
+        assertEquals(true, -distance + oldHeight / 2f <= -available / 2f)
+        // 新行从 +distance 进入，其顶边须不低于裁剪下沿 available / 2。
+        assertEquals(true, distance - newHeight / 2f >= available / 2f)
+    }
+
+    @Test
+    fun 胶囊换句行程至少拉开相邻两行() {
+        val distance = lyricPeekSwitchDistance(100f, 80f, 80f, 20f)
+        assertEquals(true, distance >= 100f)
     }
 }
