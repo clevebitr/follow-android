@@ -106,3 +106,18 @@
   `state.screen !is Screen.Player || (keepPlayer && chromeProgress >= 0.999f)` 为准。
 - 注意配色不能推迟到播放页关闭后再更新：用户会看到封面/背景已经变色而主题色不跟随，
   表现为「取色坏了」；只能延迟到展开动画结束之后。
+
+# 分区页复用流体色场
+
+- 曲库首页顶部的环境色场（`AmbientBackdrop`）与播放页的流体背景共用同一套
+  `FluidField`、三团柔光参数、底层过渡与遮罩，绘制体抽在 `drawFluidField` 里；
+  改动色场观感时两处一起变，不要为分区页另写一份相似实现。
+- 区别只在收边：播放页铺满整屏、由遮罩自己收住；环境色场只在给定高度内出现，
+  上下沿与两侧靠两次 `BlendMode.DstIn` 遮罩淡出。`DstIn` 需要 `graphicsLayer` 的
+  `CompositingStrategy.Offscreen`，否则会把同页其它内容一起当成遮罩对象。
+- 透明度与暂停都按绘制期处理：`alpha` 在 `graphicsLayer` 的 lambda 里读，不在组合期读；
+  `paused` 取 `!LocalTabContentVisible || 色场不可见`，播放页盖住或切到别的分区时
+  停掉 80ms 的相位推进，不在后台空转。
+- 实测（折叠屏展开态，3000×2120）：曲库首页静置 8 秒渲染 99 帧、jank 0 帧，
+  帧耗时 50 分位 10ms、99 分位 14ms，GPU 50 分位 4ms。开销与播放页流体档同阶，
+  且只在分区可见时发生。

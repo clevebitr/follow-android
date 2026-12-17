@@ -80,11 +80,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,12 +110,10 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlayingUi
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
+import dev.follow.music.ui.theme.AmbientBackdrop
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
-import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.LocalWindowSize
-import dev.follow.music.ui.theme.currentIsDarkTheme
-import dev.follow.music.ui.theme.rememberFluidColors
 
 /**
  * 曲库分区：曲目与歌单两页。
@@ -158,17 +152,7 @@ fun LibraryScreen(
         }
     }
 
-    // 渐层铺在整页背后：顶栏展开态用透明底把它透上来，从页首一路淡下，顶栏下沿不留硬边。
-    val surface = MaterialTheme.colorScheme.surface
-    val dark = currentIsDarkTheme
-    val fluid = rememberFluidColors(LocalArtworkPalette.current)
-    val wash = remember(fluid.lead, surface, dark) {
-        Brush.verticalGradient(
-            0f to fluid.lead.copy(alpha = 0f),
-            HomeWashPeakStop to fluid.lead.copy(alpha = if (dark) 0.30f else 0.20f),
-            1f to surface.copy(alpha = 0f),
-        )
-    }
+    // 环境色场铺在整页背后：顶栏展开态用透明底把它透上来，色场从页首一路淡下。
     val hasTracks = remember(state.library.tracks) {
         state.library.tracks.any { !it.pendingSource }
     }
@@ -180,21 +164,17 @@ fun LibraryScreen(
         targetValue = if (washVisible) 1f else 0f,
         label = "home-wash",
     )
+    // 分区不可见（播放页盖住或切到别的分区）时停掉色场推进，不在后台空转。
+    val tabVisible = LocalTabContentVisible.current
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 渐层放在整页最底层，透明度只改绘制层；横向遮罩让两侧淡出，宽屏不出现竖直硬边。
-        Box(
+        // 色场放在整页最底层，透明度只在绘制阶段读取；上下沿与两侧的淡出由它自己收边。
+        AmbientBackdrop(
+            paused = { !tabVisible || !washVisible },
+            alpha = { washAlpha },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(HomeWashHeight)
-                .graphicsLayer {
-                    alpha = washAlpha
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
-                .drawBehind {
-                    drawRect(brush = wash)
-                    drawRect(brush = WashEdgeMask, blendMode = BlendMode.DstIn)
-                },
+                .height(HomeWashHeight),
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1171,19 +1151,5 @@ private fun NoMatchHint() {
     )
 }
 
-/** 头部渐层的高度：从页首淡入再淡出到 surface，覆盖顶栏、徽章与整块聚合头部。 */
+/** 环境色场的高度：覆盖顶栏、徽章与整块聚合头部，再往下淡出。 */
 private val HomeWashHeight = 560.dp
-
-/** 渐层峰值所在位置：上沿先淡入，页首不留色块边界。 */
-private const val HomeWashPeakStop = 0.28f
-
-/** 渐层两侧的横向淡出比例：宽屏上分区被限宽居中，两侧淡到透明才不出现竖直硬边。 */
-private const val HomeWashEdgeFade = 0.08f
-
-/** 渐层两侧的淡出遮罩，配合 DstIn 只作用于渐层自身。 */
-private val WashEdgeMask = Brush.horizontalGradient(
-    0f to Color.Transparent,
-    HomeWashEdgeFade to Color.Black,
-    1f - HomeWashEdgeFade to Color.Black,
-    1f to Color.Transparent,
-)

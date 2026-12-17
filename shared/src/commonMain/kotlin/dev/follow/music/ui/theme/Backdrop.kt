@@ -18,9 +18,12 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -148,57 +151,131 @@ private fun BoxScope.FluidBackdrop(
             .fillMaxSize()
             .graphicsLayer()
             .drawWithCache {
-                val colors = field.colors
-                // 浅色档把底层色场压淡：光斑与底色都按深色观感调过，不减淡会像蒙了一层灰。
-                val baseBrush = if (dark) {
-                    Brush.verticalGradient(
-                        0f to colors.base.copy(alpha = 0.55f),
-                        0.45f to surface,
-                        1f to colors.accent.copy(alpha = 0.45f),
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0f to colors.base.copy(alpha = 0.22f),
-                        0.45f to surface,
-                        1f to colors.accent.copy(alpha = 0.18f),
-                    )
-                }
-                // 单位圆径向渐变画刷：画布矩阵负责位移与尺寸，每跳不重建 Shader。
-                val blobBrushes = FluidBlobSpecs.map { blob ->
-                    val blobColor = colors.of(blob.slot).copy(alpha = blob.alpha)
-                    Brush.radialGradient(
-                        0f to blobColor,
-                        1f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f,
-                    )
-                }
+                val baseBrush = fluidBaseBrush(field.colors, surface, dark)
+                val blobBrushes = fluidBlobBrushes(field.colors)
                 onDrawWithContent {
                     drawContent()
-                    drawRect(brush = baseBrush)
-
-                    val travel = field.phase * 2f * PI.toFloat()
-                    FluidBlobSpecs.forEachIndexed { index, blob ->
-                        val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
-                        val centerX = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width
-                        val centerY = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height
-                        val radius = size.width * blob.radiusFraction
-                        withTransform({
-                            translate(centerX, centerY)
-                            scale(radius, radius, pivot = Offset.Zero)
-                        }) {
-                            drawCircle(
-                                brush = blobBrushes[index],
-                                radius = 1f,
-                                center = Offset.Zero,
-                            )
-                        }
-                    }
-
+                    drawFluidField(field = field, baseBrush = baseBrush, blobBrushes = blobBrushes)
                     drawRect(brush = scrim)
                 }
             },
     )
+}
+
+// 分区色场复用流体场并遮罩收边
+// agents see: .agents/memories/codes/ui-Theme.md#分区页复用流体色场
+/**
+ * 分区页顶部的环境色场。
+ *
+ * 与播放页的流体背景共用同一套色场、柔光与遮罩，区别只在收边：
+ * 播放页铺满整屏、由遮罩自己收住；这里只在给定高度内出现，
+ * 上下沿与两侧用 DstIn 遮罩淡出，接到页面上不出现矩形边界。
+ *
+ * 性能上沿用流体档的全部约束：位置按 80ms 一跳推进、画刷在 drawWithCache 里预生成、
+ * 成层后每跳只重画这一层。调用方用 [paused] 在分区不可见时停掉推进；
+ * [alpha] 只在绘制阶段读取，切页淡入淡出不触发重组。
+ */
+@Composable
+fun AmbientBackdrop(
+    modifier: Modifier = Modifier,
+    paused: () -> Boolean = { false },
+    alpha: () -> Float = { 1f },
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    val dark = currentIsDarkTheme
+    val field = rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused)
+    val scrim = remember(surface, dark) { fluidScrimBrush(surface, dark) }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                this.alpha = alpha()
+                // 上下沿与两侧的 DstIn 遮罩只作用于这层色场，不牵连同页其它内容。
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithCache {
+                val baseBrush = fluidBaseBrush(field.colors, surface, dark)
+                val blobBrushes = fluidBlobBrushes(field.colors)
+                val verticalMask = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    AmbientPeakStop to Color.Black,
+                    1f to Color.Transparent,
+                )
+                val horizontalMask = Brush.horizontalGradient(
+                    0f to Color.Transparent,
+                    AmbientEdgeFade to Color.Black,
+                    1f - AmbientEdgeFade to Color.Black,
+                    1f to Color.Transparent,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawFluidField(field = field, baseBrush = baseBrush, blobBrushes = blobBrushes)
+                    drawRect(brush = scrim)
+                    drawRect(brush = verticalMask, blendMode = BlendMode.DstIn)
+                    drawRect(brush = horizontalMask, blendMode = BlendMode.DstIn)
+                }
+            },
+    )
+}
+
+/** 环境色场峰值所在位置：页首先淡入一段，顶栏下沿不留硬边。 */
+private const val AmbientPeakStop = 0.28f
+
+/** 环境色场两侧淡出的宽度比例：宽屏上分区被限宽居中，两侧淡到透明才无竖边。 */
+private const val AmbientEdgeFade = 0.08f
+
+/** 色场的底层竖向过渡；浅色档整体压淡，否则按深色观感调过的底色会发灰。 */
+private fun fluidBaseBrush(colors: FluidColors, surface: Color, dark: Boolean): Brush =
+    if (dark) {
+        Brush.verticalGradient(
+            0f to colors.base.copy(alpha = 0.55f),
+            0.45f to surface,
+            1f to colors.accent.copy(alpha = 0.45f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to colors.base.copy(alpha = 0.22f),
+            0.45f to surface,
+            1f to colors.accent.copy(alpha = 0.18f),
+        )
+    }
+
+/** 三团柔光的单位圆径向渐变画刷：画布矩阵负责位移与尺寸，每跳不重建 Shader。 */
+private fun fluidBlobBrushes(colors: FluidColors): List<Brush> = FluidBlobSpecs.map { blob ->
+    val blobColor = colors.of(blob.slot).copy(alpha = blob.alpha)
+    Brush.radialGradient(
+        0f to blobColor,
+        1f to Color.Transparent,
+        center = Offset.Zero,
+        radius = 1f,
+    )
+}
+
+/** 画出底层色场与三团柔光；相位在绘制期读取，换相位不重建画刷。 */
+private fun DrawScope.drawFluidField(
+    field: FluidField,
+    baseBrush: Brush,
+    blobBrushes: List<Brush>,
+) {
+    drawRect(brush = baseBrush)
+
+    val travel = field.phase * 2f * PI.toFloat()
+    FluidBlobSpecs.forEachIndexed { index, blob ->
+        val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
+        val centerX = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width
+        val centerY = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height
+        val radius = size.width * blob.radiusFraction
+        withTransform({
+            translate(centerX, centerY)
+            scale(radius, radius, pivot = Offset.Zero)
+        }) {
+            drawCircle(
+                brush = blobBrushes[index],
+                radius = 1f,
+                center = Offset.Zero,
+            )
+        }
+    }
 }
 
 /** 一团柔光的参数：取哪个槽位的颜色、相位与漂移路径都按屏幕比例给。 */

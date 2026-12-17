@@ -60,10 +60,11 @@
 
 ### 聚合头部
 
-- 渐层：`LocalArtworkPalette` 已在 `App.kt` 全局提供，取 `rememberFluidColors` 中已校色的主色，
-  在列表背后铺一层高 260dp、向下淡出到 `surface` 的纵向渐变；不使用整页流体背景，
-  也不放进列表项里（列表横向 contentPadding 会把全宽渐层裁出硬边）。
-  无封面时退回 `DefaultSeedColor` 的同族低饱和色。
+- 环境色场：复用播放页的流体背景（`AmbientBackdrop`），铺在分区最底层（含顶栏背后），
+  高 560dp；上下沿与两侧用 `DstIn` 遮罩淡出，顶栏展开态改透明底（`overAmbient`），
+  色场从页首连续淡下、不在顶栏下沿留硬边，宽屏也不出现竖直硬边。
+  曲目页与歌单页共用同一层；曲库为空、搜索或分区不可见时淡出并停掉相位推进。
+  无封面时随取色回落 `DefaultSeedColor` 的同族颜色。
 - 继续收听：取 `resumePositionMs > 0` 且 `lastPlayedAtMs` 最近的一首，卡片含封面、曲名、续播点与进度，
   点击调用既有 `resumeFrom`。
 - 最近添加：`addedAtMs` 倒序前 10，横向滚动，点击直接播放；格子不整体裁圆角，避免下方文字被裁断。
