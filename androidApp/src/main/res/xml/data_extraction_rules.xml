@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 起的备份与换机迁移规则：网盘凭据以明文保存，不随云备份或设备迁移离开本机。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="file"
+            path="follow/webdav.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude
+            domain="file"
+            path="follow/webdav.json" />
+    </device-transfer>
+</data-extraction-rules>

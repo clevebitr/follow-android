@@ -213,6 +213,7 @@ fun SettingsScreen(
                 WebDavGroup(
                     sync = state.sync,
                     onEdit = { target -> webDavField = target },
+                    onSetAllowInsecureHttp = { state.setWebDavAllowInsecureHttp(it) },
                     onTest = { state.testWebDavConnection() },
                     onUpload = { state.uploadWebDav() },
                     onRestore = { state.restoreWebDav() },
@@ -848,6 +849,7 @@ private enum class WebDavField(val title: String, val placeholder: String) {
 private fun WebDavGroup(
     sync: SyncState,
     onEdit: (WebDavField) -> Unit,
+    onSetAllowInsecureHttp: (Boolean) -> Unit,
     onTest: () -> Unit,
     onUpload: () -> Unit,
     onRestore: () -> Unit,
@@ -885,6 +887,23 @@ private fun WebDavGroup(
             divider = true,
             trailing = { ListSectionValue("编辑") },
             onClick = { onEdit(WebDavField.Password) },
+        )
+        ListSectionItem(
+            title = "允许不加密的 HTTP 连接",
+            detail = if (config.allowInsecureHttp) {
+                "已允许：自建 NAS 的 HTTP 地址可用，流量不加密"
+            } else {
+                "默认关闭：仅局域网自建 WebDAV 需要时开启"
+            },
+            icon = Icons.Rounded.CloudSync,
+            divider = true,
+            trailing = {
+                Switch(
+                    checked = config.allowInsecureHttp,
+                    onCheckedChange = onSetAllowInsecureHttp,
+                )
+            },
+            onClick = { onSetAllowInsecureHttp(!config.allowInsecureHttp) },
         )
         ListSectionItem(
             title = "测试连接",

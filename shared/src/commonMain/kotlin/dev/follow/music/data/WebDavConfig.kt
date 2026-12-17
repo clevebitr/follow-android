@@ -16,9 +16,15 @@ data class WebDavConfig(
     val password: String = "",
     /** 上次上传或恢复成功的时刻，0 表示尚未同步。 */
     val lastSyncedAtMs: Long = 0L,
+    /** 是否允许不加密的 HTTP 地址：自建局域网 NAS 常为 HTTP，默认关闭，由用户在设置页手动开启。 */
+    val allowInsecureHttp: Boolean = false,
 ) {
-    /** 只有地址填了才能发起请求；用户名密码允许留空（匿名 WebDAV）。 */
-    val isUsable: Boolean get() = baseUrl.isNotBlank()
+    /** 只有地址填了、且明文地址已被允许才能发起请求；用户名密码允许留空（匿名 WebDAV）。 */
+    val isUsable: Boolean get() = baseUrl.isNotBlank() && (allowInsecureHttp || !usesInsecureHttp)
+
+    /** 当前地址是否是不加密的 HTTP。 */
+    val usesInsecureHttp: Boolean
+        get() = normalizedUrl.startsWith("http://", ignoreCase = true)
 
     /** 请求用的地址：去掉末尾斜杠，未写协议时补 https，避免双斜杠与缺协议导致的连接失败。 */
     val normalizedUrl: String

@@ -2708,12 +2708,26 @@ class FollowAppState(
         notify("WebDAV 配置已保存")
     }
 
+    /** 单独控制是否允许不加密的 HTTP 地址；默认关闭，自建局域网 NAS 需用户手动开启。 */
+    fun setWebDavAllowInsecureHttp(enabled: Boolean) {
+        if (sync.config.allowInsecureHttp == enabled) return
+        saveWebDavConfig(sync.config.copy(allowInsecureHttp = enabled))
+    }
+
+    /** 同步前的配置校验：地址为空或明文地址未获允许时给出对应提示。 */
+    private fun syncConfigProblem(config: WebDavConfig): String? = when {
+        config.baseUrl.isBlank() -> "先填写 WebDAV 服务器地址"
+        config.usesInsecureHttp && !config.allowInsecureHttp ->
+            "服务器地址未加密，请先开启「允许不加密的 HTTP 连接」"
+        else -> null
+    }
+
     fun testWebDavConnection() {
         if (sync.busy) return
 
         val config = sync.config
-        if (!config.isUsable) {
-            notify("先填写 WebDAV 服务器地址")
+        syncConfigProblem(config)?.let { problem ->
+            notify(problem)
             return
         }
 
@@ -2795,8 +2809,8 @@ class FollowAppState(
         if (sync.busy) return
 
         val config = sync.config
-        if (!config.isUsable) {
-            notify("先填写 WebDAV 服务器地址")
+        syncConfigProblem(config)?.let { problem ->
+            notify(problem)
             return
         }
 
