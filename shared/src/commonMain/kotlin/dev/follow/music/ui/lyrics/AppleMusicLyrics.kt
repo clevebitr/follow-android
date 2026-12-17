@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +57,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.FloatingLyricsMotion
 import dev.follow.music.core.LyricLine
@@ -66,12 +64,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.roundToInt
 
 /**
  * Apple Music 风格的逐字歌词。
@@ -112,6 +110,12 @@ import kotlin.math.roundToInt
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#句尾擦色与重叠行高亮
 // 大跳转整列慢弹簧，不逐行错峰
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#拖进度条大跳转的整列滚动
+// 首屏歌词后台预热并幕后组合
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
+// 歌词测量器不得跨线程复用
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
+// 渲染带外跳过绘制并入单层图层
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#渲染带剔除与单层图层
 @Composable
 fun AppleMusicLyrics(
     lines: List<LyricLine>,
@@ -131,6 +135,8 @@ fun AppleMusicLyrics(
     instantEntry: Boolean = false,
     /** 页面是否处于可见状态；切到其他页时停止歌词时钟与弹簧帧循环。 */
     activeProvider: () -> Boolean = { true },
+    /** 进入页面前已在后台算好的排版；内容与尺寸对不上时返回 null 并回退到主线程测量。 */
+    premeasuredLayout: () -> LyricLayout? = { null },
     emptyContent: (@Composable () -> Unit)? = null,
 ) {
     if (lines.isEmpty()) {
@@ -152,7 +158,14 @@ fun AppleMusicLyrics(
 
         val measurer = rememberTextMeasurer(cacheSize = 4)
         val layout = remember(lines, viewportWidthPx, resolvedStyle, density) {
-            LyricLayout.measure(
+            // 后台预热结果只读且与本次输入完全一致时直接复用，
+            // 避免首次进入歌词页时在主线程解包字体并逐行排版。
+            premeasuredLayout()?.takeIf { cached ->
+                cached.widthPx == viewportWidthPx &&
+                    cached.lines == lines &&
+                    cached.style == resolvedStyle &&
+                    cached.density == density
+            } ?: LyricLayout.measure(
                 measurer = measurer,
                 lines = lines,
                 widthPx = viewportWidthPx,
@@ -204,6 +217,18 @@ fun AppleMusicLyrics(
         val rowScreenBases = remember(layout, topSpacerPx) {
             layout.rows.map { topSpacerPx + it.topPx }
         }
+        // 每行是否曾经进入高亮：幕后预组合不会真正显示，第一次可见时按当时的播放位置重写。
+        val everHighlighted = remember(layout) {
+            List(layout.rows.size) { mutableStateOf(false) }
+        }
+        fun activeIntervalMsAt(rowIndex: Int): Long? {
+            val row = layout.rows.getOrNull(rowIndex)
+            if (row == null || row.isGap) return null
+            var previous = rowIndex - 1
+            while (previous >= 0 && layout.rows[previous].isGap) previous--
+            val previousRow = layout.rows.getOrNull(previous) ?: return null
+            return (row.startMs - previousRow.startMs).takeIf { it > 0L }
+        }
         val latestAnchorCallback = rememberUpdatedState(onActiveAnchorChanged)
         LaunchedEffect(activeRowIndex, layout, viewportHeightPx, topSpacerPx, maxScrollPx) {
             val row = layout.rows.getOrNull(activeRowIndex) ?: return@LaunchedEffect
@@ -214,41 +239,38 @@ fun AppleMusicLyrics(
         }
         val activeIsGap = layout.rows.getOrNull(activeRowIndex)?.isGap == true
         val activeIntervalMs = remember(activeRowIndex, layout) {
-            val row = layout.rows.getOrNull(activeRowIndex)
-            if (row == null || row.isGap) {
-                null
-            } else {
-                var previous = activeRowIndex - 1
-                while (previous >= 0 && layout.rows[previous].isGap) previous--
-                val previousRow = layout.rows.getOrNull(previous)
-                if (previousRow == null) null else (row.startMs - previousRow.startMs).takeIf { it > 0L }
-            }
+            activeIntervalMsAt(activeRowIndex)
         }
         val scrollEase = remember { CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f) }
         val renderTopPx = -viewportHeightPx * LyricSpringRenderOverscanFraction
         val renderBottomPx = viewportHeightPx * (1f + LyricSpringRenderOverscanFraction)
 
+        fun entryStartY(index: Int, activeRow: Int): Float {
+            val targetScroll = scrollFor(activeRow)
+            val initialY = viewportHeightPx * 2f
+            val activeFinalY = rowScreenBases.getOrNull(activeRow)?.minus(targetScroll) ?: 0f
+            val drop = initialY - activeFinalY
+            val finalY = rowScreenBases[index] - targetScroll
+            val spacedStart = finalY + drop
+            // 已经在视口上方很远的行直接停在终点，避免飞入途中横穿视口。
+            return if (spacedStart < 0f) finalY else spacedStart
+        }
+
         // 每行独立持有屏幕纵坐标的弹簧：换行时按阶梯延迟更新目标并保留既有速度；
         // 切歌或首次出词时整列从视口下方飞入（保持行间距整体上移，不能全部堆在同一点）。
         val rowMotions = remember(layout, viewportHeightPx) {
-            val initialY = viewportHeightPx * 2f
             val spec = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
             val targetScroll = scrollFor(activeRowIndex)
             if (instantEntry) {
                 // 收起中途才进入组合时直接停在当前句，整列飞入会把无关歌词带进收起裁切带。
                 List(layout.rows.size) { index ->
-                    LyricRowMotion(rowScreenBases[index] - targetScroll, spec)
+                    val y = rowScreenBases[index] - targetScroll
+                    LyricRowMotion(y, spec, y in renderTopPx..renderBottomPx)
                 }
             } else {
-                val activeFinalY = rowScreenBases.getOrNull(activeRowIndex)
-                    ?.minus(targetScroll) ?: 0f
-                val drop = initialY - activeFinalY
                 List(layout.rows.size) { index ->
-                    val finalY = rowScreenBases[index] - targetScroll
-                    val spacedStart = finalY + drop
-                    // 已经在视口上方很远的行直接停在终点，避免飞入途中横穿视口。
-                    val startY = if (spacedStart < 0f) finalY else spacedStart
-                    LyricRowMotion(startY, spec)
+                    val y = entryStartY(index, activeRowIndex)
+                    LyricRowMotion(y, spec, y in renderTopPx..renderBottomPx)
                 }
             }
         }
@@ -260,23 +282,28 @@ fun AppleMusicLyrics(
                 val y = rowScreenBases[index] - scrollValue
                 motion.spring.snapTo(y)
                 motion.screenY.floatValue = y
+                motion.visible.value = y >= renderTopPx && y <= renderBottomPx
             }
         }
 
-        LaunchedEffect(
-            activeRowIndex,
-            autoFollow,
-            layout,
-            viewportHeightPx,
-            maxScrollPx,
-            isPlaying,
-            activeIsGap,
-            activeIntervalMs,
-            topSpacerPx,
-        ) {
-            if (!autoFollow) return@LaunchedEffect
-            val target = scrollFor(activeRowIndex)
-            val initialPass = firstPass[0]
+        suspend fun seedEntry(rowIndex: Int) {
+            val targetScroll = scrollFor(rowIndex)
+            for ((index, motion) in rowMotions.withIndex()) {
+                val y = if (instantEntry) {
+                    rowScreenBases[index] - targetScroll
+                } else {
+                    entryStartY(index, rowIndex)
+                }
+                motion.spring.snapTo(y)
+                motion.screenY.floatValue = y
+                motion.visible.value = y >= renderTopPx && y <= renderBottomPx
+            }
+            scroll.snapTo(targetScroll)
+        }
+
+        suspend fun applyScrollTarget(rowIndex: Int, forceInitial: Boolean = false) {
+            val target = scrollFor(rowIndex)
+            val initialPass = forceInitial || firstPass[0]
             val jumpDistance = abs(target - scroll.value)
             val isSeek = initialPass || !isPlaying || jumpDistance > viewportHeightPx * 0.6f
             firstPass[0] = false
@@ -284,16 +311,20 @@ fun AppleMusicLyrics(
             if (!initialPass && jumpDistance > viewportHeightPx * LyricSnapJumpScreens) {
                 scroll.snapTo(target)
                 snapRowsTo(target)
-                return@LaunchedEffect
+                return
             }
-            val spec = lyricScrollSpringSpec(isSeek, activeIsGap, activeIntervalMs)
+            val spec = lyricScrollSpringSpec(
+                isSeek = isSeek,
+                isInterlude = layout.rows.getOrNull(rowIndex)?.isGap == true,
+                intervalMs = activeIntervalMsAt(rowIndex),
+            )
             val seekMaxVelocity = viewportHeightPx * LyricSeekMaxVelocityScreens
             val delays = if (isSeek) {
                 null
             } else {
                 staggerDelaysMs(
                     rowCount = rowMotions.size,
-                    activeRowIndex = activeRowIndex,
+                    activeRowIndex = rowIndex,
                     rowTopsPx = rowContentTopsPx,
                     rowHeightsPx = rowHeightsPx,
                     scrollTargetPx = target,
@@ -317,6 +348,46 @@ fun AppleMusicLyrics(
             // 主滚动量只服务点击命中与跳转幅度判断，逐行位置由各自的弹簧推进。
             scroll.snapTo(target)
             wakeSprings.trySend(Unit)
+        }
+
+        val entryGuardRow = remember(layout, viewportHeightPx) { intArrayOf(-1) }
+        LaunchedEffect(
+            activeRowIndex,
+            autoFollow,
+            layout,
+            viewportHeightPx,
+            maxScrollPx,
+            isPlaying,
+            activeIsGap,
+            activeIntervalMs,
+            topSpacerPx,
+            instantEntry,
+        ) {
+            if (!autoFollow) return@LaunchedEffect
+            if (firstPass[0]) {
+                // 幕后预组合时页面还不可见：等第一次可见再按当时的播放位置播种入场，
+                // 否则整列飞入会在幕后提前播完，真正滑入时反而没有动效。
+                awaitVisible(activeProvider)
+                val pos = position()
+                val rowIndex = layout.rowAtTime(pos)
+                for (index in layout.rows.indices) {
+                    val row = layout.rows[index]
+                    val highlighted = !row.isGap &&
+                        (index == rowIndex || (pos >= row.startMs && pos <= row.endMs))
+                    everHighlighted[index].value = highlighted
+                }
+                seedEntry(rowIndex)
+                applyScrollTarget(rowIndex, forceInitial = true)
+                entryGuardRow[0] = rowIndex
+                return@LaunchedEffect
+            }
+            if (activeRowIndex == entryGuardRow[0]) {
+                // 首次播种后 activeRowIndex 追到同一行会再触发一次，跳过以免覆盖入场弹簧参数。
+                entryGuardRow[0] = -1
+                return@LaunchedEffect
+            }
+            entryGuardRow[0] = -1
+            applyScrollTarget(activeRowIndex)
         }
 
         // 播放推进到新行或重新播放时交回自动跟随；暂停期间不主动把视口拉回焦点。
@@ -368,16 +439,20 @@ fun AppleMusicLyrics(
         }
 
         LaunchedEffect(activeRowIndex, layout) {
-            val row = layout.rows.getOrNull(activeRowIndex)
+            // 预组合期间页面不可见，圆点与副行的展开动画要等第一次可见再开始。
+            val awaiting = !activeProvider()
+            if (awaiting) awaitVisible(activeProvider)
+            val rowIndex = if (awaiting) layout.rowAtTime(position()) else activeRowIndex
+            val row = layout.rows.getOrNull(rowIndex)
             val expands = row != null && (row.isGap || row.hasBacking)
             val previous = expandedRow
             if (expands) {
-                if (previous != activeRowIndex) {
+                if (previous != rowIndex) {
                     if (previous >= 0 && rowExpand.value > 0.005f) {
                         collapsingRow = previous
                         collapseExpand.snapTo(rowExpand.value)
                     }
-                    expandedRow = activeRowIndex
+                    expandedRow = rowIndex
                     rowExpand.snapTo(0f)
                 }
                 rowExpand.animateTo(targetValue = 1f, animationSpec = RowExpandSpring)
@@ -492,9 +567,9 @@ fun AppleMusicLyrics(
                     val rowDistance = abs(rowIndex - activeRowIndex)
                     val distance = if (isHighlighted) 0 else if (isPast) -1 else 1
 
-                    var wasHighlighted by remember(rowIndex, layout) { mutableStateOf(false) }
+                    val wasHighlighted = everHighlighted[rowIndex]
                     SideEffect {
-                        if (isHighlighted) wasHighlighted = true
+                        if (isHighlighted && !wasHighlighted.value) wasHighlighted.value = true
                     }
                     // 离开高亮时冻结上浮进度，回落从画面上的当前位置开始，不再随播放时间继续升高。
                     var pastPositionMs by remember(rowIndex, layout) { mutableLongStateOf(row.endMs) }
@@ -503,15 +578,9 @@ fun AppleMusicLyrics(
                     }
 
                     val motion = rowMotions[rowIndex]
-                    val rowOffset = Modifier.offset {
-                        IntOffset(0, expandedShiftBefore(rowIndex).roundToInt())
-                    }
-                    val screenLayer = Modifier.graphicsLayer {
-                        val y = motion.screenY.floatValue
-                        translationY = y
-                        // 像 AMLL 一样只渲染渲染带内的行；视野外的行直接剔除透明度，
-                        // 快滑时不会把视口外的歌词叠成一团发白。
-                        this.alpha = if (y >= renderTopPx && y <= renderBottomPx) 1f else 0f
+                    // 展开位移并入图层平移：与行位置同一套绘制阶段开销，不触发整列重排。
+                    val rowScreenY: () -> Float = {
+                        motion.screenY.floatValue + expandedShiftBefore(rowIndex)
                     }
 
                     val gap = row.gap
@@ -528,8 +597,6 @@ fun AppleMusicLyrics(
                         LyricDotsRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(rowOffset)
-                                .then(screenLayer)
                                 .height(with(density) { row.openHeightPx.toDp() }),
                             gap = gap,
                             active = isFocused,
@@ -538,6 +605,8 @@ fun AppleMusicLyrics(
                             style = resolvedStyle,
                             color = litColor,
                             timeProvider = dotsTime,
+                            screenY = rowScreenY,
+                            visible = { motion.visible.value },
                         )
                         continue
                     }
@@ -629,9 +698,8 @@ fun AppleMusicLyrics(
                     LyricLineRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(rowOffset)
-                            .then(screenLayer)
                             .height(with(density) { row.heightPx.toDp() }),
+                        screenY = rowScreenY,
                         line = line,
                         textLayout = if (isFocused) (activeTextLayout ?: textLayout) else textLayout,
                         translationLayout = row.translation,
@@ -645,13 +713,14 @@ fun AppleMusicLyrics(
                         scale = { scale.value },
                         blurRadius = { blurRadius.value },
                         translationAlpha = { translationAlpha.value },
-                        floatSettle = { if (wasHighlighted) floatSettle.value else 0f },
+                        floatSettle = { if (wasHighlighted.value) floatSettle.value else 0f },
                         pastPositionMs = pastPositionMs,
                         style = resolvedStyle,
                         litColor = litColor,
                         baseColor = baseColor,
                         charTimes = charTimes,
                         timeProvider = timeProvider,
+                        visible = { motion.visible.value },
                     )
 
                     // 和声/对唱副行：主行成为当前行时滑入展开，离开后收起淡出。
@@ -695,6 +764,13 @@ fun AppleMusicLyrics(
                 }
             }
         }
+    }
+}
+
+/** 页面尚在幕后时挂起，直到第一次变为可见。 */
+private suspend fun awaitVisible(activeProvider: () -> Boolean) {
+    if (!activeProvider()) {
+        snapshotFlow { activeProvider() }.first { it }
     }
 }
 
@@ -750,6 +826,9 @@ private fun LyricSpringFrameLoop(
                         val drawnY = motion.screenY.floatValue
                         val visibleNext = screenY >= renderTopPx && screenY <= renderBottomPx
                         val visibleDrawn = drawnY >= renderTopPx && drawnY <= renderBottomPx
+                        if (visibleNext != motion.visible.value) {
+                            motion.visible.value = visibleNext
+                        }
                         if ((visibleNext || visibleDrawn || motion.spring.arrived()) &&
                             abs(drawnY - screenY) > 0.01f
                         ) {
@@ -776,13 +855,19 @@ private fun LyricDotsRow(
     style: LyricStyle,
     color: Color,
     timeProvider: () -> Long,
+    screenY: () -> Float,
+    visible: () -> Boolean,
 ) {
     val density = LocalDensity.current
     val fontSizePx = with(density) { style.fontSize.toPx() }
-    val rowModifier = modifier.graphicsLayer { this.alpha = alpha() }
+    val rowModifier = modifier.graphicsLayer {
+        // 行位置、展开位移与渐隐都在同一层读取，只保留一层 RenderNode。
+        translationY = screenY()
+        this.alpha = if (visible()) alpha() else 0f
+    }
 
     Canvas(modifier = rowModifier) {
-        if (!active) return@Canvas
+        if (!visible() || !active) return@Canvas
 
         val frame = interludeDotsFrame(
             elapsedMs = timeProvider() - gap.startMs,
@@ -957,6 +1042,8 @@ private fun LyricLineRow(
     baseColor: Color,
     charTimes: FloatArray?,
     timeProvider: () -> Long,
+    screenY: () -> Float,
+    visible: () -> Boolean,
 ) {
     val density = LocalDensity.current
     val featherPx = with(density) { style.featherWidth.toPx() }
@@ -996,12 +1083,13 @@ private fun LyricLineRow(
 
     val rowModifier = modifier.graphicsLayer {
         // 动画值都在图层块里读：弹簧每帧只更新图层属性，不会重组整窗歌词。
-        this.alpha = alpha()
+        // 行位置、展开位移与视野外剔除并入同一层，避免每行挂两层 RenderNode。
+        translationY = screenY() - rowLift.value * 2.dp.toPx()
+        this.alpha = if (visible()) alpha() else 0f
         scaleX = scale()
         scaleY = scale()
         // 右对齐行的当前行放大以右边缘为锚点向左长，不能从左边框向右撑出去。
         transformOrigin = TransformOrigin(if (alignRight) 1f else 0f, 0.35f)
-        translationY = -rowLift.value * 2.dp.toPx()
 
         // 模糊也写进同一图层，半径变化只换 RenderEffect；低版本系统会自动忽略。
         val blurPx = if (distance != 0) blurRadius().dp.toPx() else 0f
@@ -1017,6 +1105,8 @@ private fun LyricLineRow(
 
     Box(modifier = rowModifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // 渲染带外的行整层透明，直接跳过文字记录；进入视野再按需生成显示列表。
+            if (!visible()) return@Canvas
             val drawRow: DrawScope.() -> Unit = {
                 val baseLayer: DrawScope.() -> Unit = {
                     drawText(
@@ -1530,9 +1620,15 @@ private const val LyricSpringMaxFrameDeltaSec = 0.1f
 private const val LyricSpringRenderOverscanFraction = 0.5f
 
 /** 每行独立的屏幕纵坐标弹簧与对应的图层状态。 */
-private class LyricRowMotion(initialScreenY: Float, spec: LyricSpringSpec) {
+private class LyricRowMotion(
+    initialScreenY: Float,
+    spec: LyricSpringSpec,
+    initialVisible: Boolean,
+) {
     val spring = LyricSpring(initialScreenY, spec)
     val screenY = mutableFloatStateOf(initialScreenY)
+    /** 行是否落在渲染带内；只在跨越边界时改写，供绘制层跳过带外行的文字记录。 */
+    val visible = mutableStateOf(initialVisible)
 }
 
 private const val FlingMinVelocityPxPerSec = 250f

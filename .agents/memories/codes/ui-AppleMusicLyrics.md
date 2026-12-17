@@ -222,3 +222,27 @@
   `LyricSpringFrameLoop` 都改为 `LaunchedEffect` 内用 `snapshotFlow { active }` +
   `distinctUntilChanged` + `collectLatest` 监听，隐藏时取消当前外推/帧循环等待下一次可见。
   这样切页只停掉歌词时钟与弹簧循环，不会让整棵歌词树跟着重组。
+
+
+# 首屏歌词的预热与幕后组合
+
+- 首次进入歌词页的卡顿主要来自内置可变字体的解包解析（debug 实测约 150ms）与整页歌词首次组合/布局，
+  逐行排版本身只占几十毫秒；把测量放到 `Dispatchers.Default` 的独立 `TextMeasurer` 上完成，
+  结果按 lines/width/style/density 校验后复用，`TextMeasurer` 自带缓存不能跨线程共享。
+- 字体体积大，应用根组合在第一帧后在后台 `FontFamilyResolver.preload(lyricFontFamily)`，
+  后续后台排版可以直接命中字体缓存（实测从约 230ms 降到约 40ms）。
+- 幕后组合只在 `playerChromeSettledState && !playerPreparing` 之后触发，不要放进准备阶段或展开动画期间：
+  准备阶段等待歌词加载会拉长展开前延迟，且与返回键取消、超时回退存在竞态；收尾后的静态页面上组合一次可接受。
+- 幕后组合时页面不可见，入场弹簧播种、圆点/副行展开动画、`everHighlighted` 都必须在第一次可见后
+  再按当时播放位置初始化；否则动画会在幕后提前播完，或播放位置跨句后沿用旧行状态。
+- `instantEntry` 要参与入场 effect 的 key，收起中途才首次显示歌词页时直接落到当前句。
+- 歌词页回调用 `remember` 固定引用，播放状态刷新引起播放页重组时可跳过整页歌词；但 `isPlaying` 与时长
+  变化仍会触发重组，属于必要更新。
+
+# 渲染带剔除与单层图层
+
+- 渲染带外的行虽然 `graphicsLayer` 透明度为 0，仍会记录文字显示列表；给每行动画状态加一个
+  `visible` 布尔（只在跨带边界时改写），Canvas 在不可见时直接返回，首次组合与幕后组合的绘制开销明显下降。
+  不能在 Canvas 里直接读 `screenY`，否则每帧位置变化都会让可见行重新记录显示列表。
+- 行的屏幕位移与展开位移合并进同一层 `graphicsLayer`，不要再挂 `Modifier.offset` 布局偏移：
+  展开位移会每帧触发布局与重排，单层图层也少一份 RenderNode。

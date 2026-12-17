@@ -111,6 +111,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -139,7 +141,10 @@ import dev.follow.music.ui.state.ArtistProfileState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
+import dev.follow.music.ui.lyrics.LyricLayout
 import dev.follow.music.ui.lyrics.LyricStyle
+import dev.follow.music.ui.lyrics.measureLyricLayoutOffMain
+import dev.follow.music.ui.lyrics.rememberLyricFontFamily
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.state.Screen
@@ -148,8 +153,10 @@ import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 播放页的前景色。
@@ -265,6 +272,8 @@ fun PlayerScreen(
     pauseRhythm: () -> Boolean = { false },
     /** 过渡期间暂停进度条订阅：每次进度刷新都会让滑块重组并触发语义检查。 */
     progressEnabled: () -> Boolean = { true },
+    /** 展开过渡结束后才允许在幕后预组合歌词页，避免一次性开销落到展开动画的帧上。 */
+    lyricsPrewarmSettled: () -> Boolean = { false },
     onDismissDragStart: () -> Unit = {},
     onDismissDragChange: (Float) -> Unit = {},
     onDismissDragEnd: (Float) -> Unit = {},
@@ -345,12 +354,98 @@ fun PlayerScreen(
     val latestDismissEnd = rememberUpdatedState(onDismissDragEnd)
     val latestDismissCancel = rememberUpdatedState(onDismissDragCancel)
     val density = LocalDensity.current
+    // 歌词排版与内置字体的首次解包都提前放到后台：进入歌词页时只取现成结果，
+    // 主线程不再为整份歌词做测量。宽度换算与歌词页的可用内容宽度一致。
+    // 首屏歌词后台预热并幕后组合
+    // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
+    val lyricFontFamily = rememberLyricFontFamily()
+    val lyricStyle = remember(lyricFontFamily) {
+        LyricStyle.Default.copy(fontFamily = lyricFontFamily)
+    }
+    val lyricLines = state.lyrics?.lines.orEmpty()
+    val lyricViewportWidthPx = remember(window, density) {
+        val contentWidth = minOf(window.width - 48.dp, window.playerMaxWidth).coerceAtLeast(0.dp)
+        with(density) { contentWidth.roundToPx() }.coerceAtLeast(1)
+    }
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val localeList = LocalLocaleList.current
+    val layoutDirection = LocalLayoutDirection.current
+    val premeasuredLyricLayout = remember { mutableStateOf<LyricLayout?>(null) }
+    LaunchedEffect(
+        lyricLines,
+        lyricViewportWidthPx,
+        lyricStyle,
+        density,
+        fontFamilyResolver,
+        localeList,
+        layoutDirection,
+    ) {
+        premeasuredLyricLayout.value = null
+        if (lyricLines.isEmpty()) return@LaunchedEffect
+        val measured = withContext(Dispatchers.Default) {
+            measureLyricLayoutOffMain(
+                fontFamilyResolver = fontFamilyResolver,
+                localeList = localeList,
+                lines = lyricLines,
+                widthPx = lyricViewportWidthPx,
+                density = density,
+                layoutDirection = layoutDirection,
+                style = lyricStyle,
+            )
+        }
+        premeasuredLyricLayout.value = measured
+    }
+    // 排版在后台备好后，等展开过渡收尾再把歌词页在幕后组合出来：
+    // 首次进入歌词页时只剩翻页位移，不再临时组合整页歌词行。
+    LaunchedEffect(pagerState) {
+        snapshotFlow { premeasuredLyricLayout.value != null && lyricsPrewarmSettled() }
+            .distinctUntilChanged()
+            .collect { ready ->
+                if (ready) visitedPages[PlayerTab.Lyrics.ordinal].value = true
+            }
+    }
     val topDismissZonePx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
     var playerRootTopPx by remember { mutableFloatStateOf(0f) }
-    var lyricsAnchorPx by remember { mutableFloatStateOf(0f) }
+    val lyricsAnchorState = remember { mutableFloatStateOf(0f) }
+    var lyricsAnchorPx by lyricsAnchorState
     var pagerTopInPlayerPx by remember { mutableFloatStateOf(0f) }
     var pagerHeightPx by remember { mutableFloatStateOf(0f) }
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
+    // 歌词页的回调与排版读取器保持稳定引用：播放状态刷新导致播放页重组时，
+    // 已经预组合好的歌词页可以整棵跳过，不重新组合几十行歌词。
+    val premeasuredLayoutProvider: () -> LyricLayout? = remember {
+        { premeasuredLyricLayout.value }
+    }
+    val lyricsAnchorSink: (Float) -> Unit = remember {
+        { anchor ->
+            if (anchor != lyricsAnchorState.floatValue) lyricsAnchorState.floatValue = anchor
+        }
+    }
+    val lyricsPositionProvider: () -> Long = remember(durationMs, lyricOffset) {
+        {
+            if (scrubbingState.value) {
+                (durationMs * scrubFractionState.value).toLong() - lyricOffset
+            } else {
+                Playback.controller.progress.value.positionMs - lyricOffset
+            }
+        }
+    }
+    val lyricsSeekHandler: (Long) -> Unit = remember(lyricOffset) {
+        { target -> Playback.controller.seekTo(target + lyricOffset) }
+    }
+    val lyricsEmptyContent: @Composable () -> Unit = remember {
+        {
+            LyricPlaceholder(
+                loadState = state.lyricState,
+                onSearch = { state.openLyricSearch() },
+                onReload = {
+                    state.displayedTrack(state.playback.value.trackId)
+                        ?.let { state.loadLyrics(it) }
+                },
+            )
+        }
+    }
+    val lyricsPositionKey = remember(trackView.id, lyricOffset) { trackView.id to lyricOffset }
 
     // 封面页整页可下滑收起，其他页只认顶部区域，避免抢歌词拖动与列表滚动。
     val dismissModifier = Modifier.pointerInput(pagerState, topDismissZonePx) {
@@ -570,36 +665,20 @@ fun PlayerScreen(
                                     ) {
                                         AppleMusicLyrics(
                                             lines = lyrics?.lines.orEmpty(),
-                                            position = {
-                                                if (scrubbingState.value) {
-                                                    (durationMs * scrubFractionState.value).toLong() - lyricOffset
-                                                } else {
-                                                    Playback.controller.progress.value.positionMs - lyricOffset
-                                                }
-                                            },
+                                            position = lyricsPositionProvider,
                                             isPlaying = playback.isPlaying && !scrubbingState.value,
                                             paused = !playback.isPlaying,
-                                            onActiveAnchorChanged = { anchor ->
-                                                if (anchor != lyricsAnchorPx) lyricsAnchorPx = anchor
-                                            },
+                                            onActiveAnchorChanged = lyricsAnchorSink,
                                             instantEntry = instantLyricsEntry,
-                                            onSeek = { target -> Playback.controller.seekTo(target + lyricOffset) },
-                                            style = LyricStyle.Default,
+                                            onSeek = lyricsSeekHandler,
+                                            style = lyricStyle,
                                             litColor = playerForeground(),
                                             baseColor = playerForeground(),
                                             // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
-                                            positionKey = trackView.id to lyricOffset,
+                                            positionKey = lyricsPositionKey,
                                             activeProvider = activeProvider,
-                                            emptyContent = {
-                                                LyricPlaceholder(
-                                                    loadState = state.lyricState,
-                                                    onSearch = { state.openLyricSearch() },
-                                                    onReload = {
-                                                    state.displayedTrack(state.playback.value.trackId)
-                                                        ?.let { state.loadLyrics(it) }
-                                                },
-                                            )
-                                            },
+                                            premeasuredLayout = premeasuredLayoutProvider,
+                                            emptyContent = lyricsEmptyContent,
                                         )
                                     }
                                 }
@@ -734,10 +813,11 @@ private fun PlayerPageHost(
     content: @Composable (activeProvider: () -> Boolean) -> Unit,
 ) {
     if (!visitedPages[tab.ordinal].value) return
-    content {
-        val index = tab.ordinal
-        pagerState.currentPage == index || pagerState.targetPage == index
+    val index = tab.ordinal
+    val activeProvider: () -> Boolean = remember(pagerState, index) {
+        { pagerState.currentPage == index || pagerState.targetPage == index }
     }
+    content(activeProvider)
 }
 
 @Composable

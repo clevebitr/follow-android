@@ -3,10 +3,13 @@ package dev.follow.music.ui.lyrics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import dev.follow.music.core.LyricLine
 import kotlin.math.max
 
@@ -185,6 +188,8 @@ class LyricLayout private constructor(
     val rows: List<RowSpec>,
     val contentHeightPx: Float,
     val widthPx: Int,
+    val style: LyricStyle,
+    val density: Density,
 ) {
 
     /**
@@ -396,9 +401,42 @@ class LyricLayout private constructor(
                 rows = rows,
                 contentHeightPx = cursor,
                 widthPx = widthPx,
+                style = style,
+                density = density,
             )
         }
     }
+}
+
+/**
+ * 在后台线程完成整份歌词的排版。
+ *
+ * TextMeasurer 自带缓存并非线程安全，这里用独立的测量器在后台线程算出只读结果，
+ * 主线程复用时不再触碰字体解析与逐行排版；首次使用内置可变字体的解包与解析也在后台完成。
+ */
+internal fun measureLyricLayoutOffMain(
+    fontFamilyResolver: FontFamily.Resolver,
+    localeList: LocaleList,
+    lines: List<LyricLine>,
+    widthPx: Int,
+    density: Density,
+    layoutDirection: LayoutDirection,
+    style: LyricStyle,
+): LyricLayout {
+    val measurer = TextMeasurer(
+        fontFamilyResolver,
+        localeList,
+        density,
+        layoutDirection,
+        4,
+    )
+    return LyricLayout.measure(
+        measurer = measurer,
+        lines = lines,
+        widthPx = widthPx,
+        density = density,
+        style = style,
+    )
 }
 
 /**

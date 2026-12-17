@@ -180,7 +180,10 @@ import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.rememberArtworkPalette
 import dev.follow.music.ui.theme.WindowSize
 import dev.follow.music.ui.theme.windowSizeOf
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -268,6 +271,18 @@ fun App(
     // 也不靠本层测量后回填，因此首帧就是正确档位，不会先按手机宽度排一次再重排。
     val container = LocalWindowInfo.current.containerDpSize
     val window = remember(container) { windowSizeOf(container) }
+
+    // 歌词页内置的可变字体体积较大，启动后先在后台解包并解析，
+    // 播放页展开前预热歌词排版时可以直接命中字体缓存，不再在动画帧上等字体加载。
+    val lyricFontFamily = rememberLyricFontFamily()
+    val lyricFontResolver = LocalFontFamilyResolver.current
+    LaunchedEffect(Unit) {
+        // 先让首帧落位，再在后台解包字体，避免与冷启动首屏争抢主线程与磁盘。
+        withFrameNanos { }
+        withContext(Dispatchers.Default) {
+            runCatching { lyricFontResolver.preload(lyricFontFamily) }
+        }
+    }
 
     LaunchedEffect(sharedText) {
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -1010,6 +1025,9 @@ fun App(
                                     requestedPage = requestedPlayerPage,
                                     pauseRhythm = { !ambientReady.value },
                                     progressEnabled = { playerChromeSettledState.value },
+                                    lyricsPrewarmSettled = {
+                                        playerChromeSettledState.value && !playerPreparing
+                                    },
                                     onDismissDragStart = onDismissDragStart,
                                     onDismissDragChange = onDismissDragChange,
                                     onDismissDragEnd = onDismissDragEnd,
