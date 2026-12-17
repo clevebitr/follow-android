@@ -15,6 +15,8 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
 import kotlinx.serialization.SerialName
@@ -316,6 +318,9 @@ object QqMusicProvider : LyricProvider {
     /** QRC 解密后的结果缓存：逐字探测与选中取词共用一份，避免重复请求与解密。 */
     private val qrcCache = mutableMapOf<String, QrcPayload?>()
 
+    /** 筛选歌词时会并发探测多条候选，缓存访问要互斥。 */
+    private val qrcCacheLock = Mutex()
+
     private data class QrcPayload(val content: String, val wordSync: Boolean)
 
     override suspend fun hasWordSync(candidate: LyricCandidate): Boolean {
@@ -324,10 +329,14 @@ object QqMusicProvider : LyricProvider {
     }
 
     private suspend fun loadQrcPayload(songMid: String): QrcPayload? {
-        if (qrcCache.containsKey(songMid)) return qrcCache[songMid]
+        qrcCacheLock.withLock {
+            if (qrcCache.containsKey(songMid)) return qrcCache[songMid]
+        }
         val payload = runCatching { requestQrcPayload(songMid) }.getOrNull()
-        if (qrcCache.size >= 48) qrcCache.clear()
-        qrcCache[songMid] = payload
+        qrcCacheLock.withLock {
+            if (qrcCache.size >= 48) qrcCache.clear()
+            qrcCache[songMid] = payload
+        }
         return payload
     }
 
