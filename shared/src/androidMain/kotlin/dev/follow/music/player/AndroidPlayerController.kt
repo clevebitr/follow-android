@@ -169,7 +169,11 @@ private class AndroidPlayerController(
 
     override fun togglePlayPause() {
         val mediaController = controller ?: return
-        if (mediaController.isPlaying) mediaController.pause() else mediaController.play()
+        // 用「是否应当播放」判断而不是 isPlaying：缓冲期间 isPlaying 也是 false，
+        // 拿它当依据会把暂停点成再播一次。播放结束后再按则从头重播。
+        val shouldPause = mediaController.playWhenReady &&
+            mediaController.playbackState != Player.STATE_ENDED
+        if (shouldPause) mediaController.pause() else mediaController.play()
     }
 
     override fun next() {
