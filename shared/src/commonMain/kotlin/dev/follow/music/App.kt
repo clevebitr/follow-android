@@ -331,7 +331,7 @@ fun App(
 
     val overlayVisible = state.search.visible || state.edit.visible ||
         state.match.visible || state.playlistDialog.visible || state.offsetPanel.visible ||
-        state.importSession.visible
+        state.importSession.visible || state.queuePanel != QueuePanel.Hidden
 
     val detailTop = state.detailStack.lastOrNull()
     // 退出动画期间仍要画上一页，否则滑出过程会变成空白页。
@@ -808,6 +808,7 @@ fun App(
             state.importSession.visible -> state.dismissImportSheet()
             // 详情层盖在播放页之上时，系统返回只收详情，不收起整个播放页。
             state.detailStack.isNotEmpty() -> state.back()
+            state.queuePanel != QueuePanel.Hidden -> state.closeQueuePanel()
             state.screen is Screen.Player -> requestCollapse()
             else -> state.back()
         }
