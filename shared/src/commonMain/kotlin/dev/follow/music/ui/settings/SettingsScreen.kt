@@ -842,7 +842,7 @@ private enum class WebDavField(val title: String, val placeholder: String) {
 /**
  * WebDAV 同步分组。
  *
- * 只暴露五件事：改地址、改凭据、测连接、上传、恢复；
+ * 只暴露六件事：改地址、改凭据、HTTP 开关、测连接、上传、恢复；
  * 上传与恢复各自单向、互不自动触发：上传只写远端，恢复只写本机。
  */
 @Composable

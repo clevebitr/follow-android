@@ -937,10 +937,6 @@ fun App(
     AppThemeHost(
         appearance = state.appearance,
         coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
-        // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判停；
-        // 否则停在列表换歌时配色永远不更新。
-        // 正在打开但覆盖层还没建起来（冷启动等胶囊入场）不算静置：
-        // 此时 keepPlayer 仍为 false，若照旧判成静置，取色会在展开动画中途套用。
         settled = {
             // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判停；
             // 否则停在列表换歌时配色永远不更新。
@@ -1058,7 +1054,6 @@ fun App(
                 }
 
                 // 详情层（艺术家 / 专辑）盖在播放页之上：返回只收详情，不打断播放。
-                // 详情层是模态层而不是底部导航分区，入口见 ui-ArtistDetail.md
                 // agents see: .agents/memories/codes/ui-App.md#详情层盖在播放页之上
                 AnimatedVisibility(
                     visible = detailTop != null,
@@ -1518,11 +1513,9 @@ private fun MainShell(
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
-                // 分区页面必须保留在组合里，否则每次切页都要重建整棵子树
+                // 四个分区放在禁用滑动的分页里：访问过的页面保持组合，切页只平移图层，
+                // 不再销毁重建整棵子树。禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
                 // agents see: .agents/memories/codes/ui-App.md#分区切页保留页面
-                // 四个分区放在一个禁用滑动的分页里：访问过的页面保持组合，
-                // 切页只是平移图层，不再销毁重建整棵子树。
-                // 禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
                 val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })

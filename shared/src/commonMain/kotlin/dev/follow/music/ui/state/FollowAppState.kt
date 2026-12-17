@@ -398,7 +398,7 @@ class FollowAppState(
     /** 当前播放上下文来自哪张歌单；非空时本次收听单独计到该歌单上。 */
     private var listeningPlaylistId: String? = null
 
-    /** 一次性轻提示：界面用 Snackbar 展示，展示后即弃，不参与重组状态。 */
+    /** 一次性轻提示：走独立提示通道，由界面底部胶囊提示条展示，展示后即弃。 */
     private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
     val notices: SharedFlow<String> = mutableNotices.asSharedFlow()
 
