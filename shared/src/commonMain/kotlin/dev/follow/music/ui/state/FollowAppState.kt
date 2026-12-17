@@ -3009,6 +3009,8 @@ class FollowAppState(
         resumePositionMs = stored.resumePositionMs,
         lastPlayedAtMs = stored.lastPlayedAtMs,
         firstPlayedAtMs = stored.firstPlayedAtMs,
+        playCount = stored.playCount,
+        listenedMs = stored.listenedMs,
         metadataSource = stored.metadataSource,
         localAudioUri = stored.localAudioUri ?: fresh.localAudioUri,
     )
@@ -3054,6 +3056,7 @@ class FollowAppState(
         currentTrackId = playback.value.trackId,
         history = library.history,
         libraryGrid = library.libraryGrid,
+        librarySort = library.librarySort,
         artistStats = library.artistStats,
     )
 
@@ -3112,7 +3115,4 @@ class FollowAppState(
         const val SYNC_PATH = "follow/follow-sync.json"
         /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
         const val BATCH_INTERVAL_MS = 400L
-        /** 本地导入后依次预取歌词的间隔，避免批量导入时请求过密。 */
-        const val LOCAL_LYRIC_INTERVAL_MS = 300L
-    }
-}
+        /** 本地导入后依次预取歌词的间隔，避免批量导入�
