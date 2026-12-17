@@ -162,7 +162,11 @@ class FollowPlaybackService : MediaSessionService() {
         AudioProcessingRuntime.initialize { AudioSettingsStore.load() }
         // 界面尚未创建时也要知道律动背景是否开启；否则关闭了还会白跑分析。
         MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
-        loudnessRecords.putAll(LoudnessStore.load())
+        // 逐曲响度记录可能较大，改到后台读入；未读完时按未缓存曲目边播边测。
+        ioScope.launch {
+            val loaded = runCatching { LoudnessStore.load() }.getOrDefault(emptyMap())
+            loudnessRecords.putAll(loaded)
+        }
 
         // 渠道先由本服务建好，媒体通知沿用同一个 id，就有了中文名与静音设置。
         ensureChannels()
