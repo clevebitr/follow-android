@@ -79,9 +79,11 @@ fun listeningStats(
     nowMs: Long,
     zone: TimeZone = TimeZone.currentSystemDefault(),
 ): ListeningStats {
-    if (tracks.isEmpty()) return ListeningStats()
+    // 占位曲目只有元数据、没有音频源，不计入曲库数量与艺人/曲目统计。
+    val visibleTracks = tracks.filterNot { it.pendingSource }
+    if (visibleTracks.isEmpty()) return ListeningStats()
 
-    val byId = tracks.associateBy { it.id }
+    val byId = visibleTracks.associateBy { it.id }
     val today = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(zone).date
 
     val dailySlots = (DAILY_WINDOW - 1 downTo 0).map { offset ->
@@ -104,7 +106,7 @@ fun listeningStats(
     }
 
     // 合作曲按每一位作者分别计入：整串「A/B/C」当一个人会让常听榜失真。
-    val topArtists = tracks
+    val topArtists = visibleTracks
         .flatMap { track ->
             val names = track.artists.ifEmpty { listOf("未知艺人") }
             names.distinct().map { name -> name to track }
@@ -120,7 +122,7 @@ fun listeningStats(
         .sortedWith(compareByDescending<ArtistListening> { it.listenedMs }.thenByDescending { it.playCount })
         .take(TOP_LIMIT)
 
-    val topTracks = tracks
+    val topTracks = visibleTracks
         .filter { it.listenedMs > 0L || it.playCount > 0 }
         .sortedWith(compareByDescending<Track> { it.listenedMs }.thenByDescending { it.playCount })
         .take(TOP_LIMIT)
@@ -132,10 +134,10 @@ fun listeningStats(
         .take(RECENT_LIMIT)
 
     return ListeningStats(
-        trackCount = tracks.size,
-        totalDurationMs = tracks.sumOf { it.durationMs },
-        totalPlayedMs = tracks.sumOf { it.listenedMs },
-        totalPlayCount = tracks.sumOf { it.playCount },
+        trackCount = visibleTracks.size,
+        totalDurationMs = visibleTracks.sumOf { it.durationMs },
+        totalPlayedMs = visibleTracks.sumOf { it.listenedMs },
+        totalPlayCount = visibleTracks.sumOf { it.playCount },
         todayPlayedMs = dailyTotals[todayStart] ?: 0L,
         daily = daily,
         topArtists = topArtists,
