@@ -100,3 +100,9 @@
   避免正好压在展开动画或切歌淡入淡出上；等待标志取 `!playerTransitionActive && (!keepPlayer || chromeProgress >= 0.999f)`。
   不能直接复用 `playerChromeSettled`：播放页从未打开或已收起时 `chromeProgress` 停在 0，
   在列表里切歌会让配色永远等不到更新。
+- 等待标志必须包含播放页打开但覆盖层还没建起来的阶段（冷启动先准备播放页与胶囊入场时
+  `keepPlayer` 可能为 false）：早期按 `(!keepPlayer || chromeProgress >= 0.999f)` 判静置，
+  会在入场动画中途就套用新配色，一次换色重组把整段动画吃掉；现在以
+  `state.screen !is Screen.Player || (keepPlayer && chromeProgress >= 0.999f)` 为准。
+- 注意配色不能推迟到播放页关闭后再更新：用户会看到封面/背景已经变色而主题色不跟随，
+  表现为「取色坏了」；只能延迟到展开动画结束之后。

@@ -1,8 +1,11 @@
 package dev.follow.music.ui.state
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.AlbumDetail
 import dev.follow.music.core.ArtistAlbum
@@ -92,6 +95,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
@@ -331,6 +336,13 @@ object AppState {
  * 负责链接导入、播放编排、歌词取用、曲目信息维护、歌单与缓存运维。
  * 音频直链只在内存里保留一份，重启后按需重新解析；磁盘上只有元数据、歌词与进度。
  */
+/** 曲库行需要的轻量播放快照：只含当前曲目与播放/暂停，不含时长与缓冲。 */
+@Immutable
+data class PlayingUi(
+    val trackId: String?,
+    val isPlaying: Boolean,
+)
+
 class FollowAppState(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
@@ -535,6 +547,15 @@ class FollowAppState(
 
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
+    // 起播事件只推进行内快照，播放页打开期间不推给被盖住的曲库
+    // agents see: .agents/memories/codes/state-FollowAppState.md#起播事件与曲库行的订阅边界
+    /**
+     * 正在播放的曲目与播放状态：曲库行只在自己组合里读这份状态，
+     * 起播/暂停时只有行内小节点重组，不带着整个曲库与顶栏重走一遍。
+     */
+    private val playingUiState = mutableStateOf(PlayingUi(null, false))
+    val playingUi: State<PlayingUi> get() = playingUiState
+
     init {
         // 后台播放服务可能先于界面启动，设置要在状态中枢创建时就推给运行时。
         AudioProcessingRuntime.update(audioSettings)
@@ -558,6 +579,26 @@ class FollowAppState(
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
+        // 当前曲目与播放/暂停单独成一份轻量状态：行内读取，不在曲库根组合订阅。
+        // 播放页打开期间不推给曲库：下方列表被盖住，更新只会让行重组并触发语义树检查，
+        // 正好落在胶囊入场和展开帧上；退回分区时再按最新播放快照对齐一次。
+        scope.launch {
+            playback
+                .map { PlayingUi(it.trackId, it.isPlaying) }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    if (screenState !is Screen.Player) playingUiState.value = snapshot
+                }
+        }
+        scope.launch {
+            snapshotFlow { screenState !is Screen.Player }
+                .distinctUntilChanged()
+                .collect { visible ->
+                    if (!visible) return@collect
+                    val snapshot = playback.value
+                    playingUiState.value = PlayingUi(snapshot.trackId, snapshot.isPlaying)
+                }
+        }
         // 进度单独订阅：只用来累计收听时长与结算续播位置，不参与界面重组。
         scope.launch {
             Playback.controller.progress.collect { progress -> onProgressTick(progress) }
@@ -569,13 +610,16 @@ class FollowAppState(
     fun currentTrack(state: PlaybackState): Track? = trackById(state.trackId)
 
     /** 界面展示用的曲目：用户刚选中的 pending 优先，切歌回调追上后回到真实播放项。 */
-    fun displayedTrack(state: PlaybackState): Track? {
+    fun displayedTrack(state: PlaybackState): Track? = displayedTrack(state.trackId)
+
+    /** 只按播放器曲目 id 取展示曲目；根组合只需订阅 id，不跟着进度外的播放快照重组。 */
+    fun displayedTrack(trackId: String?): Track? {
         val pending = pendingTrackId
         if (pending != null) {
             val pendingTrack = trackById(pending)
             if (pendingTrack != null) return pendingTrack
         }
-        return trackById(state.trackId)
+        return trackById(trackId)
     }
 
     fun trackById(id: String?): Track? {

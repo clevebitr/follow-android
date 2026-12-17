@@ -176,13 +176,13 @@
 
 - 冷启动没有正在播放的曲子时，胶囊原来要求 `playback.hasTrack && hasNowPlaying` 才显示；
   用户点歌后播放器异步解析/起播还没追上，胶囊不存在，`PlayerExpandTransition` 拿不到源矩形，
-  展开动画直接丢失，只剩封面突然铺在曲库上。现在胶囊可见性由 `capsuleVisibility` 按
-  `track != null`（`displayedTrack` 已含 pending 曲目）驱动，点歌即按库内曲目先落位，
-  展开与封面共享变形都有载体。
-- 冷启动点歌的胶囊入场改为从底部滑入并淡入（`capsuleVisibility` 用 `MutableTransitionState` 持有），
-  但播放页展开必须等它落定后再建覆盖层：`playerVisible` 的协程先等 `currentState && isIdle`
-  并补一帧，再设 `keepPlayer`/`playerTransitionActive`，否则两套位移同时跑会让展开起点漂移、
-  首帧画面像整页直接铺开；胶囊已存在时 `isIdle` 为真直接跳过等待。
+  展开动画直接丢失，只剩封面突然铺在曲库上。现在胶囊存在性由 `trackDisplay` 驱动，
+  点歌即按库内曲目先落位，展开与封面共享变形都有载体。
+- 冷启动点歌不再用 `AnimatedVisibility` 等入场落定后再建覆盖层：那样首次组合与测量会落在
+  胶囊落位后的空白期，表现为展开前整段卡顿。现在 `playerPreparing` 先把播放页以不绘制状态
+  组合好，再由 `capsuleEnter` 驱动胶囊滑入，随后才启动弹簧。
+- 准备期间 `PreparedPlayerLayer` 把覆盖层放到分区壳下方并清空语义：即使覆盖层已经组合好布局，
+  也不能抢走胶囊/分区的触摸，也不能把隐藏控件暴露给无障碍服务；准备完成后再抬回上层。
 - 展开流程等胶囊外框、胶囊封面与播放页封面矩形都上报并稳定一帧后才启动弹簧；
   过渡开关（`playerTransitionActive`）与这些矩形只能在绘制/图层/lambda 里读，
   不能在 App 或 PlayerScreen 组合期读：翻转一次就会整树重组并吃掉入场收尾帧。
@@ -228,3 +228,33 @@
   真实胶囊里做；交接帧靠包边、内层底色和圆角连续即可。
 - 播放队列长开后，在主内容之上、底部胶囊与导航之下铺一层点击收起层：点胶囊与队列之外
   任意区域先收起队列，不误触下层列表；切分区、打开播放页与上滑展开胶囊也会顺势收起队列。
+
+
+# 冷启动先准备播放页再放胶囊入场
+
+- 冷启动点歌时播放页首次组合、测量与布局在 debug 包要一百多毫秒；如果按原顺序先播胶囊入场、
+  落定后再创建播放页，这段开销会变成胶囊落位后的整段卡顿，展开动画迟迟不开始。
+- 现在由 `playerPreparing` 把播放页先以不绘制状态（`PlayerExpandTransition` 的 `preparing` 分支）
+  组合并测好，再把真实胶囊送入并展开；总耗时不变，但首次布局不落在任何动画帧上。
+- 胶囊入场不再用 `AnimatedVisibility`，改由 `capsuleEnter: Animatable` 驱动：
+  `capsulePresent` 在曲目出现时就组合迷你条（入场进度为 0，位于屏幕下方且透明），
+  首帧组合与测量和播放页准备同一帧完成，动画阶段只剩位移与淡变。
+  位移必须用 `Modifier.offset { }` 而不是 `graphicsLayer`，这样 `onGloballyPositioned`
+  会在滑入过程中收到真实胶囊矩形，展开时的源矩形不会停在屏幕外。
+- `capsuleProgressPaint` 在播放页打开与胶囊入场期间关闭：胶囊进度底色仍订阅进度以保持数值新鲜，
+  但隐藏时只写普通数组，不写 Compose 状态，避免每次 120 毫秒进度刷新都触发语义树检查。
+- 准备期间按返回要取消准备协程，并把 `capsuleEnter` 直接 `snapTo(1f)` 再退回分区，
+  否则胶囊会停在半途。
+- 隐藏组合的播放页若仍能命中测试，会挡住胶囊与列表点击；`PreparedPlayerLayer` 用 zIndex
+  压到分区壳之后，并在隐藏时清空语义。
+
+# 根组合只订阅播放展示字段
+
+- `FollowAppState.playback` 的每次快照变化（缓冲、时长、播放/暂停）都会带动读取它的组合重组。
+  根 `App` 若直接 `collectAsState()`，冷启动起播的几次事件会重走整棵根组合并打断胶囊入场。
+- 根组合改为只订阅 `PlaybackDisplay(trackId,title,artist,coverUrl)`，再用 `derivedStateOf`
+  生成只含展示字段的 `TrackDisplay`；曲库统计变化（播放次数、收听时长）替换整份曲库时
+  展示快照相等，根组合不再重组。
+- 迷你条只订阅 `isPlaying`；时长、当前曲目在长按手势与进度绘制里实时读取 `state.playback.value`。
+- 写作注意：`collectAsState()` 是 @Composable，不能放进 `remember { }` 块里；
+  先 `val flow = remember(state) { ... }` 再 `flow.collectAsState(initial)`。

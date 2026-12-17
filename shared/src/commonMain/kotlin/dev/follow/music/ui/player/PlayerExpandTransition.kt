@@ -58,6 +58,8 @@ internal fun PlayerExpandTransition(
     expectSource: Boolean = false,
     /** 收起已经基本落到胶囊：本层让位给真实迷你胶囊，避免最后一帧内容跳变。 */
     yieldToCapsule: () -> Boolean = { false },
+    /** 冷启动先暗中组合并测量播放页，此时不绘制，也不遮住还没入场的真实胶囊。 */
+    preparing: () -> Boolean = { false },
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -74,6 +76,7 @@ internal fun PlayerExpandTransition(
             .fillMaxSize()
             // 过渡状态只在绘制阶段读：胶囊矩形上报与过渡开关翻转都不触发这里重新组合。
             .drawWithContent {
+                if (preparing()) return@drawWithContent
                 val source = sourceBounds()
                 when {
                     active() && source != null -> {

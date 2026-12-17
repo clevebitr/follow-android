@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -102,6 +103,7 @@ import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.PlayingUi
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
 import dev.follow.music.ui.theme.FollowRadius
@@ -119,8 +121,6 @@ import dev.follow.music.ui.theme.LocalWindowSize
 @Composable
 fun LibraryScreen(
     state: FollowAppState,
-    playingTrackId: String?,
-    isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val page = state.libraryPage
@@ -176,8 +176,7 @@ fun LibraryScreen(
             when (LibraryPage.entries[index]) {
                 LibraryPage.Tracks -> TracksPage(
                     state = state,
-                    playingTrackId = playingTrackId,
-                    isPlaying = isPlaying,
+                    playing = state.playingUi,
                     topBar = topBar,
                     gridMode = state.libraryGrid,
                 )
@@ -214,8 +213,7 @@ private fun LibraryPageChips(
 @Composable
 private fun TracksPage(
     state: FollowAppState,
-    playingTrackId: String?,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     topBar: FollowTopBarState,
     gridMode: Boolean,
 ) {
@@ -291,8 +289,7 @@ private fun TracksPage(
                     items(tracks, key = { it.id }) { track ->
                         LibraryGridCell(
                             track = track,
-                            active = track.id == playingTrackId,
-                            isPlaying = isPlaying,
+                            playing = playing,
                             selectionMode = selectionMode,
                             selected = track.id in selectedIds,
                             actions = actions,
@@ -330,8 +327,7 @@ private fun TracksPage(
                     items(tracks, key = { it.id }) { track ->
                         TrackRow(
                             track = track,
-                            active = track.id == playingTrackId,
-                            isPlaying = isPlaying,
+                            playing = playing,
                             selectionMode = selectionMode,
                             selected = track.id in selectedIds,
                             actions = actions,
@@ -465,14 +461,16 @@ private fun BatchBar(
 @Composable
 private fun LibraryGridCell(
     track: Track,
-    active: Boolean,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     selectionMode: Boolean,
     selected: Boolean,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val snapshot = playing.value
+    val active = track.id == snapshot.trackId
+    val isPlaying = snapshot.isPlaying
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -799,14 +797,16 @@ private fun LibraryHeader(
 @Composable
 private fun TrackRow(
     track: Track,
-    active: Boolean,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     selectionMode: Boolean,
     selected: Boolean,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val snapshot = playing.value
+    val active = track.id == snapshot.trackId
+    val isPlaying = snapshot.isPlaying
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(

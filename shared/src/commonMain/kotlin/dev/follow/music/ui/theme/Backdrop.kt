@@ -57,13 +57,14 @@ fun FollowBackdrop(
     coverUrl: String?,
     modifier: Modifier = Modifier,
     scrim: Color = MaterialTheme.colorScheme.surface,
+    paused: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalContext.current
     val surface = MaterialTheme.colorScheme.surface
     val fluid = style == BackdropStyle.Fluid
     val dark = currentIsDarkTheme
-    val field = if (fluid) rememberFluidField(rememberFluidColors(LocalArtworkPalette.current)) else null
+    val field = if (fluid) rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused) else null
     val scrimShader = remember(scrim, fluid, dark) {
         when {
             fluid -> fluidScrimBrush(scrim, dark)
@@ -283,14 +284,18 @@ private class FluidField(initial: FluidColors) {
 }
 
 @Composable
-private fun rememberFluidField(target: FluidColors): FluidField {
+private fun rememberFluidField(target: FluidColors, paused: () -> Boolean): FluidField {
     val field = remember { FluidField(target) }
     val latest = rememberUpdatedState(target)
+    val latestPaused = rememberUpdatedState(paused)
 
     LaunchedEffect(Unit) {
         var phase = 0f
         while (true) {
             delay(BackdropDefaults.DriftTickMs)
+            // 过渡动画期间不写相位：每次状态写入都会触发一次语义树检查，
+            // 慢速流动停半秒肉眼无感，展开帧预算却要留给容器与面板弹簧。
+            if (latestPaused.value()) continue
             phase = (phase + BackdropDefaults.DriftTickMs / BackdropDefaults.DriftDurationMs.toFloat()) % 1f
             field.phase = phase
             field.retarget(latest.value)

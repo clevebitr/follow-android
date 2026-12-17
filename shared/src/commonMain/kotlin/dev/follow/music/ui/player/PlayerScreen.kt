@@ -77,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -113,10 +114,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ImageThumbSmall
@@ -181,16 +180,30 @@ private data class PlayerTrackInfo(
     val album: String,
 )
 
-private fun playerTrackInfoOf(track: Track?): PlayerTrackInfo =
+/** 播放页展示与歌词排版需要的曲目快照：统计字段变化不会替换它。 */
+@Immutable
+private data class PlayerTrackView(
+    val id: String?,
+    val title: String,
+    val artist: String,
+    val artists: List<String>,
+    val album: String,
+    val coverUrl: String?,
+    val lyricOffsetMs: Long,
+)
+
+private fun playerTrackViewOf(track: Track?): PlayerTrackView =
     if (track == null) {
-        PlayerTrackInfo(null, "", "", emptyList(), "")
+        PlayerTrackView(null, "", "", emptyList(), "", null, 0L)
     } else {
-        PlayerTrackInfo(
+        PlayerTrackView(
             id = track.id,
             title = track.title,
             artist = track.displayArtist,
             artists = track.artists,
             album = track.album,
+            coverUrl = track.coverUrl,
+            lyricOffsetMs = track.lyricOffsetMs,
         )
     }
 
@@ -250,18 +263,35 @@ fun PlayerScreen(
     requestedPage: Int? = null,
     /** 展开/收起过渡期间暂停控制面板的星尘律动，等过渡结束后再开始重绘。 */
     pauseRhythm: () -> Boolean = { false },
+    /** 过渡期间暂停进度条订阅：每次进度刷新都会让滑块重组并触发语义检查。 */
+    progressEnabled: () -> Boolean = { true },
     onDismissDragStart: () -> Unit = {},
     onDismissDragChange: (Float) -> Unit = {},
     onDismissDragEnd: (Float) -> Unit = {},
     onDismissDragCancel: () -> Unit = {},
 ) {
     val playback by state.playback.collectAsState()
-    val track = state.displayedTrack(playback)
-    val trackInfo = remember(track?.id, track?.title, track?.artist, track?.artistNames, track?.album) {
-        playerTrackInfoOf(track)
+    // 曲目展示快照按需重算：播放次数、收听时长等统计落盘不触发整页重组。
+    val trackView by remember(state, playback.trackId) {
+        derivedStateOf { playerTrackViewOf(state.displayedTrack(state.playback.value.trackId)) }
     }
-    val coverKey = remember(track?.id, track?.coverUrl) {
-        PlayerCoverKey(id = track?.id, coverUrl = track?.coverUrl)
+    val trackInfo = remember(
+        trackView.id,
+        trackView.title,
+        trackView.artist,
+        trackView.artists,
+        trackView.album,
+    ) {
+        PlayerTrackInfo(
+            id = trackView.id,
+            title = trackView.title,
+            artist = trackView.artist,
+            artists = trackView.artists,
+            album = trackView.album,
+        )
+    }
+    val coverKey = remember(trackView.id, trackView.coverUrl) {
+        PlayerCoverKey(id = trackView.id, coverUrl = trackView.coverUrl)
     }
 
     // 拖动进度状态用容器对象持有，不在本层读值：拖动过程中只重组滑块叶子。
@@ -309,7 +339,7 @@ fun PlayerScreen(
 
     val window = LocalWindowSize.current
     val durationMs = playback.durationMs
-    val lyricOffset = track?.lyricOffsetMs ?: 0L
+    val lyricOffset = trackView.lyricOffsetMs
     val latestDismissStart = rememberUpdatedState(onDismissDragStart)
     val latestDismissChange = rememberUpdatedState(onDismissDragChange)
     val latestDismissEnd = rememberUpdatedState(onDismissDragEnd)
@@ -390,7 +420,8 @@ fun PlayerScreen(
             // 背景单独成层，过渡时只让背景透明度随容器进度变化，不影响上层文字与歌词。
             FollowBackdrop(
                 style = state.appearance.backdrop,
-                coverUrl = track?.coverUrl ?: playback.coverUrl,
+                coverUrl = trackView.coverUrl ?: playback.coverUrl,
+                paused = pauseRhythm,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) },
@@ -432,7 +463,7 @@ fun PlayerScreen(
 
                     Spacer(Modifier.weight(1f))
 
-                    PlayerTopMenu(state = state, track = track)
+                    PlayerTopMenu(state = state, trackId = trackView.id)
                 }
 
                 // 外层不加图层变换：位置读数不受缩放/平移反馈影响，避免手拖时抖动。
@@ -557,14 +588,17 @@ fun PlayerScreen(
                                             litColor = playerForeground(),
                                             baseColor = playerForeground(),
                                             // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
-                                            positionKey = track?.id to lyricOffset,
+                                            positionKey = trackView.id to lyricOffset,
                                             activeProvider = activeProvider,
                                             emptyContent = {
                                                 LyricPlaceholder(
                                                     loadState = state.lyricState,
                                                     onSearch = { state.openLyricSearch() },
-                                                    onReload = { track?.let { state.loadLyrics(it) } },
-                                                )
+                                                    onReload = {
+                                                    state.displayedTrack(state.playback.value.trackId)
+                                                        ?.let { state.loadLyrics(it) }
+                                                },
+                                            )
                                             },
                                         )
                                     }
@@ -572,7 +606,7 @@ fun PlayerScreen(
 
                                 PlayerTab.Stats -> StatsInfoPanel(
                                     state = state,
-                                    track = track,
+                                    trackId = trackView.id,
                                     maxWidth = window.playerMaxWidth,
                                     activeProvider = activeProvider,
                                 )
@@ -585,7 +619,13 @@ fun PlayerScreen(
                 playback.error?.let { message ->
                     PlaybackErrorBanner(
                         message = message,
-                        onRetry = track?.let { current -> { state.play(current, restart = true) } },
+                        onRetry = trackView.id?.let { trackId ->
+                            {
+                                state.trackById(trackId)?.let { current ->
+                                    state.play(current, restart = true)
+                                }
+                            }
+                        },
                         modifier = Modifier.widthIn(max = window.playerMaxWidth),
                     )
                 }
@@ -594,14 +634,16 @@ fun PlayerScreen(
                     modifier = Modifier
                         .widthIn(max = window.playerMaxWidth)
                         .fillMaxWidth()
-                        .offset {
+                        // 面板滑入只改图层位移：用 offset 逐帧改布局位置会让语义树边界持续变动，
+                        // 开着无障碍服务时每帧的语义更新被节流成 10ms 级主线程卡顿。
+                        .graphicsLayer {
                             val progress = panelProgress().coerceIn(0f, 1f)
                             val travel = if (panelHeightPx > 0f) {
-                                panelHeightPx + with(density) { 12.dp.toPx() }
+                                panelHeightPx + 12.dp.toPx()
                             } else {
-                                with(density) { 220.dp.toPx() }
+                                220.dp.toPx()
                             }
-                            IntOffset(0, ((1f - progress) * travel).roundToInt())
+                            translationY = (1f - progress) * travel
                         }
                         .onSizeChanged { size ->
                             panelHeightPx = size.height.toFloat()
@@ -630,6 +672,7 @@ fun PlayerScreen(
                             state.appearance.panelRhythmEnabled && !pauseRhythm()
                         },
                         rhythmIntensity = state.appearance.panelRhythmStrength,
+                        progressEnabled = progressEnabled,
                     )
                 }
             }
@@ -700,7 +743,7 @@ private fun PlayerPageHost(
 @Composable
 private fun PlayerTopMenu(
     state: FollowAppState,
-    track: Track?,
+    trackId: String?,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
@@ -711,7 +754,7 @@ private fun PlayerTopMenu(
             expanded = menuOpen,
             onDismiss = { menuOpen = false },
             state = state,
-            track = track,
+            trackId = trackId,
         )
     }
 }
@@ -923,10 +966,12 @@ private fun CoverPanel(
 @Composable
 private fun StatsInfoPanel(
     state: FollowAppState,
-    track: Track?,
+    trackId: String?,
     maxWidth: Dp,
     activeProvider: () -> Boolean,
 ) {
+    // 统计页自身订阅曲库统计：只有真正可见时统计更新才重组这一页。
+    val track = state.trackById(trackId)
     val cardColors = playerForeground(0.10f)
     val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
     val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
@@ -1246,6 +1291,7 @@ private fun PlayerPlaybackSlider(
     scrubFractionState: MutableState<Float>,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
+    progressEnabled: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     PlaybackSlider(
@@ -1255,6 +1301,7 @@ private fun PlayerPlaybackSlider(
         onScrub = onScrub,
         onScrubFinished = onScrubFinished,
         modifier = modifier,
+        progressEnabled = progressEnabled,
         activeColor = playerForeground(),
         inactiveColor = playerForeground(0.28f),
         thumbColor = playerForeground(),
@@ -1295,6 +1342,7 @@ private fun Controls(
     onOpenQueue: () -> Unit,
     rhythmEnabled: () -> Boolean,
     rhythmIntensity: Float,
+    progressEnabled: () -> Boolean,
 ) {
     val panelShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
     val panelColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
@@ -1386,6 +1434,7 @@ private fun Controls(
                     scrubFractionState = scrubFractionState,
                     onScrub = onScrub,
                     onScrubFinished = onScrubFinished,
+                    progressEnabled = progressEnabled,
                     modifier = Modifier.weight(1f),
                 )
 
@@ -1548,9 +1597,10 @@ private fun PlayerMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     state: FollowAppState,
-    track: Track?,
+    trackId: String?,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        val hasTrack = trackId != null
         MenuItem(
             icon = Icons.Rounded.LibraryMusic,
             label = "搜索并更换歌词",
@@ -1562,7 +1612,7 @@ private fun PlayerMenu(
         MenuItem(
             icon = Icons.Rounded.Timer,
             label = "歌词偏移…",
-            enabled = track != null,
+            enabled = hasTrack,
             onClick = {
                 onDismiss()
                 state.openLyricOffsetPanel()
@@ -1571,27 +1621,27 @@ private fun PlayerMenu(
         MenuItem(
             icon = Icons.Rounded.Edit,
             label = "编辑歌曲信息",
-            enabled = track != null,
+            enabled = hasTrack,
             onClick = {
-                track?.let { state.openEditTrack(it) }
+                trackId?.let { state.trackById(it) }?.let { state.openEditTrack(it) }
                 onDismiss()
             },
         )
         MenuItem(
             icon = Icons.Rounded.TravelExplore,
             label = "匹配元数据",
-            enabled = track != null,
+            enabled = hasTrack,
             onClick = {
-                track?.let { state.openMatch(it) }
+                trackId?.let { state.trackById(it) }?.let { state.openMatch(it) }
                 onDismiss()
             },
         )
         MenuItem(
             icon = Icons.Rounded.PlaylistAdd,
             label = "加入歌单",
-            enabled = track != null,
+            enabled = hasTrack,
             onClick = {
-                track?.let { state.openPlaylistPicker(it) }
+                trackId?.let { state.trackById(it) }?.let { state.openPlaylistPicker(it) }
                 onDismiss()
             },
         )
