@@ -1258,6 +1258,7 @@ class FollowAppState(
         resolved.remove(track.id)
         subtitleUrls.remove(track.id)
         prepared.remove(track.id)
+        queuePrefetchToken += 1
         lyricsRepository.invalidate(track)
         if (track.isLocal) deleteLocalCover(track.coverUrl)
 
@@ -1980,29 +1981,33 @@ class FollowAppState(
             var succeeded = 0
             var failed = 0
 
-            for (track in queue) {
-                ensureActive()
-                batch = batch.copy(currentTitle = track.title)
+            try {
+                for (track in queue) {
+                    ensureActive()
+                    batch = batch.copy(currentTitle = track.title)
 
-                val ok = runCatching { processOne(kind, track) }.getOrDefault(false)
-                if (ok) succeeded++ else failed++
+                    val ok = runCatching { processOne(kind, track) }.getOrDefault(false)
+                    if (ok) succeeded++ else failed++
+
+                    batch = batch.copy(
+                        done = batch.done + 1,
+                        succeeded = succeeded,
+                        failed = failed,
+                        currentTitle = track.title,
+                    )
+                    delay(BATCH_INTERVAL_MS)
+                }
 
                 batch = batch.copy(
-                    done = batch.done + 1,
-                    succeeded = succeeded,
-                    failed = failed,
-                    currentTitle = track.title,
+                    running = false,
+                    message = "完成：成功 $succeeded 首，失败 $failed 首",
                 )
-                delay(BATCH_INTERVAL_MS)
+                AppLog.info("batch", "批量${kind.label}结束：成功 $succeeded，失败 $failed")
+                notify("${kind.label}完成：成功 $succeeded，失败 $failed")
+            } finally {
+                // 取消时也要保存已处理完的曲目，否则这些修改只留在内存里。
+                if (succeeded > 0 || failed > 0) persistLibrary()
             }
-
-            persistLibrary()
-            batch = batch.copy(
-                running = false,
-                message = "完成：成功 $succeeded 首，失败 $failed 首",
-            )
-            AppLog.info("batch", "批量${kind.label}结束：成功 $succeeded，失败 $failed")
-            notify("${kind.label}完成：成功 $succeeded，失败 $failed")
         }
     }
 
@@ -2655,6 +2660,7 @@ class FollowAppState(
         resolved.clear()
         subtitleUrls.clear()
         prepared.clear()
+        queuePrefetchToken += 1
         lyrics = null
         lyricsTrackId = null
         lyricState = LyricLoadState.Idle
