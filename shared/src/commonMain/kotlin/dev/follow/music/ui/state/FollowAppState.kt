@@ -535,6 +535,9 @@ class FollowAppState(
     /** 歌手资料的会话内缓存：简介是长文本，来回切曲目不必重复请求。 */
     private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
 
+    /** 歌手资料请求的世代号：切歌手后旧请求的结果不得回写新歌手的资料。 */
+    private var profileRequestToken: Long = 0L
+
     /** 详情层返回栈：艺术家与专辑可层层进入，系统返回键逐层退回。 */
     var detailStack by mutableStateOf<List<DetailPage>>(emptyList())
         private set
@@ -1478,6 +1481,7 @@ class FollowAppState(
         if (name.isEmpty()) return
         if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
 
+        val token = ++profileRequestToken
         artistProfileCache[name]?.let { cached ->
             artistProfile = ArtistProfileState(artistName = name, profile = cached)
             return
@@ -1496,6 +1500,7 @@ class FollowAppState(
         scope.launch {
             runCatching { ArtistProfiles.fetch(name) }
                 .onSuccess { profile ->
+                    if (token != profileRequestToken) return@onSuccess
                     if (profile == null) {
                         if (!hadCache) {
                             artistProfile = ArtistProfileState(artistName = name, failure = "没有找到这位歌手的资料")
@@ -1508,6 +1513,7 @@ class FollowAppState(
                     artistProfile = ArtistProfileState(artistName = name, profile = profile)
                 }
                 .onFailure { error ->
+                    if (token != profileRequestToken) return@onFailure
                     AppLog.warn("artist", "歌手资料获取失败：$name / ${error.message}")
                     if (!hadCache) {
                         artistProfile = ArtistProfileState(
