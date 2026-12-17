@@ -7,7 +7,7 @@ import dev.follow.music.ui.lyrics.lyricPeekSwitchDistance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 胶囊歌词预览的选行：与歌词页主行规则一致。 */
+/** 胶囊歌词预览的选行测试：规则与歌词页主行一致。 */
 class LyricPeekTest {
 
     private fun line(
@@ -88,9 +88,9 @@ class LyricPeekTest {
         val newHeight = 60f
         val gap = 20f
         val distance = lyricPeekSwitchDistance(available, oldHeight, newHeight, gap)
-        // 旧行中心目标为 -distance，其下沿须不高于裁剪上沿 -available / 2。
+        // 旧行中心移动到 -distance 时，下沿需不高于裁剪区上沿 -available / 2。
         assertEquals(true, -distance + oldHeight / 2f <= -available / 2f)
-        // 新行从 +distance 进入，其顶边须不低于裁剪下沿 available / 2。
+        // 新行从 +distance 进入时，顶边需不低于裁剪区下沿 available / 2。
         assertEquals(true, distance - newHeight / 2f >= available / 2f)
     }
 

@@ -38,7 +38,7 @@ import dev.follow.music.ui.theme.LocalWindowSize
 /**
  * 「加入歌单」选择面板。
  *
- * 已在目标歌单里的曲目会显示勾选，避免重复加入；面板底部可以直接新建歌单。
+ * 已在歌单中的曲目会勾选显示，且不会重复加入；列表底部提供新建歌单入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,7 +52,7 @@ fun PlaylistPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val playlists = state.playlists()
 
-    // 面板本身仍铺到底，内容限宽居中
+    // 面板宽度仍铺满屏幕，内容区限制最大宽度并居中。
     val window = LocalWindowSize.current
 
     ModalBottomSheet(

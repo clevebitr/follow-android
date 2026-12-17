@@ -2,13 +2,12 @@ package dev.follow.music.ui.theme
 
 import kotlinx.serialization.Serializable
 
-// 明暗解析在主题壳里统一完成，各页面只读配色令牌
+// 主题壳统一解析明暗，各页面只读配色令牌
 // agents see: .agents/memories/codes/ui-Theme.md#明暗模式与配色来源
 /**
  * 明暗主题模式。
  *
- * 三档互斥：跟随系统时每次组合读系统的深色开关；
- * 浅色与深色是用户显式指定，不再受系统影响。
+ * 跟随系统时读取系统的深色开关；浅色与深色由用户指定，不受系统设置影响。
  */
 @Serializable
 enum class ThemeMode(val label: String, val detail: String) {
@@ -22,12 +21,12 @@ enum class ThemeMode(val label: String, val detail: String) {
     }
 }
 
-// 系统取色在低版本没有，必须能回落到封面取色
+// 系统取色在旧版本不可用，需回退到封面取色
 // agents see: .agents/memories/codes/ui-Theme.md#配色来源与背景
 /**
  * 配色来源。
  *
- * 三个来源互斥：跟着封面走、交给系统的取色引擎、或用户自己挑一套预制调色板。
+ * 三个来源互斥：从当前封面取色、使用系统的取色结果，或选用预制调色板。
  */
 @Serializable
 enum class ColorSource(val label: String, val detail: String) {
@@ -44,8 +43,8 @@ enum class ColorSource(val label: String, val detail: String) {
 /**
  * 预制调色板。
  *
- * 种子色只存 ARGB 数值，配色仍由 Material Color Utilities 现算，
- * 因此换一套方案就是换一个种子，明暗两档的基调与对比度保持一致。
+ * 只保存种子色的 ARGB 数值，配色由 Material Color Utilities 计算；
+ * 换方案只需换一个种子，明暗两档的基调与对比度保持一致。
  */
 @Serializable
 enum class PresetPalette(val label: String, val detail: String, val seedArgb: Long) {
@@ -64,8 +63,8 @@ enum class PresetPalette(val label: String, val detail: String, val seedArgb: Lo
 /**
  * 背景样式。
  *
- * 两档互斥：静态档把封面压暗后铺满整页；流体档不用封面图，
- * 改画一层由封面色相驱动的流动色场，与配色的来源设置无关。
+ * 静态档将封面模糊后铺满整页；流体档不使用封面图，
+ * 改为绘制由封面色相驱动的流动色场，不受配色来源设置影响。
  */
 @Serializable
 enum class BackdropStyle(val label: String, val detail: String) {
@@ -90,11 +89,11 @@ data class AppearanceSettings(
     /** 律动强度（0..1）：映射到粒子亮度、扩散幅度与尺寸。 */
     val panelRhythmIntensity: Float = 0.5f,
 ) {
-    /** 当前该用哪个种子色；只有预制模式读它。 */
+    /** 当前预制方案的种子色，仅在配色来源为 [ColorSource.Preset] 时使用。 */
     val presetSeed: androidx.compose.ui.graphics.Color
         get() = androidx.compose.ui.graphics.Color(preset.seedArgb)
 
-    /** 律动强度夹到 0..1。 */
+    /** 将律动强度限制在 0..1 范围内。 */
     val panelRhythmStrength: Float
         get() = panelRhythmIntensity.coerceIn(0f, 1f)
 }

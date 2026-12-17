@@ -7,10 +7,10 @@ import android.provider.MediaStore
 import java.io.File
 
 /**
- * 导出日志（Android）。
+ * 导出日志的 Android 实现。
  *
- * API 29 起走 MediaStore 的 Downloads 集合，不需要任何存储权限；
- * 更低的版本只能直接写公共目录，写不进去就返回 null，由界面提示改走分享。
+ * API 29 及以上通过 MediaStore 的 Downloads 集合写入，不需要存储权限；
+ * 更低版本直接写入公共下载目录，写入失败时返回 null，由界面提示改用分享。
  */
 actual fun exportLogToDownloads(fileName: String, content: String): String? {
     val context = AppContextHolder.context
@@ -42,7 +42,7 @@ actual fun exportLogToDownloads(fileName: String, content: String): String? {
         return "${Environment.DIRECTORY_DOWNLOADS}/$fileName"
     }
 
-    // Android 10 以下：直接写公共下载目录，没有权限时会失败。
+    // Android 10 以下直接写入公共下载目录；缺少存储权限时会失败，由外层返回 null。
     val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     val file = File(dir, fileName)
     return runCatching {

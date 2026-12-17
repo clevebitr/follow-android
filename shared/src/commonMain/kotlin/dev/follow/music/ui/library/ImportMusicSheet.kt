@@ -64,14 +64,14 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 
-// 导入面板不自动跳页，解析与歌词重试靠请求编号守卫
+// 导入面板不自动跳页，重试由请求编号校验
 // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#导入面板与加载指示器
 /**
  * 导入音乐面板。
  *
- * 粘贴或系统分享触发解析后从底部弹出：解析中显示通用加载指示器与原始链接；
- * 解析成功后停在面板里管理这首曲目——播放、编辑信息、匹配元数据、加入歌单与歌词匹配。
- * 面板不再强行跳页或自动播放，退出后曲目已经在曲库里。
+ * 粘贴链接或通过系统分享开始解析后从底部弹出。解析中显示加载指示器与原始链接；
+ * 解析成功后留在面板内管理曲目，包括播放、编辑信息、匹配元数据、加入歌单和歌词匹配。
+ * 面板不会自动跳转或播放，关闭面板后曲目已保存在曲库中。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,7 +108,7 @@ fun ImportMusicSheet(state: FollowAppState) {
                     onClose = { state.dismissImportSheet() },
                 )
 
-                // 顶栏入口拉起的空态：尚未提交链接，给输入框与两个导入动作。
+                // 尚未提交链接时显示输入区，提供链接输入、粘贴、解析与本地导入。
                 session.trackId == null -> ImportInputSection(state = state)
 
                 else -> {
@@ -128,7 +128,7 @@ fun ImportMusicSheet(state: FollowAppState) {
     }
 }
 
-/** 面板的未提交态：链接输入框、粘贴与解析，以及本地音频入口。 */
+/** 尚未提交链接时的输入区：链接输入框、粘贴、解析与本地音频导入入口。 */
 @Composable
 private fun ImportInputSection(state: FollowAppState) {
     val clipboard = LocalClipboardManager.current
@@ -243,7 +243,7 @@ private fun ImportSheetHeader(session: ImportSessionState, onClose: () -> Unit) 
     }
 }
 
-/** 解析中：内嵌通用加载指示器，同时把待解析的原文摆出来。 */
+/** 解析中：显示通用加载指示器，同时显示待解析的原始输入。 */
 @Composable
 private fun ParsingSection(session: ImportSessionState) {
     Surface(
@@ -400,7 +400,7 @@ private fun ImportedTrackCard(session: ImportSessionState, track: Track) {
     }
 }
 
-/** 面板内嵌的歌单选择：直接勾选/取消，不跳去别的面板。 */
+/** 面板内的歌单选择：直接勾选或取消，不跳转到其他面板。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaylistPickerCard(state: FollowAppState, trackId: String) {
@@ -460,7 +460,7 @@ private fun PlaylistPickerCard(state: FollowAppState, trackId: String) {
     }
 }
 
-/** 面板里的歌词状态：自动匹配中、已就绪或失败后可重试。 */
+/** 面板内的歌词状态：显示匹配中、已就绪或匹配失败后可重试。 */
 @Composable
 private fun ImportLyricsCard(
     session: ImportSessionState,

@@ -19,20 +19,20 @@ import androidx.compose.ui.text.style.TextOverflow
 /**
  * 分区页顶栏的折叠状态。
  *
- * 把 material3 的实验性滚动行为包一层，界面侧只拿到一个稳定的连接对象，
- * 不必在每个页面重复写 opt-in，也不会把实验性类型泄漏到业务代码里。
+ * 封装 Material3 的实验性滚动行为，界面侧只持有稳定的连接对象，
+ * 避免每个页面重复声明 opt-in，也避免实验性类型出现在业务代码中。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Stable
 class FollowTopBarState internal constructor(
     internal val behavior: TopAppBarScrollBehavior,
 ) {
-    /** 交给可滚动内容的 `Modifier.nestedScroll(...)`。 */
+    /** 供可滚动内容传给 `Modifier.nestedScroll(...)`。 */
     val nestedScrollConnection: NestedScrollConnection
         get() = behavior.nestedScrollConnection
 }
 
-/** 每个分区各自持有一份折叠状态，切走再回来是新展开的。 */
+/** 每个分区页面各自持有折叠状态；离开后返回时会重新创建，处于展开状态。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun rememberFollowTopBarState(): FollowTopBarState {
@@ -40,21 +40,21 @@ fun rememberFollowTopBarState(): FollowTopBarState {
     return remember(behavior) { FollowTopBarState(behavior) }
 }
 
-// 分区顶栏随滚动折叠，副标题不进顶栏
+// 分区顶栏随滚动折叠，副标题不放入顶栏
 // agents see: .agents/memories/codes/ui-App.md#折叠顶栏与副标题
 /**
  * 大标题顶栏。
  *
- * 静止时标题很大、随内容一起露在页面顶部，向上滚动后变为一条普通顶栏，
- * 也就是 M3 的 large top app bar 加 exitUntilCollapsed 滚动行为；
- * 标题字号与位移的插值由组件自己管，这里只给文本，不覆盖字号，
- * 否则会和内部的过渡打架。
+ * 静止时标题较大并随内容显示在页面顶部，向上滚动后变为普通顶栏，
+ * 即 M3 的 large top app bar 加 exitUntilCollapsed 滚动行为。
+ * 标题字号与位移的插值由组件内部处理，这里只提供文本，不覆盖字号，
+ * 否则会与内部过渡冲突。
  *
- * 副标题不放在顶栏里：折叠后两行文字挤在 64dp 的高度里很难看，
- * 因此由各页面作为列表首项呈现，随内容一起滚走。
+ * 副标题不放在顶栏中：折叠后两行文字在 64dp 高度内显示效果较差，
+ * 因此由各页面作为列表首项呈现，随内容一起滚出屏幕。
  *
- * 底色恒为透明，让整窗底层的环境色场透上来：分区页的内容不铺到顶栏下面，
- * 顶栏只在色场之上呈现标题与动作，折叠与否都不需要不透明底。
+ * 底色始终透明，以显示窗口底层的背景色：分区页内容不延伸到顶栏下方，
+ * 顶栏只在背景上显示标题与动作，折叠与否都不需要不透明底色。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,7 +76,7 @@ fun FollowTopBar(
         modifier = modifier,
         navigationIcon = navigationIcon,
         actions = actions,
-        // 状态栏高度由外层 Scaffold 统一让开，这里再加一次会多出一条空白。
+        // 状态栏高度已由外层 Scaffold 统一留出，这里再设置一次会多出一条空白。
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
@@ -89,7 +89,7 @@ fun FollowTopBar(
     )
 }
 
-/** 分区说明文字，作为列表首项出现，随滚动一起移出屏幕。 */
+/** 分区说明文字，作为列表首项显示，随滚动一起移出屏幕。 */
 @Composable
 fun FollowSectionCaption(text: String, modifier: Modifier = Modifier) {
     Text(

@@ -35,8 +35,8 @@ import dev.follow.music.ui.theme.LocalWindowSize
 /**
  * 一页帮助的内容：标题与若干段说明。
  *
- * 界面上只留操作本身，解释性文字（数据存在哪、清理会删什么、接口怎么用）
- * 收进这里，需要时点问号再看。
+ * 界面上只保留操作本身，说明性文字（数据存放位置、清理时会删除什么、接口用法等）
+ * 集中放在这里，用户点击问号后可查看。
  */
 @Immutable
 data class HelpContent(
@@ -44,13 +44,13 @@ data class HelpContent(
     val paragraphs: List<String>,
 )
 
-// 解释性文字收进帮助面板，界面上只留操作
+// 说明文字放入帮助面板，界面只保留操作
 // agents see: .agents/memories/codes/ui-ListSection.md#帮助收进面板
 /**
  * 帮助入口。
  *
- * 一个问号按钮，点开从底部弹出说明面板：面板内容限宽居中，与其它弹层一致，
- * 关掉后不留任何占位，页面排版因此不会被说明文字占用额外空间。
+ * 一个问号按钮，点击后从底部弹出说明面板：面板内容限宽居中，与其他弹层一致；
+ * 关闭后不保留占位，页面排版不会被说明文字额外占用空间。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

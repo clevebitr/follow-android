@@ -8,9 +8,7 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * 歌词滚动与行缩放的弹簧参数和错峰延迟，规则对齐 AMLL 的 spring / stagger 实现。
- */
+/** 歌词滚动与行缩放的弹簧参数和错峰延迟，规则与 AMLL 的 spring / stagger 实现一致。 */
 
 /** 弹簧规格：对应 Compose `spring(stiffness, dampingRatio)`。 */
 internal class LyricSpringSpec(val stiffness: Float, val dampingRatio: Float)
@@ -22,10 +20,10 @@ internal val LyricScaleSpringSpec = LyricSpringSpec(
 )
 
 /**
- * 纵向滚动弹簧策略。
+ * 返回纵向滚动的弹簧参数。
  *
- * Seek 与间奏用临界阻尼慢弹簧且不回弹；曲末用中速；正常播放按当前行与上一行的
- * 时间间隔在 150~195 刚度之间调节，阻尼比固定略过阻尼（1.06），比旧参数稍慢。
+ * Seek 与间奏使用临界阻尼慢弹簧，不回弹；曲末使用中速弹簧；正常播放按当前行与上一行的
+ * 时间间隔在 150~195 刚度之间调整，阻尼比固定为 1.06。
  */
 internal fun lyricScrollSpringSpec(
     isSeek: Boolean,
@@ -45,11 +43,11 @@ internal fun lyricScrollSpringSpec(
 }
 
 /**
- * 单行的阶梯式启动延迟（毫秒）。
+ * 返回单行的阶梯式启动延迟，单位为毫秒。
  *
- * 复刻 AMLL 的累加规则：从最上面的行往下逐行累加 0.05s，焦点行之后每行把步长除以 1.05，
+ * 累加规则与 AMLL 一致：从最上面的行向下逐行累加 50ms，焦点行之后每行将步长除以 1.05，
  * 被视口上沿裁掉的行不参与累加。只用于自动跟随的滚动，拖动期间不延迟；
- * 行缩放不吃这个延迟，否则暂停/继续会一行一行地缩。
+ * 行缩放不使用该延迟，避免暂停或继续时各行依次缩放。
  */
 internal fun staggerDelayMs(
     rowIndex: Int,
@@ -76,10 +74,10 @@ internal fun staggerDelayMs(
 }
 
 /**
- * 一次算出每一行的阶梯延迟，避免逐行调用 [staggerDelayMs] 造成平方级遍历。
+ * 一次性计算每一行的阶梯延迟，避免逐行调用 [staggerDelayMs] 造成平方级遍历。
  *
- * 累加顺序与逐行计算完全一致：从顶部往下，被视口上沿裁掉的行不计入，
- * 焦点行之后每计入一行把步长除以 1.05。
+ * 累加顺序与逐行计算一致：从顶部向下，被视口上沿裁掉的行不计入，
+ * 焦点行之后每计入一行将步长除以 1.05。
  */
 internal fun staggerDelaysMs(
     rowCount: Int,
@@ -111,11 +109,11 @@ internal fun staggerDelaysMs(
 // 逐行弹簧须保留速度并按延迟入队
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐行位置弹簧与入场动效
 /**
- * 单行歌词位置弹簧，规则移植自 AMLL 的 `Spring`。
+ * 单行歌词位置弹簧，规则来自 AMLL 的 `Spring`。
  *
- * 与 Compose `Animatable` 的关键差异：目标更新时保留当前速度按新目标重建解，
- * 带延迟的目标先入队、延迟到期才切换，期间的旧目标运动不被打断。
- * 换行抖动因此不会把正在缓动的行截停成从零加速。
+ * 与 Compose `Animatable` 的主要差异：更新目标时保留当前速度并按新目标重建解析解；
+ * 带延迟的目标先入队，延迟到期后才切换，期间原目标的运动不被打断，
+ * 因此换行抖动不会让正在移动的行停下后从零加速。
  */
 internal class LyricSpring(
     initialPosition: Float,
@@ -137,7 +135,7 @@ internal class LyricSpring(
     private var maxVelocity: Float = Float.POSITIVE_INFINITY
 
     // 解析解系数只在目标、初始状态或弹簧规格变化时重算；
-    // 播放推进时弹簧只累加时间，逐帧重复开方与求指数没有意义。
+    // 播放推进时只累加时间，避免每帧重复开方与求指数。
     private var solverMode: Int = MODE_CRITICAL
     private var solverOmega: Float = 0f
     private var displacement: Float = 0f
@@ -167,7 +165,7 @@ internal class LyricSpring(
         resetSolver()
     }
 
-    /** 换弹簧参数时保留当前位置与速度重建解，并丢弃尚未到期的旧目标。 */
+    /** 更新弹簧参数时保留当前位置与速度重建解析解，并丢弃尚未到期的旧目标。 */
     fun updateParams(newSpec: LyricSpringSpec) {
         if (newSpec.stiffness == spec.stiffness && newSpec.dampingRatio == spec.dampingRatio) return
         spec = newSpec
@@ -177,11 +175,11 @@ internal class LyricSpring(
     }
 
     /**
-     * 设置新目标；[delayMs] 大于 0 时先入队，到期后接替旧目标。
+     * 设置新的目标位置；[delayMs] 大于 0 时先入队，到期后再替换旧目标。
      *
-     * [clampAtTarget] 为真时不允许越过目标；[maxVelocity] 限制最大滚动速度（px/s）。
-     * 大跳转带速度时欠阻尼弹簧会冲过目标并越出几千像素，速度限位配合临界阻尼让长距离滚动
-     * 先匀速后指数减速，既不冲过头也不瞬停。目标与当前目标一致时仍会收紧现有速度。
+     * [clampAtTarget] 为真时不允许越过目标；[maxVelocity] 限制最大滚动速度，单位为 px/s。
+     * 大距离跳转且带有速度时欠阻尼弹簧会冲过目标，速度限位配合临界阻尼使长距离滚动
+     * 先匀速后指数减速，既不越过目标也不会突然停止。目标与当前目标一致时仍会限制现有速度。
      */
     fun setTargetPosition(
         targetPosition: Float,
@@ -209,7 +207,7 @@ internal class LyricSpring(
         resetSolver()
     }
 
-    /** 把现有速度压到当前距离与速度限位允许的上限内，不改变位置。 */
+    /** 将当前速度限制在距离与最大速度允许的范围内，不改变位置。 */
     private fun limitVelocity(target: Float) {
         if (abs(velocity) < 0.001f) return
         val remaining = abs(target - position)
@@ -222,11 +220,11 @@ internal class LyricSpring(
         }
     }
 
-    /** 推进一帧；单帧步长由调用方钳制。 */
+    /** 推进一帧，单帧步长由调用方限制。 */
     fun update(deltaSec: Float) {
         if (deltaSec <= 0f) return
 
-        // 已停在旧目标、只在等延迟到期的行不重复求解析解，只推进队列倒计时。
+        // 已停在旧目标且只在等待延迟到期的行跳过解析解计算，只推进队列倒计时。
         if (queuedTarget != null && isRestingAtTarget()) {
             advanceQueuedTarget(deltaSec)
             if (arrived()) {
@@ -403,7 +401,11 @@ internal class LyricSpring(
     }
 }
 
-/** 单位质量弹簧的位移解；阻尼比小于 1 走欠阻尼，等于 1 走临界阻尼，大于 1 走过阻尼。 */
+/**
+ * 单位质量弹簧在给定时间的位移。
+ *
+ * 阻尼比小于 1 用欠阻尼解，等于 1 用临界阻尼解，大于 1 用过阻尼解，容差为 1e-4。
+ */
 internal fun solveSpring(
     from: Float,
     velocity: Float,

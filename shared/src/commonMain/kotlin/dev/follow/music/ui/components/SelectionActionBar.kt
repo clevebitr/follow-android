@@ -31,8 +31,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 多选与批量操作的横条。
  *
- * 版面固定为三行：标题与关闭、进度、动作。动作放在可换行的流式布局里，
- * 窄屏上宁可折成两行，也不要把按钮文字挤断。
+ * 自上而下依次为标题与关闭按钮、可选进度条和动作区。动作放在可换行的流式布局中，
+ * 窄屏时允许折成两行，避免按钮文字被截断。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,7 +102,7 @@ fun SelectionActionBar(
     }
 }
 
-/** 批量条里的动作按钮：等高的 tonal 按钮，文字不换行也不再被挤断。 */
+/** 批量条中的动作按钮：使用 tonal 样式，文字单行显示。 */
 @Composable
 fun SelectionAction(
     text: String,

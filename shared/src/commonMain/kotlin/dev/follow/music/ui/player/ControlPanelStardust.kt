@@ -40,18 +40,18 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
 
-// 粒子只在绘制阶段读状态、30fps 限帧、暂停后停刷
+// 粒子仅在绘制阶段读状态，30fps 刷新
 // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#性能约束
 /**
  * 控制面板的星尘粒子背景。
  *
- * 粒子布局与三色取自当前封面取色：同一张封面每次生成同一套星尘，换曲后种子变化。
- * 每颗粒子有自己的上升速度、横向漂移、摆动与闪烁相位，因此画面是粒子在浮，而不是整层缩放；
- * 低频能量只给每颗粒子一点沿自身方向的位移，起拍脉冲提亮并轻微放大光晕。
+ * 粒子布局与三种颜色由当前封面取色生成：同一张封面每次生成相同的星尘，换曲后种子变化。
+ * 每颗粒子有独立的上升速度、横向漂移、摆动与闪烁相位，因此粒子呈漂浮效果，而非整层缩放；
+ * 低频能量只给每颗粒子少量沿自身方向的位移，节拍脉冲会提亮并轻微放大光晕。
  *
- * 光晕用预生成的径向渐变画刷（中心亮、边缘全透明），一次 drawCircle 画一颗，
- * 不再用同心圆叠硬边。全部绘制走 Compose Canvas（Skia GPU 硬件加速），
- * 时间与律动只在绘制阶段读取，30fps 一跳，不触发重组；暂停后收起亮度就停掉协程。
+ * 光晕使用预生成的径向渐变画刷（中心亮、边缘透明），每颗粒子调用一次 drawCircle，
+ * 不再使用同心圆叠加。全部绘制在 Compose Canvas 中完成（Skia GPU 硬件加速），
+ * 时间与律动只在绘制阶段读取，按 30fps 更新，不触发重组；暂停后亮度回落后停止更新。
  */
 @Composable
 internal fun ControlPanelStardustBackground(
@@ -69,9 +69,9 @@ internal fun ControlPanelStardustBackground(
     val layerPaint = remember { Paint() }
     val strength = 0.35f + 0.65f * intensity.coerceIn(0f, 1f)
 
-    // 过渡结束重新出现时由无到有渐显：30fps 更新一个透明强度，只在绘制阶段读，
+    // 渐显只更新透明度，不触发重组
     // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#由无到有的渐显
-    // 不触发重组；关闭/离开组合时直接消失，不做退场。
+    // 过渡结束后重新显示时从透明渐显到不透明：按 30fps 更新透明度，只在绘制阶段读取；关闭或离开组合时直接消失，没有退场动画。
     val revealState = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val steps = (StardustRevealMs / PlayingTickMs).toInt().coerceAtLeast(1)
@@ -90,7 +90,7 @@ internal fun ControlPanelStardustBackground(
                 motion.advance(PlayingDtSeconds, active = true)
             }
         } else {
-            // 暂停后最多再刷几拍把律动收回去，随后完全停掉。
+            // 暂停后继续更新最多若干次，让律动数值回落到零，随后停止更新。
             for (tick in 0 until PausedDecayTicks) {
                 if (motion.isSettled()) break
                 delay(PausedTickMs)
@@ -108,12 +108,12 @@ internal fun ControlPanelStardustBackground(
         if (reveal <= 0.002f) return@Canvas
         val hasMask = maskShape !== RectangleShape
         val canvas = drawContext.canvas
-        // 光晕会画出画布范围，先按画布矩形裁掉；矩形裁剪是解析裁剪，不生成软件蒙版。
+        // 光晕会超出画布范围，先按画布矩形裁剪；矩形裁剪不生成软件蒙版。
         canvas.save()
         canvas.clipRect(Rect(0f, 0f, width, height))
         if (hasMask) {
-            // 显式开一层：后面用 Clear 抠掉圆角外的区域，不能抠到父级画布上的面板底色与背景。
-            // 图形的圆角裁剪会给每帧重绘生成软件蒙版，不能走 shape/clipPath。
+            // 显式开启图层：后续用 Clear 清除圆角外的区域，避免清除到父级画布上的面板底色与背景。
+            // 形状裁剪会为每帧重绘生成软件蒙版，因此不使用 shape/clipPath。
             canvas.saveLayer(Rect(0f, 0f, width, height), layerPaint)
         }
 
@@ -125,7 +125,7 @@ internal fun ControlPanelStardustBackground(
         val centerY = height * 0.5f
         val minDimension = minOf(width, height)
 
-        // 两团大而淡的柔光垫底，同样用径向渐变，边缘全透明，不留硬边。
+        // 两层大范围柔光作为背景，同样使用径向渐变，边缘完全透明。
         drawSoftGlow(
             brush = palette.glows[0],
             centerX = centerX - width * 0.24f + sin(time * 0.28f) * width * 0.08f,
@@ -146,7 +146,7 @@ internal fun ControlPanelStardustBackground(
         val pushBase = bass * strength * minDimension * 0.055f
 
         particles.forEach { particle ->
-            // 每颗粒子独立上升 + 摆动，到边缘前淡出再回卷，不会看到瞬移。
+            // 每颗粒子独立上升并摆动，在边缘淡出后从另一侧进入，避免位置突然跳变。
             val xNorm = wrap01(
                 particle.baseX +
                     particle.velocityX * time +
@@ -166,7 +166,7 @@ internal fun ControlPanelStardustBackground(
             val alpha = (particle.alpha * twinkle * edgeFade * rhythmAlpha * strength * reveal).coerceIn(0f, 0.95f)
             if (alpha <= 0.01f) return@forEach
 
-            // 低频只给粒子一点沿自身方向的位移，聚散由每颗粒子各自承担，不整体缩放画布。
+            // 低频只给粒子少量沿自身方向的位移，各粒子独立响应，不整体缩放画布。
             val push = pushBase * particle.reactivity
             val x = xNorm * width + cos(particle.pushAngle) * push
             val y = yNorm * height + sin(particle.pushAngle) * push
@@ -181,8 +181,8 @@ internal fun ControlPanelStardustBackground(
             )
         }
 
-        // DstIn 只作用于绘制几何覆盖的像素，用圆角路径做 DstIn 抠不掉路径外的部分；
-        // 因此反过来构造「面板外部」的路径，用 Clear 直接抠掉。
+        // DstIn 只作用于绘制几何覆盖的像素，用圆角路径无法清除路径外的部分；
+        // 因此改为构造面板外部区域的路径，用 Clear 清除。
         if (hasMask) {
             val erasePath = maskErasePath.obtain(size, maskShape, layoutDirection, this)
             drawPath(erasePath, Color.Black, blendMode = BlendMode.Clear)
@@ -220,7 +220,7 @@ private class MaskErasePath {
     }
 }
 
-/** 用预生成的径向渐变画刷画一团柔光；画刷以原点为单位圆，靠画布矩阵移到目标位置与大小。 */
+/** 用预生成的径向渐变画刷绘制一团柔光；画刷以原点为单位圆，通过画布变换移动到目标位置与大小。 */
 private fun DrawScope.drawSoftGlow(
     brush: Brush,
     centerX: Float,
@@ -239,7 +239,7 @@ private fun DrawScope.drawSoftGlow(
 
 private fun wrap01(value: Float): Float = value - floor(value)
 
-/** 粒子池：全部参数由封面配色派生的种子决定，同封面布局稳定。 */
+/** 粒子池：全部参数由封面配色生成的种子决定，同一封面下布局保持不变。 */
 private data class StardustParticle(
     val baseX: Float,
     val baseY: Float,
@@ -314,7 +314,7 @@ private fun seedStardustParticles(seed: Int): List<StardustParticle> {
     }
 }
 
-/** 律动包络：界面侧再平滑一次，避免音频线程的 50Hz 更新带来跳变。 */
+/** 界面侧的律动平滑处理：对音频线程约 50Hz 的更新再平滑一次，避免数值跳变。 */
 private class StardustMotion {
     var time by mutableFloatStateOf(0f)
         private set
@@ -370,5 +370,5 @@ private const val PlayingDtSeconds = 0.032f
 private const val PausedDtSeconds = 0.064f
 private const val TwoPi = (PI * 2.0).toFloat()
 
-/** 粒子背景由无到有的渐显时长：比控件入场更长，柔和地铺出来。 */
+/** 粒子背景从透明到完全显示的时长；比控件入场时间更长，使出现过程更平缓。 */
 private const val StardustRevealMs = 860L

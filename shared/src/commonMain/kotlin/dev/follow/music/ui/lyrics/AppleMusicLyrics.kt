@@ -74,29 +74,25 @@ import kotlin.math.pow
 /**
  * Apple Music 风格的逐字歌词。
  *
- * 三层视觉约定：当前行不透明、非当前行按距离衰减并按远近分级模糊、换行时整块按弹簧上移，
+ * 当前行不透明；其余行按与当前行的距离降低透明度并分级模糊。换行时整列按弹簧上移，
  * 当前行稳定停在视口上部三分之一处。
  *
- * 擦色只对带词级时间轴的行生效：有词级时间轴时按字符推进，没有时整行随行首一次性点亮，
- * 不使用下一行的起始时间反推当前唱到哪个字。唱到的词按轻微欠阻尼弹簧上浮，
- * 尾音逐字符强调与辉光已按需求移除。
+ * 有词级时间轴的行按字符擦色；没有词级时间轴的行在行首整行点亮，
+ * 不用下一行的起始时间推算进度。唱到的词轻微上浮。
  *
- * 前奏与间奏的圆点行插在当前句下方：圆点出现时不滚动已唱句，只在下方展开高度
- * 将后续歌词向下推，下一句开始时空间收起并滑到焦点。
- *
- * 圆括号包裹的和声/对唱副行排在主行下方，主行成为当前行时展开滑入、离开后收起淡出。
- *
+ * 前奏与间奏的圆点行插在当前句下方：圆点展开时将后续行下推，下一句开始时收起。
+ * 括号包裹的和声与对唱副行排在主行下方，主行成为当前行时展开滑入，离开后收起淡出。
  * 手动拖动带惯性，停手后恢复自动跟随。
  */
 // 折行歌词按视觉行分带裁剪擦色
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐字擦色的绘制约束
 // 间奏圆点按间隔时间编排呼吸与点亮
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#前奏与间奏的等待圆点
-// 上浮的词须遮掉原位置再平移重画
+// 上浮的词先遮住原位置再重画
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#词级上浮的遮罩重画
-// 动效值在图层块里读，不触发整窗重组
+// 动效值在图层块读取，不触发整窗重组
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#动效值只写图层属性
-// 歌词页字重由内置可变字体的 wght 轴控制，不再重复绘制仿粗体
+// 字重由内置可变字体 wght 轴控制
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
 // 逐行位置弹簧保留速度并按延迟入队
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐行位置弹簧与入场动效
@@ -104,13 +100,13 @@ import kotlin.math.pow
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#对唱和声副行的分组
 // 拖动松手后的惯性滚动按帧衰减
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#拖动惯性与回弹
-// 缩放弹簧不叠加阶梯延迟，句尾词级上浮平滑回落
+// 缩放不叠加延迟，句尾回落平滑
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#缩放同步与句尾回落
 // 句尾羽化铺在边界前方，重叠行继续高亮
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#句尾擦色与重叠行高亮
 // 大跳转整列慢弹簧，不逐行错峰
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#拖进度条大跳转的整列滚动
-// 首屏歌词后台预热并幕后组合
+// 首屏歌词在后台预热并预组合
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
 // 歌词测量器不得跨线程复用
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
@@ -127,15 +123,15 @@ fun AppleMusicLyrics(
     litColor: Color = MaterialTheme.colorScheme.onSurface,
     baseColor: Color = MaterialTheme.colorScheme.onSurface,
     positionKey: Any? = null,
-    /** 播放器是否处于暂停（不含拖动进度条）；暂停时非当前行会轻微放大。 */
+    /** 播放器是否处于暂停状态；暂停时非当前行会轻微放大。 */
     paused: Boolean = !isPlaying,
-    /** 当前行稳定后的中心纵坐标（相对本组件顶部）；退出时用于把歌词视口高度居中。 */
+    /** 当前行稳定后的中心纵坐标，相对本组件顶部；供外层在退出时把歌词视口高度居中。 */
     onActiveAnchorChanged: (Float) -> Unit = {},
-    /** 进入组合时直接落到当前句，不播整列滑入动画；收起中途切页时用。 */
+    /** 进入组合时直接落到当前句，不播整列滑入动画；收起过程中切页时使用。 */
     instantEntry: Boolean = false,
     /** 页面是否处于可见状态；切到其他页时停止歌词时钟与弹簧帧循环。 */
     activeProvider: () -> Boolean = { true },
-    /** 进入页面前已在后台算好的排版；内容与尺寸对不上时返回 null 并回退到主线程测量。 */
+    /** 后台计算好的排版；与当前内容或尺寸不一致时返回 null，回退到主线程测量。 */
     premeasuredLayout: () -> LyricLayout? = { null },
     emptyContent: (@Composable () -> Unit)? = null,
 ) {
@@ -158,7 +154,7 @@ fun AppleMusicLyrics(
 
         val measurer = rememberTextMeasurer(cacheSize = 4)
         val layout = remember(lines, viewportWidthPx, resolvedStyle, density) {
-            // 后台预热结果只读且与本次输入完全一致时直接复用，
+            // 后台预热的结果只读，且与本次输入完全一致时直接复用；
             // 避免首次进入歌词页时在主线程解包字体并逐行排版。
             premeasuredLayout()?.takeIf { cached ->
                 cached.widthPx == viewportWidthPx &&
@@ -203,8 +199,8 @@ fun AppleMusicLyrics(
 
         fun scrollFor(rowIndex: Int): Float {
             val row = layout.rows.getOrNull(rowIndex) ?: return 0f
-            // 间奏圆点插在当前句下方时不改变焦点：已唱句留在原位，由圆点将后续歌词向下推；
-            // 前奏没有已唱句可留，仍让圆点停在焦点位置并让首行下移。
+            // 间奏圆点插在当前句下方时不改变滚动焦点：已唱句留在原位，由圆点把后续歌词向下推；
+            // 前奏没有已唱句，圆点仍停在焦点位置，首行下移。
             if (row.isGap && row.gap?.isIntro == false) {
                 val previous = layout.rows.getOrNull(rowIndex - 1)
                 if (previous != null && !previous.isGap) return scrollForRow(previous)
@@ -217,7 +213,7 @@ fun AppleMusicLyrics(
         val rowScreenBases = remember(layout, topSpacerPx) {
             layout.rows.map { topSpacerPx + it.topPx }
         }
-        // 每行是否曾经进入高亮：幕后预组合不会真正显示，第一次可见时按当时的播放位置重写。
+        // 记录每行是否曾经进入高亮：页面不可见时预组合不显示，第一次可见时按当时的播放位置重写。
         val everHighlighted = remember(layout) {
             List(layout.rows.size) { mutableStateOf(false) }
         }
@@ -256,13 +252,13 @@ fun AppleMusicLyrics(
             return if (spacedStart < 0f) finalY else spacedStart
         }
 
-        // 每行独立持有屏幕纵坐标的弹簧：换行时按阶梯延迟更新目标并保留既有速度；
-        // 切歌或首次出词时整列从视口下方滑入（保持行间距整体上移，不能全部堆在同一点）。
+        // 每行独立持有屏幕纵坐标的弹簧：换行时按阶梯延迟更新目标并保留已有速度；
+        // 切歌或首次出词时整列从视口下方滑入，各行保持行间距整体上移，不能堆在同一点。
         val rowMotions = remember(layout, viewportHeightPx) {
             val spec = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
             val targetScroll = scrollFor(activeRowIndex)
             if (instantEntry) {
-                // 收起中途才进入组合时直接停在当前句，整列滑入会把无关歌词带进收起裁切带。
+                // 收起过程中才进入组合时直接停在当前句，整列滑入会把无关歌词带入收起裁切区域。
                 List(layout.rows.size) { index ->
                     val y = rowScreenBases[index] - targetScroll
                     LyricRowMotion(y, spec, y in renderTopPx..renderBottomPx)
@@ -307,7 +303,7 @@ fun AppleMusicLyrics(
             val jumpDistance = abs(target - scroll.value)
             val isSeek = initialPass || !isPlaying || jumpDistance > viewportHeightPx * 0.6f
             firstPass[0] = false
-            // 极端跨度直接到位，避免速度限位后要滚十几秒；常规跳转仍走限速弹簧。
+            // 跨度超过阈值时直接到位，避免受速度限制后滚动过久；常规跳转仍使用限速弹簧。
             if (!initialPass && jumpDistance > viewportHeightPx * LyricSnapJumpScreens) {
                 scroll.snapTo(target)
                 snapRowsTo(target)
@@ -333,19 +329,19 @@ fun AppleMusicLyrics(
             }
             for ((index, motion) in rowMotions.withIndex()) {
                 motion.spring.updateParams(spec)
-                // 暂停拖动或大跳转时所有行共用同一段慢弹簧、不逐行错峰，像整列一起滑过去；
-                // 普通换行才按行错峰，焦点之后的待唱句因此会滞后再弹上来。
+                // 暂停、拖动或大跳转时所有行共用同一个慢弹簧，不逐行错峰；
+                // 普通换行按行错峰，焦点之后的待唱句会稍晚到达目标位置。
                 val delay = delays?.get(index) ?: 0L
                 motion.spring.setTargetPosition(
                     targetPosition = rowScreenBases[index] - target,
                     delayMs = delay,
-                    // 大跳转时弹簧带着高速度，夹停目标并加最大速度限位，
-                    // 长距离滚动先稳速后指数减速，不冲过头也不会快到看不清。
+                    // 大跳转时弹簧初速度较高，需要限制目标位置和最大速度，
+                    // 长距离滚动在限速下移动并逐步减速，避免过冲和速度过快。
                     clampAtTarget = isSeek,
                     maxVelocity = if (isSeek) seekMaxVelocity else Float.POSITIVE_INFINITY,
                 )
             }
-            // 主滚动量只服务点击命中与跳转幅度判断，逐行位置由各自的弹簧推进。
+            // 主滚动量只用于点击命中换算与跳转幅度判断，逐行位置由各自的弹簧推进。
             scroll.snapTo(target)
             wakeSprings.trySend(Unit)
         }
@@ -365,8 +361,8 @@ fun AppleMusicLyrics(
         ) {
             if (!autoFollow) return@LaunchedEffect
             if (firstPass[0]) {
-                // 幕后预组合时页面还不可见：等第一次可见再按当时的播放位置播种入场，
-                // 否则整列滑入会在幕后提前播完，真正滑入时反而没有动效。
+                // 页面不可见时处于预组合阶段：等第一次可见后再按当时的播放位置初始化入场，
+                // 否则整列滑入动画会在不可见时提前播完，真正可见时没有动效。
                 awaitVisible(activeProvider)
                 val pos = position()
                 val rowIndex = layout.rowAtTime(pos)
@@ -382,7 +378,7 @@ fun AppleMusicLyrics(
                 return@LaunchedEffect
             }
             if (activeRowIndex == entryGuardRow[0]) {
-                // 首次播种后 activeRowIndex 追到同一行会再触发一次，跳过以免覆盖入场弹簧参数。
+                // 初始化入场后 activeRowIndex 更新到同一行会再触发一次，跳过以免覆盖入场弹簧参数。
                 entryGuardRow[0] = -1
                 return@LaunchedEffect
             }
@@ -390,7 +386,7 @@ fun AppleMusicLyrics(
             applyScrollTarget(activeRowIndex)
         }
 
-        // 播放推进到新行或重新播放时交回自动跟随；暂停期间不主动把视口拉回焦点。
+        // 播放推进到新行或重新播放时恢复自动跟随；暂停期间不把视口拉回焦点。
         LaunchedEffect(activeRowIndex, isPlaying) {
             if (!isPlaying || dragging) return@LaunchedEffect
             if (!autoFollow) autoFollow = true
@@ -407,17 +403,17 @@ fun AppleMusicLyrics(
             renderBottomPx = renderBottomPx,
         )
 
-        // 当前行加粗；折行数与基线不一致时退回基线字重，保证行高不跳动。
+        // 当前行加粗；折行数与基线不一致时退回基线字重，保证行高不变。
         val activeTextLayout = remember(activeRowIndex, layout) {
             layout.activeVariant(measurer, activeRowIndex, resolvedStyle)
         }
 
-        // 圆点与和声副行平时都不占高度：成为当前行时展开，离开后再收起，
-        // 歌词之间始终连贯，只有间奏或副行出现时才临时开辟空间。
+        // 圆点行与和声副行平时不占高度：成为当前行时展开，离开后收起，
+        // 只在需要显示时临时占据空间，歌词之间保持连续。
         val rowExpand = remember(layout) { Animatable(0f) }
         var expandedRow by remember(layout) { mutableStateOf(-1) }
-        // 直接切到下一个带副行的行时，旧副行转入独立收起动画再卸载，
-        // 否则旧行随 expandedRow 切换直接消失，男声对唱句会凭空消失。
+        // 直接切到下一个带副行的行时，旧副行转入独立的收起动画，结束后再移除，
+        // 否则旧副行会随 expandedRow 切换立即消失。
         val collapseExpand = remember(layout) { Animatable(0f) }
         var collapsingRow by remember(layout) { mutableStateOf(-1) }
 
@@ -426,7 +422,7 @@ fun AppleMusicLyrics(
             return if (spec.isGap) spec.openHeightPx else spec.backingOpenHeightPx
         }
 
-        /** 某个行号上方已展开行占用的纵向位移；行偏移与副行绘制都要加上这份位移。 */
+        /** 指定行上方已展开或正在收起的行占用的纵向位移，行偏移与副行绘制都要加上。 */
         fun expandedShiftBefore(rowIndex: Int): Float {
             var shift = 0f
             if (expandedRow >= 0 && rowIndex > expandedRow) {
@@ -439,7 +435,7 @@ fun AppleMusicLyrics(
         }
 
         LaunchedEffect(activeRowIndex, layout) {
-            // 预组合期间页面不可见，圆点与副行的展开动画要等第一次可见再开始。
+            // 预组合期间页面不可见，圆点与副行的展开动画等第一次可见后再开始。
             val awaiting = !activeProvider()
             if (awaiting) awaitVisible(activeProvider)
             val rowIndex = if (awaiting) layout.rowAtTime(position()) else activeRowIndex
@@ -514,7 +510,7 @@ fun AppleMusicLyrics(
                                     }
                                 }
                                 delay(resolvedStyle.resumeFollowDelayMs)
-                                // 暂停时与长时间按住拖动后不把视口拉回焦点；
+                                // 暂停时和长时间拖动后不把视口拉回焦点；
                                 // 只有播放中的短暂滑动才恢复自动跟随。
                                 if (!longDrag && latestIsPlaying.value && !dragging &&
                                     dragGeneration == generation
@@ -578,14 +574,14 @@ fun AppleMusicLyrics(
                     }
 
                     val motion = rowMotions[rowIndex]
-                    // 展开位移并入图层平移：与行位置同一套绘制阶段开销，不触发整列重排。
+                    // 展开位移并入图层的平移值，在绘制阶段读取，不触发整列重新布局。
                     val rowScreenY: () -> Float = {
                         motion.screenY.floatValue + expandedShiftBefore(rowIndex)
                     }
 
                     val gap = row.gap
                     if (gap != null) {
-                        // 圆点只在对应间隔内可见；展开高度由所在行的动画负责开辟。
+                        // 圆点只在对应间隔内可见；展开高度由所在行的展开动画控制。
                         val dotsAlpha = animateFloatAsState(
                             targetValue = if (isFocused) 1f else 0f,
                             animationSpec = tween(durationMillis = 400, easing = scrollEase),
@@ -632,7 +628,7 @@ fun AppleMusicLyrics(
                         else -> resolvedStyle.inactiveBlur.value * (rowDistance.coerceAtMost(3) / 3f)
                     }
 
-                    // 进入高亮沿用 0.4s ease，离开高亮按 AMLL 的亮度层交叉淡出改为 0.45s ease-out。
+                    // 进入高亮用 0.4s 的 ease 曲线，离开高亮用 0.45s 的 ease-out，与 AMLL 亮度层的交叉淡出一致。
                     val alphaSpec = if (isHighlighted || dragging) {
                         tween<Float>(durationMillis = 400, easing = scrollEase)
                     } else {
@@ -648,19 +644,19 @@ fun AppleMusicLyrics(
                         animationSpec = tween(durationMillis = 400, easing = scrollEase),
                         label = "lyric-blur",
                     )
-                    // 缩放与 AMLL 一致不叠加阶梯延迟：所有行同一帧启动，同一弹簧保留速度。
+                    // 缩放与 AMLL 一致，不叠加阶梯延迟：所有行在同一帧启动，保留弹簧速度。
                     val scale = animateFloatAsState(
                         targetValue = scaleTarget,
                         animationSpec = spring(
                             dampingRatio = LyricScaleSpringSpec.dampingRatio,
                             stiffness = LyricScaleSpringSpec.stiffness,
                         ),
-                        // 缩放值是 0~1 归一化后的，对应 AMLL 在 0~100 刻度上的 0.01 到位阈值；
-                        // 传 0f 会让弹簧时长估算除零、动画直接丢失，传默认 0.01 又会消耗一半行程。
+                        // 缩放值归一化到 0~1，对应 AMLL 在 0~100 刻度上的 0.01 到位阈值；
+                        // 传 0f 会让弹簧时长估算除零并丢失动画，传默认 0.01 又会消耗一半行程。
                         visibilityThreshold = LyricFloatVisibilityThreshold,
                         label = "lyric-scale",
                     )
-                    // 翻译行随当前行联动淡入，延后一点起步避免早于主行出现。
+                    // 翻译行跟随当前行淡入，高亮时延后 140ms 起步，避免早于主行出现。
                     val translationAlpha = animateFloatAsState(
                         targetValue = when {
                             dragging -> 0.5f
@@ -679,12 +675,12 @@ fun AppleMusicLyrics(
 
                     val charTimes = remember(line) { charProgressTimes(line) }
 
-                    // 只有高亮行需要逐帧读位置，其余行给常量，避免整份歌词随进度重组。
+                    // 只有高亮行需要逐帧读位置，其余行使用常量，避免整份歌词随进度重组。
                     val timeProvider: () -> Long = remember(isHighlighted) {
                         if (isHighlighted) ({ smoothPosition }) else ({ 0L })
                     }
 
-                    // 句尾离开高亮后，唱到的词按同一进度平滑回落到原位，而不是整行瞬间抬高。
+                    // 离开高亮后，已上浮的词按同一进度平滑回到原位，不会瞬间跳回。
                     val floatSettle = animateFloatAsState(
                         targetValue = if (isPast) 0f else 1f,
                         animationSpec = tween(
@@ -723,7 +719,7 @@ fun AppleMusicLyrics(
                         visible = { motion.visible.value },
                     )
 
-                    // 和声/对唱副行：主行成为当前行时滑入展开，离开后收起淡出。
+                    // 和声/对唱副行：主行成为当前行时滑入展开，离开后收起并淡出。
                     val backingLine = lines.getOrNull(row.backingLineIndex)
                     val backingLayout = row.backingLayout
                     val isExpandedBacking = rowIndex == expandedRow
@@ -767,7 +763,7 @@ fun AppleMusicLyrics(
     }
 }
 
-/** 页面尚在幕后时挂起，直到第一次变为可见。 */
+/** 页面不可见时挂起，直到第一次变为可见。 */
 private suspend fun awaitVisible(activeProvider: () -> Boolean) {
     if (!activeProvider()) {
         snapshotFlow { activeProvider() }.first { it }
@@ -777,8 +773,8 @@ private suspend fun awaitVisible(activeProvider: () -> Boolean) {
 /**
  * 歌词行弹簧的帧循环。
  *
- * 把可见性读在独立组合作用域：切到其他页时只停掉这一小层循环，
- * 不把整页歌词行重新组合一遍。
+ * 在独立组合作用域内读取可见性：切到其他页时只停止这一层循环，
+ * 不重新组合整页歌词行。
  */
 @Composable
 private fun LyricSpringFrameLoop(
@@ -792,7 +788,7 @@ private fun LyricSpringFrameLoop(
 ) {
     val latestActive = rememberUpdatedState(activeProvider)
     LaunchedEffect(layout, viewportHeightPx) {
-        // 可见性按快照流监听，不在组合期读分页状态；切页只停帧循环，不重组歌词行。
+        // 用 snapshotFlow 监听可见性，不在组合阶段读取；切页时只停止帧循环，不重组歌词行。
         snapshotFlow { latestActive.value() }
             .distinctUntilChanged()
             .collectLatest { active ->
@@ -819,10 +815,9 @@ private fun LyricSpringFrameLoop(
                         if (motion.spring.arrived()) continue
                         motion.spring.update(dtSec)
                         val screenY = motion.spring.position
-                        // 视野外的行只推进弹簧不写图层状态，避免一百多行同时刷新 RenderNode；
-                        // 到位时补写一次，保证重新滚入视野前状态就是终值。
-                        // 已画在视野内的行却跳出去时也要补写新位置，
-                        // 否则跳过写入会让该行停在旧屏幕位置，快速跳转时大量歌词叠在顶/底部。
+                        // 渲染带外的行只推进弹簧、不写图层状态，避免上百行同时刷新 RenderNode；到位时补写一次。
+                        // 原本在视野内、当前帧跳到视野外的行也要补写新位置，否则会停在旧屏幕位置，
+                        // 快速跳转时大量歌词会重叠在顶部或底部。
                         val drawnY = motion.screenY.floatValue
                         val visibleNext = screenY >= renderTopPx && screenY <= renderBottomPx
                         val visibleDrawn = drawnY >= renderTopPx && drawnY <= renderBottomPx
@@ -841,9 +836,9 @@ private fun LyricSpringFrameLoop(
 }
 
 /**
- * 前奏与间奏的等待圆点：三颗圆点的视觉状态全部由间隔时间推出，每帧现算。
+ * 前奏与间奏的等待圆点：三颗圆点的视觉状态全部由间隔时间算出，每帧重新计算。
  *
- * 圆点行平时不占高度，所在行成为当前行时由外层动画开辟空间，下一句开始后再收起。
+ * 圆点行平时不占高度，所在行成为当前行时由外层动画展开空间，下一句开始后收起。
  */
 @Composable
 private fun LyricDotsRow(
@@ -882,11 +877,11 @@ private fun LyricDotsRow(
         val totalWidth = diameter + step * (INTERLUDE_DOT_COUNT - 1)
         val centerY = contentHeightPx / 2f
 
-        // 呼吸放大绕中心向两侧溢出，左侧先留出溢出量与一点余量，避免放大时撞到边缘被裁。
+        // 呼吸放大以中心为轴向两侧扩展，左侧预留放大所需的溢出宽度和少量余量，避免超出画布被裁切。
         val left = totalWidth * (INTERLUDE_DOTS_MAX_SCALE - 1f) / 2f +
             fontSizePx * INTERLUDE_DOTS_LEADING_EM
 
-        // 呼吸与退场缩放都绕圆点块的中心，不绕行首，否则圆点会左右漂移。
+        // 呼吸与退场缩放都以圆点块的中心为轴，不以行首为轴，否则圆点会左右漂移。
         scale(
             scaleX = frame.scale,
             scaleY = frame.scale,
@@ -911,9 +906,9 @@ private fun LyricDotsRow(
 }
 
 /**
- * 和声/对唱副行：小字号、右对齐，按自己的时间轴擦色，词级上浮幅度按 AMLL 翻倍。
+ * 和声/对唱副行：小字号、右对齐，按自身时间轴擦色，词级上浮幅度为 AMLL 的两倍。
  *
- * 展开进度同时驱动透明度与轻微上滑，空间由外层行偏移预留。
+ * 展开进度同时控制透明度与轻微上滑，占用的空间由外层行偏移预留。
  */
 @Composable
 private fun LyricBackingRow(
@@ -967,8 +962,8 @@ private fun LyricBackingRow(
                     topLeft = Offset.Zero,
                 )
                 if (progress != null && progress > 0f) {
-                    // 没有词级时间时整行亮色不能瞬间盖上：按句首后的一小段缓入，
-                    // 男声对唱句是从淡底滑入高亮，而不是突然出现。
+                    // 没有词级时间时整行亮色在句首后 260ms 内缓入，不能瞬间切换，
+                    // 使副行从淡色过渡到高亮。
                     val elapsedMs = (now - line.startMs).coerceAtLeast(0L)
                     val raw = (elapsedMs.toFloat() / BackingLitFadeMs).coerceIn(0f, 1f)
                     val faded = raw * raw * (3f - 2f * raw)
@@ -1011,11 +1006,10 @@ private fun LyricBackingRow(
 }
 
 /**
- * 单行歌词的绘制：先铺未唱的底色，再按演唱进度叠一层亮色。
+ * 单行歌词的绘制：先画未唱部分的底色，再按演唱进度叠加亮色层。
  *
- * 亮色的范围来自 [CharSweep]；没有可用的字符时间表时整行点亮。
- * 当前行唱到的词按 AMLL 的 float 曲线轻微上浮；
- * 抬起或变形的部分都要先把原位置遮掉，否则会留下重影。
+ * 亮色范围来自 [CharSweep]；没有可用的字符时间表时整行点亮。
+ * 当前行唱到的词按 AMLL 的 float 曲线轻微上浮，上浮前先遮住原位置，避免留下重影。
  */
 @Composable
 private fun LyricLineRow(
@@ -1033,7 +1027,7 @@ private fun LyricLineRow(
     scale: () -> Float,
     blurRadius: () -> Float,
     translationAlpha: () -> Float,
-    /** 句尾离开高亮后词级上浮的回落进度：1 为仍在高处，0 为已回到原位。 */
+    /** 离开高亮后词级上浮的回落比例：1 表示仍在抬起位置，0 表示已回到原位。 */
     floatSettle: () -> Float,
     /** 离开高亮瞬间的播放位置，用于冻结词级上浮的起始高度。 */
     pastPositionMs: Long,
@@ -1049,9 +1043,9 @@ private fun LyricLineRow(
     val featherPx = with(density) { style.featherWidth.toPx() }
     val fontSizePx = with(density) { style.fontSize.toPx() }
     val translationGapPx = with(density) { style.translationGap.toPx() }
-    // 已唱行与高亮行共用同一个底字亮度：底字先按 0.4 画上去，再叠不透明的亮色。
-    // 已唱行不能把底字提到 1.0，否则底字与亮色各画一遍，抗锯齿边缘叠加会发白变粗，
-    // 切行瞬间整行会闪一下亮白。
+    // 已唱行与高亮行的底字亮度都用 0.4：先画底字，再叠加不透明的亮色。
+    // 已唱行不能把底字亮度提到 1.0，否则底字与亮色各画一次，抗锯齿边缘叠加后会发白变粗，
+    // 切行时整行会短暂闪白。
     val unsungAlpha = when {
         active || past -> 0.4f
         else -> 0.85f
@@ -1071,7 +1065,7 @@ private fun LyricLineRow(
     }
     val drawScratch = remember { LyricDrawScratch() }
 
-    // 整行的 2dp 微抬也走弹簧：直接跳过去看不出移动，只像行距错了一下。
+    // 整行的 2dp 上移也用弹簧动画：直接切换看不出移动，只会像行距短暂变化。
     val rowLift = animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = spring(
@@ -1082,8 +1076,8 @@ private fun LyricLineRow(
     )
 
     val rowModifier = modifier.graphicsLayer {
-        // 动画值都在图层块里读：弹簧每帧只更新图层属性，不会重组整窗歌词。
-        // 行位置、展开位移与视野外剔除并入同一层，避免每行挂两层 RenderNode。
+        // 动画值都在 graphicsLayer 块内读取，弹簧每帧只更新图层属性，不重组整窗歌词。
+        // 行位置、展开位移与视野外隐藏合并到同一图层，每行只使用一层 RenderNode。
         translationY = screenY() - rowLift.value * 2.dp.toPx()
         this.alpha = if (visible()) alpha() else 0f
         scaleX = scale()
@@ -1091,7 +1085,7 @@ private fun LyricLineRow(
         // 右对齐行的当前行放大以右边缘为锚点向左扩展，不能从左边框向右超出。
         transformOrigin = TransformOrigin(if (alignRight) 1f else 0f, 0.35f)
 
-        // 模糊也写进同一图层，半径变化只换 RenderEffect；低版本系统会自动忽略。
+        // 模糊也设置在同一图层，半径变化只更新 RenderEffect；低版本系统会自动忽略。
         val blurPx = if (distance != 0) blurRadius().dp.toPx() else 0f
         if (blurPx > 0.1f) {
             renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
@@ -1105,7 +1099,7 @@ private fun LyricLineRow(
 
     Box(modifier = rowModifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // 渲染带外的行整层透明，直接跳过文字记录；进入视野再按需生成显示列表。
+            // 渲染带外的行整层透明，直接跳过文字绘制；进入视野后再生成显示列表。
             if (!visible()) return@Canvas
             val drawRow: DrawScope.() -> Unit = {
                 val baseLayer: DrawScope.() -> Unit = {
@@ -1117,8 +1111,8 @@ private fun LyricLineRow(
                 }
 
                 when {
-                    // 已唱过的行整行点亮；与演出行末帧走同一条擦色绘制路径，
-                    // 避免实心直写与渐变刷子的栅格差异在切换瞬间闪一下。
+                    // 已唱过的行整行点亮，仍使用与当前行相同的擦色绘制路径，
+                    // 避免纯色绘制与渐变画刷的栅格差异在切换时造成闪烁。
                     past -> {
                         drawActiveLineLayer(
                             includeBase = true,
@@ -1144,7 +1138,7 @@ private fun LyricLineRow(
                     active -> {
                         val times = charTimes
                         // 没有词级时间表的行在行首一次性点亮，画面不随时间变化；
-                        // 这里不读 timeProvider，避免时间每帧推进都让这一行失效重画。
+                        // 这里不读 timeProvider，避免时间每帧推进都导致这一行重绘。
                         if (times == null) {
                             baseLayer()
                             drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
@@ -1245,7 +1239,7 @@ private fun DrawScope.drawActiveLineLayer(
         }
     }
 
-    // 擦色范围与分带每帧只算一次：上浮遮罩会把这段内容重画多遍。
+    // 擦色范围与分段每帧只计算一次，因为上浮遮罩会把这段内容重画多遍。
     var right = 0f
     var sweepRow = -1
     if (!fullLit && times != null) {
@@ -1331,7 +1325,7 @@ private class WordLiftRect(
     var settled: Boolean,
 )
 
-/** 一个词按视觉行拆开的字形矩形；上浮只改高度，矩形本身在排版固定后不变。 */
+/** 一个词按视觉行拆开的字形矩形；上浮只改变纵向位置，矩形在排版确定后不变。 */
 private class WordLiftGeometry(
     val startMs: Long,
     val endMs: Long,
@@ -1339,10 +1333,10 @@ private class WordLiftGeometry(
 )
 
 /**
- * 量出当前行每个词的字形矩形。
+ * 计算当前行每个词的字形矩形。
  *
- * 一个词折到两个视觉行上时按视觉行拆开，各自平移，才不会把整块矩形一起扯上去。
- * 只有排版与歌词变化时才重算，逐帧上浮只按矩形高度平移。
+ * 一个词折到多个视觉行时按视觉行拆分，各自平移，避免整块矩形一起移动。
+ * 排版与歌词变化时才重新计算，逐帧上浮只按矩形平移。
  */
 private fun wordLiftGeometry(
     layout: TextLayoutResult,
@@ -1382,9 +1376,9 @@ private fun wordLiftGeometry(
 }
 
 /**
- * 当前时刻该抬起的词。
+ * 返回指定时刻需要上浮的词。
  *
- * 上浮高度按 AMLL 的 word float 曲线：整词时长内 ease-out 升到 0.05em 后停在高处，
+ * 上浮高度按 AMLL 的 word float 曲线：时长取词长与 1 秒的较大值，整词时长内升到 0.05em 后保持，
  * 背景人声幅度翻倍。
  */
 private fun fillWordLiftRects(
@@ -1429,10 +1423,10 @@ private fun fillWordLiftRects(
 }
 
 /**
- * 把抬起的词从原位置裁掉，再在抬起的位置重画一遍。
+ * 遮住被上浮的词在原位置的绘制，再在抬起的位置重画。
  *
- * 不先遮住原位置的话，原地会留一份没抬起的字，看起来像重影。
- * 已到位的词位移相同，并成一次裁剪与一次重画。
+ * 不遮挡原位置时原地会保留一份未上浮的字，形成重影。
+ * 已到位的词位移相同，合并为一次裁剪与重画。
  */
 private fun DrawScope.drawLiftGroups(
     scratch: LyricDrawScratch,
@@ -1475,10 +1469,10 @@ private fun DrawScope.drawLiftGroups(
 }
 
 /**
- * 按视觉行分带绘制已唱部分。
+ * 按视觉行分段绘制已唱部分。
  *
- * 已唱完的视觉行整行填色；正在唱的视觉行再加一道右边界裁剪，
- * 边界处用横向渐变羽化，避免出现硬边。
+ * 已唱完的视觉行整行填色；正在唱的视觉行额外按右边界裁剪，
+ * 边界处用横向渐变羽化，避免硬边。
  */
 private fun DrawScope.drawSweep(
     layout: TextLayoutResult,
@@ -1492,7 +1486,7 @@ private fun DrawScope.drawSweep(
 ) {
     if (rowTops.isEmpty() || rowTops.size != rowBottoms.size) return
     val width = widthPx.coerceAtLeast(1f)
-    // 边界之后向前羽化：擦过的部分保持全亮，前方渐隐，句尾边界越过最后一个字时整行自然亮满。
+    // 羽化从边界向前延伸：已擦过的部分保持全亮，前方渐隐；边界越过最后一个字时整行亮满。
     val featherRight = (right + featherPx).coerceAtMost(width)
     val brush = sweepBrush(edgePx = right, color = color, featherPx = featherPx, widthPx = width)
     val last = sweepRow.coerceIn(0, rowTops.lastIndex)
@@ -1517,7 +1511,7 @@ private fun DrawScope.drawSweep(
     }
 }
 
-/** 擦色渐变：边界之前为纯色，边界之后羽化到透明；羽化蒙版铺在边界前方。 */
+/** 擦色渐变：边界之前为纯色，边界之后羽化到透明；羽化蒙版覆盖在边界前方。 */
 private fun sweepBrush(
     edgePx: Float,
     color: Color,
@@ -1539,7 +1533,7 @@ private fun sweepBrush(
         Brush.horizontalGradient(
             0f to color,
             edgeStop to color,
-            // 透明端沿用同色相，避免插值时朝透明黑偏色造成擦色比整行高亮发灰。
+            // 透明端使用同一色相，避免插值时偏向透明黑，导致擦色比整行高亮的颜色发灰。
             rightStop to color.copy(alpha = 0f),
             startX = 0f,
             endX = width,
@@ -1579,19 +1573,19 @@ private object FollowLyricSpring {
     const val stiffness = 220f
 }
 
-/** 间隔/副行展开与收起的弹簧：临界阻尼，不弹，免得歌词行跟着颤一下。 */
+/** 间隔圆点与副行展开、收起使用的弹簧：临界阻尼，到位时不过冲，避免歌词行抖动。 */
 private val RowExpandSpring = spring<Float>(dampingRatio = 1f, stiffness = 240f)
 
-/** 副行滑入滑出的位移。 */
+/** 副行展开、收起时的纵向位移。 */
 private val BackingSlideDp = 10.dp
 
-/** 副行整行高亮从时间到时缓入的时长。 */
+/** 没有词级时间轴的副行在句首后整行亮起的缓入时长。 */
 private const val BackingLitFadeMs = 260
 
 /** 大跳转滚动时的最大速度：每秒钟最多滚动多少个视口高度。 */
 private const val LyricSeekMaxVelocityScreens = 5f
 
-/** 超过这个屏数的跳转直接到位，避免速度限位后滚动过久。 */
+/** 超过这个屏数的跳转直接到位，避免受速度限制后滚动过久。 */
 private const val LyricSnapJumpScreens = 9f
 
 /**
@@ -1610,10 +1604,10 @@ private const val LyricInactiveFadeMs = 450
 /** 句尾词级上浮回落的时长。 */
 private const val LyricFloatSettleMs = 450
 
-/** CSS ease-out：离开高亮时亮度先快后慢地落下去。 */
+/** CSS ease-out 曲线：离开高亮时亮度先快后慢地下降。 */
 private val LyricInactiveEase = CubicBezierEasing(0f, 0f, 0.58f, 1f)
 
-/** 单帧最大步长，页面挂起后恢复时不把弹簧步长一次性算成数秒。 */
+/** 单帧最大时间步长，避免页面挂起后恢复时把多帧间隔一次算入弹簧。 */
 private const val LyricSpringMaxFrameDeltaSec = 0.1f
 
 /** 视口上下各多远的行仍需刷新图层状态：留半屏缓冲，避免行刚进视野就出现旧位置。 */
@@ -1627,7 +1621,7 @@ private class LyricRowMotion(
 ) {
     val spring = LyricSpring(initialScreenY, spec)
     val screenY = mutableFloatStateOf(initialScreenY)
-    /** 行是否落在渲染带内；只在跨越边界时改写，供绘制层跳过带外行的文字记录。 */
+    /** 行是否落在渲染带内；只在跨越边界时更新，绘制层据此跳过带外行的绘制。 */
     val visible = mutableStateOf(initialVisible)
 }
 

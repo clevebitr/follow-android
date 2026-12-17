@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** 前奏与间奏的等待圆点：间隔识别与演出曲线。 */
+/** 前奏与间奏等待圆点的间隔识别与显示曲线。 */
 class LyricInterludeTest {
 
     private fun line(startMs: Long, endMs: Long) =
@@ -33,7 +33,7 @@ class LyricInterludeTest {
 
     @Test
     fun 普通行尾紧贴下一行行首时不生成圆点行() {
-        // 标准 LRC 的行尾就是下一行行首，没有空白可用
+        // 标准 LRC 的行尾与下一行行首相接，没有可用空白。
         val lines = listOf(line(0, 4_000), line(4_000, 8_000), line(8_000, 12_000))
         assertTrue(lyricGaps(lines).isEmpty())
     }
@@ -61,13 +61,13 @@ class LyricInterludeTest {
         val lines = listOf(line(2_000, 2_000), line(9_000, 12_000))
         val gaps = lyricGaps(lines)
 
-        // 首行起点 2s 不足阈值；第二段因为行本身零长度，不生成圆点
+        // 首行起点 2s 未达到阈值；由于前一行为零长度，第二段不生成圆点。
         assertTrue(gaps.isEmpty())
     }
 
     @Test
     fun 圆点演出按间隔时长编排() {
-        // 8s 前奏：主体 7s，每颗分段约 2.58s；5.6s 时前两颗已点亮，第三颗正在亮
+        // 8s 前奏的主体为 7s，每个分段约 2.58s；5.6s 时前两个圆点已完成，第三个处于渐亮过程。
         val frame = interludeDotsFrame(elapsedMs = 5_600, durationMs = 8_000, isIntro = true)
 
         assertTrue(frame.visible)
@@ -79,7 +79,7 @@ class LyricInterludeTest {
 
     @Test
     fun 间奏开始先留入场延迟() {
-        // 非前奏的间奏：前 500ms 圆点占位但不显示
+        // 非前奏的间奏在前 500ms 保留圆点位置但不显示。
         val frame = interludeDotsFrame(elapsedMs = 200, durationMs = 8_000, isIntro = false)
         assertFalse(frame.visible)
     }

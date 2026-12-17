@@ -30,9 +30,9 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 媒体条目操作面板。
  *
- * 浏览类页面（趋势榜单等）点条目后从底部弹出：上方是条目信息，下方是一组动作。
- * 面板本身不发请求，也不决定能做什么；能力由调用方按条目给，
- * 例如「在哔哩哔哩上搜索」只是把关键词交给对方应用。
+ * 浏览类页面（如趋势榜单）点击条目后从底部弹出，上方显示条目信息，下方列出一组动作。
+ * 面板本身不发请求，可执行的动作由调用方传入；
+ * 例如「在哔哩哔哩上搜索」只把关键词交给对应应用。
  */
 data class MediaSheetAction(
     val label: String,
@@ -56,7 +56,7 @@ fun MediaActionSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // 面板本身仍铺到底，内容限宽居中
+    // 面板宽度仍铺满屏幕，内容区限制最大宽度并居中。
     val window = LocalWindowSize.current
 
     ModalBottomSheet(

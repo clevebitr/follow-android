@@ -8,10 +8,10 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /**
- * 短链逐跳解析。
+ * 短链的逐跳解析。
  *
- * 关闭 OkHttp 的自动跟随，才能读到每一跳的 `Location`；
- * 最多跟六跳，遇到非重定向响应即停止，任何异常都退回原始地址。
+ * 关闭 OkHttp 的自动跟随，才能读取每一跳的 `Location`；
+ * 最多请求六次，遇到非重定向响应或缺少 `Location` 时停止，异常时返回当前地址。
  */
 actual suspend fun resolveHttpRedirect(url: String): String = withContext(Dispatchers.IO) {
     var current = url
@@ -39,7 +39,7 @@ actual suspend fun resolveHttpRedirect(url: String): String = withContext(Dispat
     current
 }
 
-/** 相对 `Location` 需要按当前地址补全，哔哩哔哩两种写法都出现过。 */
+/** 相对路径的 `Location` 需按当前地址补全；哔哩哔哩会返回相对和绝对两种写法。 */
 private fun resolve(current: String, location: String): String =
     runCatching {
         val base = current.toHttpUrlOrNull() ?: return@runCatching location

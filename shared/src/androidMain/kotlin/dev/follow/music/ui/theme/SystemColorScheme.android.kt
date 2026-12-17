@@ -8,8 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Android 侧：12 起用系统的取色调色板，按当前明暗取浅色或深色一套；
- * 更低的版本返回 null，由调用方回落。
+ * Android 侧实现：Android 12 及以上使用系统动态取色调色板，按明暗返回浅色或深色方案；
+ * 更低版本返回 null，由调用方改用其他取色方式。
  */
 @Composable
 actual fun systemColorScheme(isDark: Boolean): ColorScheme? {

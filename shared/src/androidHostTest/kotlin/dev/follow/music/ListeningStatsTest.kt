@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
-/** 统计聚合的纯函数测试：分桶、连续天数与 Top 排序。 */
+/** 收听统计聚合函数的测试：按日期分桶、连续天数与排行计算。 */
 class ListeningStatsTest {
 
     private val zone = TimeZone.of("Asia/Shanghai")
@@ -93,7 +93,7 @@ class ListeningStatsTest {
 
         assertEquals(12, stats.heatmap.size)
         assertTrue(stats.heatmap.all { it.size == 7 })
-        // 2026-01-02 是周五，本周从 12-29 周一开始，今天落在第五格。
+        // 本周从周一 12-29 开始，2026-01-02 是周五，因此位于第五格。
         assertEquals(60_000L, stats.heatmap.last()[4].listenedMs)
         assertEquals(0L, stats.heatmap.last()[5].listenedMs)
     }

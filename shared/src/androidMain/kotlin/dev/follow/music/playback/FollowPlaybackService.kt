@@ -48,20 +48,20 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 
-// 音轨绑定来源页，缺 Referer 一律 403
+// 音轨与来源页绑定，缺少 Referer 返回 403
 // agents see: .agents/memories/codes/player-FollowPlaybackService.md#哔哩哔哩音轨的请求约束
-// 交叉淡化用影子播放器交接 MediaSession，不复制队列
+// 交叉淡化由辅助播放器交接会话
 // agents see: .agents/memories/codes/player-FollowPlaybackService.md#双播放器交叉淡化与交接
 /**
  * 后台播放服务。
  *
- * 哔哩哔哩的音轨地址绑定来源页，请求必须带 Referer，否则一律 403；
- * 这里统一给数据源注入请求头，播放器本身无需感知来源差异。
+ * 哔哩哔哩的音轨地址绑定来源页，请求必须带 Referer，否则返回 403。
+ * 这里统一为数据源添加请求头，播放器不需要区分来源。
  *
- * 音频处理分两块：
- *  - 响度均衡：每个播放器都创建一个 [LoudnessNormalizerProcessor]，实时调增益并在播完后把测定结果保存到文件；
- *  - 交叉淡化：主播放器临近结尾时再起一个影子 ExoPlayer 预载下一首，
- *    等功率交叉完后把 MediaSession 的播放器切到影子实例，主实例退出（见 [CrossfadePhase]）。
+ * 音频处理分为两部分：
+ *  - 响度均衡：每个播放器创建一个 [LoudnessNormalizerProcessor]，实时调整增益，播放结束后将测量结果保存到文件；
+ *  - 交叉淡化：主播放器接近结尾时再创建一个辅助 ExoPlayer 预载下一首，
+ *    等功率交叉淡化完成后把 MediaSession 的播放器切换为辅助实例，主实例退出（见 [CrossfadePhase]）。
  */
 @OptIn(UnstableApi::class)
 class FollowPlaybackService : MediaSessionService() {
@@ -105,7 +105,7 @@ class FollowPlaybackService : MediaSessionService() {
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     mediaItem?.mediaId == secondaryTrackId
                 ) {
-                    // 主播放器先播到尽头：立刻交接，趁它还没出声切到下一首。
+                    // 主播放器已自动进入下一首：立刻交接，避免它输出下一首的音频。
                     handoverCrossfade()
                     return
                 }
@@ -137,7 +137,7 @@ class FollowPlaybackService : MediaSessionService() {
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            // 交叉淡化期间改队列或换元数据：取消过渡，避免两个播放器的队列各说各话。
+            // 交叉淡化期间修改队列或元数据会取消过渡，避免两个播放器的队列不一致。
             if (crossfadePhase != CrossfadePhase.Idle) cancelCrossfade()
         }
 
@@ -161,15 +161,15 @@ class FollowPlaybackService : MediaSessionService() {
         super.onCreate()
         AppContextHolder.init(this)
         AudioProcessingRuntime.initialize { AudioSettingsStore.load() }
-        // 界面尚未创建时也要知道律动背景是否开启；否则关闭了还会白跑分析。
+        // 界面尚未创建时也要读取律动背景开关，关闭时避免无谓的分析计算。
         MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
-        // 逐曲响度记录可能较大，改到后台读入；未读完时按未缓存曲目边播边测。
+        // 逐曲响度记录可能较大，放到后台读取；未读完时按未缓存曲目在播放中测量。
         ioScope.launch {
             val loaded = runCatching { LoudnessStore.load() }.getOrDefault(emptyMap())
             loudnessRecords.putAll(loaded)
         }
 
-        // 渠道先由本服务建好，媒体通知沿用同一个 id，就有了中文名与静音设置。
+        // 先由本服务创建通知渠道，媒体通知沿用同一 id，以使用渠道的中文名与静音设置。
         ensureChannels()
         setMediaNotificationProvider(buildMediaNotificationProvider())
 
@@ -226,7 +226,7 @@ class FollowPlaybackService : MediaSessionService() {
         // 限并行度为 1 时排在其后的关闭任务会在写入文件完成后才执行。
         val scopeToClose = ioScope
         scopeToClose.launch { scopeToClose.cancel() }
-        // 播放用的网络客户端同样在这里回收连接与线程。
+        // 播放用的网络客户端也在此处关闭连接池与线程。
         httpClient?.let { client ->
             runCatching { client.dispatcher.executorService.shutdown() }
             runCatching { client.connectionPool.evictAll() }
@@ -388,7 +388,7 @@ class FollowPlaybackService : MediaSessionService() {
             return
         }
         if (active.repeatMode == Player.REPEAT_MODE_ONE || active.currentMediaItemIndex != crossfadeSourceIndex) {
-            // 主播放器已经自动切到下一首：交给交接流程继续播放。
+            // 主播放器已自动切到下一首：若下一首就是辅助实例的曲目，则直接交接。
             if (active.currentMediaItem?.mediaId == secondaryTrackId) {
                 active.volume = 0f
                 secondary.volume = 1f
@@ -418,7 +418,7 @@ class FollowPlaybackService : MediaSessionService() {
         }
     }
 
-    /** 把 MediaSession 的播放器切到已经接上下一首的影子实例，旧播放器退出。 */
+    /** 把 MediaSession 的播放器切换为已准备好下一首的辅助实例，并释放旧播放器。 */
     private fun handoverCrossfade() {
         val oldPlayer = player ?: return
         val oldProcessor = processor
@@ -516,13 +516,13 @@ class FollowPlaybackService : MediaSessionService() {
         /** 淡化进行时的音量刷新间隔。 */
         private const val CROSSFADE_TICK_MS = 16L
 
-        /** 提前拉起影子播放器预载下一首的余量。 */
+        /** 提前创建辅助播放器预载下一首的时间余量。 */
         private const val CROSSFADE_PRELOAD_LEAD_MS = 2_000L
 
-        /** 剩余时长不足这个值就不再强行开始淡化，直接交给自然切歌。 */
+        /** 剩余时长不足此值时不开始淡化，由播放器自然切歌。 */
         private const val CROSSFADE_MIN_DURATION_MS = 350L
 
-        /** 距结尾不到这个值就提前交接，避开主播放器自动切歌的那一下。 */
+        /** 距结尾不足此值时提前交接，避免主播放器自动切歌。 */
         private const val CROSSFADE_HANDOVER_GUARD_MS = 150L
 
         private val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
@@ -537,8 +537,10 @@ class FollowPlaybackService : MediaSessionService() {
         )
 
         /**
-         * 通知小图标放在应用模块的资源里，共享模块看不到它的 R 类，因此按名字查找。
-         * 找不到时退回 media3 自带的音符图标，不影响通知可用性。
+         * 按名称查找通知小图标的资源 id。
+         *
+         * 图标位于应用模块的资源中，共享模块无法访问其 R 类，因此按名称查找；
+         * 找不到时返回 media3 自带的音符图标，不影响通知可用。
          */
         fun notificationIconRes(context: Context): Int {
             val res = context.resources
@@ -546,7 +548,7 @@ class FollowPlaybackService : MediaSessionService() {
             return if (found != 0) found else androidx.media3.session.R.drawable.media3_notification_small_icon
         }
 
-        /** 点通知或胶囊直接进播放页，而不是回到上次停留的分区。 */
+        /** 点击通知或胶囊时直接进入播放页，不回到上次停留的分区。 */
         fun playerPendingIntent(context: Context): PendingIntent? {
             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 ?: return null
@@ -560,7 +562,7 @@ class FollowPlaybackService : MediaSessionService() {
             )
         }
 
-        /** 供 Activity 读取的一次性意图标记。 */
+        /** 读取意图中的打开播放页标记。 */
         fun readsOpenPlayer(intent: Intent?): Boolean =
             intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true
     }

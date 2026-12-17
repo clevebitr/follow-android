@@ -10,15 +10,15 @@ import kotlin.math.sin
 /**
  * 前奏与间奏的等待圆点。
  *
- * 间隔识别与演出曲线都是纯函数：排版层只负责把圆点摆进歌词流，
- * 绘制层每帧按播放位置取一次视觉状态，不在组合阶段持有动画时钟。
+ * 间隔识别与绘制曲线都是纯函数：排版层只负责把圆点放进歌词流，
+ * 绘制层每帧按播放位置读取一次视觉状态，组合阶段不持有动画时钟。
  */
 
 /** 一段没有歌词的空白：前奏在首行之前，间奏在相邻两行之间。 */
 class LyricGap(
     val startMs: Long,
     val endMs: Long,
-    /** 空白之后是哪一行；0 表示前奏。 */
+    /** 空白之后的区间下标；0 表示前奏。 */
     val beforeLine: Int,
 ) {
     val durationMs: Long get() = endMs - startMs
@@ -27,38 +27,38 @@ class LyricGap(
 }
 
 /**
- * 空白短于这个时长就不显示圆点。
+ * 空白短于这个时长时不显示圆点。
  *
- * 圆点带 500ms 入场延迟与 1s 退场，间隔太短时几乎只剩淡入淡出，反而挡住歌词。
+ * 圆点的入场延迟为 500ms、退场占 1s，间隔更短时动画无法完整播放，还会挡住歌词。
  */
 internal const val LYRIC_GAP_MIN_MS = 3_000L
 
-/** 圆点直径与相邻圆点间隙，均按字号比例：换字号时圆点跟着缩放。 */
+/** 圆点直径与相邻圆点间距，单位为字号的倍数，随字号一起缩放。 */
 internal const val INTERLUDE_DOT_DIAMETER_EM = 0.3f
 internal const val INTERLUDE_DOT_GAP_EM = 0.18f
 
 /** 圆点数量固定为三颗，与 Apple Music 的等待标记一致。 */
 internal const val INTERLUDE_DOT_COUNT = 3
 
-/** 呼吸放大的最大倍率；圆点块左侧要预留出溢出量，避免撞到画布边缘被裁。 */
+/** 圆点呼吸放大的最大倍率；布局需为放大后的圆点预留空间，避免被画布边缘裁掉。 */
 internal const val INTERLUDE_DOTS_MAX_SCALE = 1.25f
 
-/** 圆点块额外右移的字号比例，让圆点不紧贴行首边缘。 */
+/** 圆点块向右偏移的量，单位为字号的倍数，使圆点不紧贴行首边缘。 */
 internal const val INTERLUDE_DOTS_LEADING_EM = 0.06f
 
-/** 时间轴上的一段占用区间：分组后的主行与副行合并成一段。 */
+/** 时间轴上的一段占用区间，分组后的主行与副行合并为一段。 */
 internal class LyricSpan(val startMs: Long, val endMs: Long)
 
 /**
  * 找出需要显示等待圆点的前奏与间奏。
  *
- * 只认时间轴上真实存在的空白：普通 LRC 的行尾就是下一行行首，
- * 没有空白可用，自然不产生圆点。零长度行不参与判断，避免圆点行与歌词行占用同一个起点。
+ * 只按时间轴上真实存在的空白判断：普通 LRC 的行尾紧接下一行行首，没有空白，
+ * 因此不会产生圆点。零长度行不参与判断，避免圆点行与歌词行使用同一个起点。
  */
 internal fun lyricGaps(lines: List<LyricLine>, minDurationMs: Long = LYRIC_GAP_MIN_MS): List<LyricGap> =
     lyricGapsForSpans(lines.map { LyricSpan(it.startMs, it.endMs) }, minDurationMs)
 
-/** 按分组后的时间区间找空白：[LyricGap.beforeLine] 是空白之后的组下标。 */
+/** 按分组后的时间区间查找空白：[LyricGap.beforeLine] 是空白之后的组下标。 */
 internal fun lyricGapsForSpans(spans: List<LyricSpan>, minDurationMs: Long = LYRIC_GAP_MIN_MS): List<LyricGap> {
     if (spans.isEmpty()) return emptyList()
 
@@ -81,12 +81,12 @@ internal fun lyricGapsForSpans(spans: List<LyricSpan>, minDurationMs: Long = LYR
     return gaps
 }
 
-/** 圆点在某一时刻的视觉状态，每帧现算一次，不做补间。 */
+/** 圆点在某一时刻的视觉状态，每帧计算一次，不做补间。 */
 internal class InterludeDotsFrame(
     val visible: Boolean,
-    /** 容器整体不透明度，叠加在各圆点自身不透明度之上。 */
+    /** 容器整体不透明度，叠加在各圆点自身的不透明度之上。 */
     val opacity: Float,
-    /** 容器缩放：主体阶段是呼吸，退场阶段先放大再收缩。 */
+    /** 容器缩放：主体阶段为呼吸动画，退场阶段先放大再收缩。 */
     val scale: Float,
     val dot0: Float,
     val dot1: Float,
@@ -102,13 +102,13 @@ private val HiddenDotsFrame = InterludeDotsFrame(
     dot2 = 0f,
 )
 
-/** 圆点演出的时间编排：入场延迟、主体、两段退场。 */
+/** 圆点动画的阶段时长：入场延迟、主体与两段退场。 */
 private const val DotsEnterHoldMs = 500f
 private const val DotsEnterFadeMs = 180f
 private const val DotsStaggerMs = 80f
 private const val DotsDotFadeMs = 750f
 
-/** 三颗圆点依次亮起，第三颗在退场阶段补齐余下亮度。 */
+/** 三颗圆点依次亮起，第三颗在退场阶段补足剩余亮度。 */
 private const val DotsTrailingMs = 750f
 
 private const val DotsExitPhase1Ms = 750f
@@ -122,16 +122,16 @@ private const val DotsBreatheMinScale = 0.4f
 private const val DotsInactiveOpacity = 0.2f
 private const val DotsActiveOpacity = 0.9f
 
-/** 三颗圆点错峰完全淡入所需时长：前两颗的延迟加上第三颗自身的淡入。 */
+/** 三颗圆点依次完全淡入所需时长：最后一颗的入场延迟加上单颗淡入时长。 */
 private const val DotsEnterTotalMs =
     (INTERLUDE_DOT_COUNT - 1) * DotsStaggerMs + DotsDotFadeMs
 
 /**
- * 间隔起点后 [elapsedMs] 毫秒的圆点状态。
+ * 间隔起点后 [elapsedMs] 毫秒时的圆点状态。
  *
- * 圆点按间隔总时长编排：主体阶段三颗依次点亮并按间隔长度呼吸，
- * 间隔最后 1s 放大蓄力、再收缩淡出，正好在下一句开始时收干净。
- * 间隔过短放不下入场与退场时直接隐藏，不硬塞一段闪一下的动画。
+ * 动画按间隔总时长编排：主体阶段三颗圆点依次点亮，并按间隔长度呼吸；
+ * 间隔末尾的 1s 先放大再收缩淡出，在下一句开始时结束。
+ * 间隔过短、放不下入场与退场动画时直接隐藏，不播放不完整的动画。
  */
 internal fun interludeDotsFrame(
     elapsedMs: Long,
@@ -213,7 +213,7 @@ internal fun interludeDotsFrame(
     )
 }
 
-/** 单颗圆点的最终不透明度：点亮分数乘上该圆点的错峰入场系数。 */
+/** 单颗圆点的最终不透明度：点亮分数乘以该圆点的错峰入场系数。 */
 private fun dotsOpacity(fraction: Float, index: Int, internalMs: Float): Float {
     val lit = DotsInactiveOpacity + (DotsActiveOpacity - DotsInactiveOpacity) * fraction.coerceIn(0f, 1f)
     val t = ((internalMs - index * DotsStaggerMs) / DotsDotFadeMs).coerceIn(0f, 1f)
@@ -224,7 +224,7 @@ private fun dotsOpacity(fraction: Float, index: Int, internalMs: Float): Float {
 private fun dotsEnterOpacity(internalMs: Float): Float =
     enterFadeEase((internalMs / DotsEnterFadeMs).coerceIn(0f, 1f))
 
-/** 单颗圆点在 [startDelay] 之后、[durationMs] 内点亮到 [target] 的分数。 */
+/** 单颗圆点在 [startDelay] 之后、[durationMs] 之内点亮到 [target] 的分数。 */
 private fun lightingFraction(
     internalMs: Float,
     startDelay: Float,
@@ -237,7 +237,7 @@ private fun lightingFraction(
 }
 
 /**
- * 呼吸进度：在正弦周期上叠一点偏置，让前半段抬升更缓、后半段回落更利落。
+ * 呼吸进度：在正弦周期上叠加偏置，使前半段上升更缓、后半段回落更快。
  */
 private fun breathingProgress(t: Float): Float {
     if (t <= 0f) return 0f

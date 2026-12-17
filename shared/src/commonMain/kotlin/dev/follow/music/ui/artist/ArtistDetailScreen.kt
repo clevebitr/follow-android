@@ -81,13 +81,13 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 
-// 详情页滚到底自动翻页、返回只收详情层
+// 详情页接近底部时自动加载下一页
 // agents see: .agents/memories/codes/ui-ArtistDetail.md#详情层与分页
 /**
  * 艺术家详情页：简介、专辑与歌曲。
  *
- * 以全屏模态层盖在当前界面之上，底部分区与播放页状态原样保留；
- * 专辑横排滚到底自动翻页，歌曲列表滚动接近末尾时加载下一页。
+ * 以全屏模态层显示在当前界面之上，底部分区与播放页状态保持不变；
+ * 专辑横排与歌曲列表滚动到接近末尾时自动加载下一页。
  */
 @Composable
 fun ArtistDetailScreen(
@@ -140,7 +140,7 @@ fun ArtistDetailScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        // 顶栏图标需要跟随主题前景色，不指定时在无外层 Surface 时会退成黑色。
+        // 顶栏图标需跟随主题前景色，不指定时在没有外层 Surface 的情况下会显示为黑色。
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier = Modifier
@@ -336,7 +336,7 @@ fun ArtistDetailScreen(
     }
 }
 
-/** 头部卡片：头像、名字、别名、作品数与可展开的简介。 */
+/** 头部卡片：头像、名字、别名、作品数量与可展开的简介。 */
 @Composable
 private fun ArtistHeader(
     profile: ArtistProfile?,
@@ -409,7 +409,7 @@ private fun ArtistHeader(
     }
 }
 
-/** 收听统计卡片：总时长、第一次收听日期与最常听的曲目。 */
+/** 收听统计卡片：收听总时长、第一次收听日期与最常听的曲目。 */
 @Composable
 private fun ArtistStatsCard(artistStat: ArtistStat?, topTrack: Track?) {
     InfoCard(title = "收听统计", modifier = Modifier.fillMaxWidth()) {
@@ -428,7 +428,7 @@ private fun ArtistStatsCard(artistStat: ArtistStat?, topTrack: Track?) {
             )
         }
         Spacer(Modifier.size(14.dp))
-        // 日期占满一行，避免在两个窄格里被截断年份或月份。
+        // 日期占满一行，避免在两个窄格中被截断年份或月份。
         MetricCell(
             value = if (firstAt > 0L) formatDate(firstAt) else "—",
             label = if (firstAt > 0L) "第一次收听" else "还没有收听记录",
@@ -469,12 +469,11 @@ private fun ArtistAvatar(avatarUrl: String?, name: String) {
     }
 }
 
-/** 横向专辑卡片：方形封面加名称、年份与曲目数。 */
+/** 横向专辑卡片：方形封面与名称、年份、曲目数。 */
 @Composable
 private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
-    // 圆角裁剪加在整列会切掉底部说明文字的左下角
+    // 整列加圆角会切掉底部文字的左下角
     // agents see: .agents/memories/codes/ui-ArtistDetail.md#组件排版与细节
-    // 不给整列加圆角裁剪：那会把底部说明文字的左下角一起切掉，年份显示不完整。
     Column(
         modifier = Modifier
             .width(132.dp)
@@ -511,7 +510,7 @@ private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
     }
 }
 
-/** 专辑横排尾部的加载占位与手动加载/重试入口。 */
+/** 专辑横排末尾的加载提示与手动加载或重试入口。 */
 @Composable
 private fun AlbumLoadMore(loading: Boolean, label: String, onClick: () -> Unit) {
     Box(

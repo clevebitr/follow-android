@@ -10,14 +10,14 @@ import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.media3.common.Player
 
-// 实时活动只有进度样式，与媒体通知并存，不能合并成一条
+// 实时活动与媒体通知职责不同，不能合并
 // agents see: .agents/memories/codes/playback-PlaybackLiveUpdate.md#为什么不能合并媒体通知
 /**
  * Android 16 的实时活动（Live Updates）。
  *
- * 系统会把「正在进行且带进度」的通知提升成状态栏胶囊与锁屏首屏，
- * 这里把播放进度做成一条独立通知：媒体通知继续负责控制与锁屏媒体控件，
- * 两者职责不同，因此不合并。
+ * 系统会把正在进行且带进度的通知显示为状态栏胶囊与锁屏首屏，
+ * 这里单独发一条播放进度通知：媒体通知继续负责控制与锁屏媒体控件，
+ * 两者职责不同，因此不能合并。
  */
 internal class PlaybackLiveUpdate(private val context: Context) {
 
@@ -37,7 +37,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
     }
 
     fun attach(player: Player) {
-        // 交叉淡化交接播放器时会重新附加：先移除旧监听，免得旧播放器事件继续改通知。
+        // 交叉淡化切换播放器时会重新附加：先移除旧监听，避免旧播放器的事件继续更新通知。
         this.player?.removeListener(listener)
         this.player = player
         player.addListener(listener)
@@ -72,7 +72,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
             return
         }
 
-        // 实时活动只在「用户期待它自己在走」时存在：暂停就收起来，恢复再重新发。
+        // 实时活动只在预期持续播放时显示：暂停时取消通知，恢复播放后重新发送。
         if (!player.playWhenReady) {
             cancel()
             return
@@ -81,7 +81,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
         val duration = player.duration
         val position = player.currentPosition.coerceAtLeast(0L)
 
-        // 时长未知时不做实时活动，否则会出现一条永远不动的空进度。
+        // 时长未知时不显示实时活动，否则会出现一条不会变化的进度。
         if (duration <= 0L) {
             cancel()
             return
@@ -129,7 +129,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
             .setContentIntent(FollowPlaybackService.playerPendingIntent(context))
             .setStyle(style)
             .setRequestPromotedOngoing(true)
-            // 短文案决定状态栏胶囊上显示什么，只言剩余时间。
+            // 短文案决定状态栏胶囊显示的内容，这里只显示剩余时间。
             .setShortCriticalText(remainingText(remainingMs))
             .build()
     }
@@ -148,16 +148,16 @@ internal class PlaybackLiveUpdate(private val context: Context) {
     }
 
     companion object {
-        /** 进度样式与实时活动提升同时可用的最低版本。 */
+        /** 进度样式与实时活动功能同时可用的最低版本。 */
         const val PROMOTED_API = 36
 
         const val NOTIFICATION_ID = 0x0F0110
         const val NOTIFICATION_TAG = "follow-live-update"
 
-        /** 通知栏进度刷新节流；秒级足够，也与系统胶囊的动画节奏接近。 */
+        /** 通知栏进度刷新间隔：秒级足够，也与系统胶囊的动画节奏接近。 */
         private const val REFRESH_INTERVAL_MS = 1_000L
 
-        /** 播放进度通知的渠道，与媒体通知分开，避免互相覆盖重要性设置。 */
+        /** 播放进度通知的渠道，与媒体通知分开，避免两者互相覆盖重要性设置。 */
         fun channel(): NotificationChannel = NotificationChannel(
             FollowPlaybackService.LIVE_UPDATE_CHANNEL_ID,
             "播放进度",

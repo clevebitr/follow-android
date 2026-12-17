@@ -4,9 +4,9 @@ import dev.follow.music.net.FollowJson
 import dev.follow.music.ui.theme.AppearanceSettings
 
 /**
- * 外观设置持久化。
+ * 外观设置的持久化。
  *
- * 与曲库分开存：换配色不该触发曲库保存到文件，也就不会连带重算统计。
+ * 与曲库分开保存：修改配色不会触发曲库保存，也不会连带重新计算统计。
  */
 private const val APPEARANCE_FILE = "appearance.json"
 

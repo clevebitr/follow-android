@@ -49,14 +49,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// 锁屏不可见；服务内 Compose 必须自带生命周期宿主
+// 锁屏下不可显示，服务内需自带生命周期宿主
 // agents see: .agents/memories/codes/overlay-FloatingLyricsWindowHost.md#悬浮窗口的几条硬约束
 /**
  * 悬浮歌词的窗口宿主。
  *
- * 负责把 Compose 内容挂进 `TYPE_APPLICATION_OVERLAY` 窗口，并处理拖动手势。
- * 窗口参数与业务无关的部分（位置分数、最大宽度）都在这里，
- * 服务只往里推样式、歌词与透明度。
+ * 把 Compose 内容挂进 `TYPE_APPLICATION_OVERLAY` 窗口并处理拖动手势。
+ * 位置分数、最大宽度等与业务无关的窗口参数都在这里，服务只负责推送样式、歌词与透明度。
  */
 class FloatingLyricsWindowHost(private val fallbackContext: Context) {
 
@@ -77,32 +76,32 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
     private val playbackActive = mutableStateOf(false)
     private val clockTick = mutableLongStateOf(0L)
     private val positionOf: () -> Long = {
-        // 读一下时钟信号：暂停时服务上报新位置就靠它让画布重绘。
+        // 读取 clockTick，使暂停时服务上报的新位置也能触发画布重绘。
         clockTick.longValue
         clockPosition()
     }
 
-    /** 锁图标此刻要不要画：平时隐藏，点一下浮层才浮出来。 */
+    /** 锁图标的显示状态：默认隐藏，点击浮层后显示。 */
     private val lockHint = mutableStateOf(FloatingLyricsLockHint.Hidden)
 
     private var hostView: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
 
-    /** 手指是否正在拖窗口：拖动期间不允许任何按分数的重摆插手。 */
+    /** 窗口是否正在被拖动；拖动期间跳过按位置分数的重新定位。 */
     private var draggingWindow = false
     private val lifecycleOwner = OverlayLifecycleOwner()
 
-    /** 播放时钟由服务注入：浮层只负责把它画出来。 */
+    /** 播放时钟由服务注入，浮层只读取并绘制。 */
     var clockPosition: () -> Long = { 0L }
 
-    /** 播放进度（0..1），胶囊边缘那圈描边用它；同样由服务注入。 */
+    /** 播放进度（0..1），供胶囊边缘描边使用，由服务注入。 */
     var progressOf: () -> Float = { 0f }
 
     /**
-     * 内容报上来的尺寸：窗口的尺寸与位置一次写进同一份参数。
+     * 接收内容上报的尺寸，并把窗口尺寸与位置写入同一份参数。
      *
-     * 报的是整篇歌词的最大排版，播放期间不会再变；尺寸与位置仍然一起下发，
-     * 免得换歌那一帧出现「宽是新的、位置是旧的」。
+     * 上报的是整篇歌词的最大排版尺寸，播放期间不变；
+     * 尺寸与位置一起下发，避免换歌时宽度已变而位置仍是旧值。
      */
     private fun onContentSize(widthPx: Int, heightPx: Int) {
         val view = hostView ?: return
@@ -112,8 +111,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         val windowWidth = (widthPx + gutter).coerceAtLeast(1)
         val windowHeight = maxOf(heightPx, lockSize).coerceAtLeast(1)
 
-        // 文稿尺寸与锁定槽宽没变时无需重算屏幕度量与分数偏移；
-        // 画布每次换行重组都会回调这里，跳过可避免无谓的 WindowManager 查询。
+        // 窗口尺寸未变时直接返回，避免每次回调都重新查询屏幕度量。
         if (layoutParams.width == windowWidth && layoutParams.height == windowHeight) return
 
         val (screenWidth, screenHeight) = screenSize()
@@ -132,7 +130,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         runCatching { windowManager.updateViewLayout(view, layoutParams) }
     }
 
-    /** 小锁的直径与它占的空槽宽度（px），按当前字号的样式算。 */
+    /** 按当前字号计算小锁的直径与预留槽宽度（px）。 */
     private fun lockMetricsPx(): Pair<Int, Int> {
         val density = windowContext.resources.displayMetrics.density
         val size = FloatingLyricsLockMetrics.sizeFor(settings.value.style.textSizeSp).value * density
@@ -140,7 +138,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         return size.roundToInt() to gutter.roundToInt()
     }
 
-    /** 屏幕宽高（px），用于把位置分数换算成窗口坐标。 */
+    /** 屏幕宽高（px），用于把位置分数换算为窗口坐标。 */
     private fun screenSize(): Pair<Int, Int> {
         val metrics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             windowManager.currentWindowMetrics
@@ -150,12 +148,12 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         val fromMetrics = metrics?.let { it.bounds.width() to it.bounds.height() }
         if (fromMetrics != null && fromMetrics.first > 0 && fromMetrics.second > 0) return fromMetrics
 
-        // 窗口上下文的度量偶尔给 0：退回资源度量，否则会算出 0 宽的窗口（窗口在、但看不见）。
+        // 窗口上下文度量可能返回 0，此时改用资源度量，否则窗口宽度为 0 而无法显示。
         val dm = windowContext.resources.displayMetrics
         return dm.widthPixels to dm.heightPixels
     }
 
-    /** 添加窗口；已在显示时只更新样式内容。 */
+    /** 添加窗口；窗口已存在时只更新样式设置。 */
     fun attach(settingsValue: FloatingLyricsSettings) {
         this.settings.value = settingsValue
         if (hostView != null) return
@@ -167,7 +165,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
             setContent {
                 val current = settings.value
                 val appearance = remember { AppearanceStore.load() }
-                // 用系统的屏幕宽度做上限：不依赖自己算的窗口度量，避免拿到 0 时窗口不可见。
+                // 以系统屏幕宽度作为上限，避免自行计算的窗口度量返回 0 时窗口不可见。
                 val screenWidthDp = LocalConfiguration.current.screenWidthDp
                 val hint = lockHint.value
                 LaunchedEffect(hint) {
@@ -183,13 +181,13 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                     val density = LocalDensity.current
                     val playing = playbackActive.value
                     val lockSize = FloatingLyricsLockMetrics.sizeFor(current.style.textSizeSp)
-                    // 版心宽度按样式里的上限算；容器再宽一点，留给弹簧过冲。
+                    // 内容最大宽度按样式里的上限计算，容器再放宽以容纳弹簧动画的过冲。
                     val styleMaxWidth = ((screenWidthDp * current.style.maxWidthFraction).dp -
                         (lockSize + FloatingLyricsLockMetrics.Gap)).coerceAtLeast(1.dp)
                     val maxContentWidth = styleMaxWidth + PanelOvershootRoom
                     val maxContentWidthPx = with(density) { styleMaxWidth.roundToPx() }
-                    // 小锁位于浮层右侧、竖直居中，像感叹号的那个点：位置固定，
-                    // 出现与消失都不会改变歌词块的宽度，歌词也就不会跟着短暂跳动。
+                    // 小锁固定在浮层右侧并竖直居中，出现或消失都不改变歌词块尺寸，
+                    // 避免歌词位置短暂跳动。
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.widthIn(max = maxContentWidth)) {
                             FloatingLyricsCanvas(
@@ -227,13 +225,13 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // 自己按分数摆位置，不让系统再附加一层系统栏 inset。
+                // 位置由本类按分数计算，因此关闭系统自动附加的系统栏 inset。
                 setFitInsetsTypes(0)
             }
         }
 
-        // 添加窗口时还没有内容尺寸，先按宽高为 0 算个起始位置；
-        // 首帧组合会通过 `onContentSize` 把真实尺寸与位置写进来。
+        // 添加窗口时还没有内容尺寸，先按宽高为 0 计算起始位置，
+        // 首帧组合后会通过 `onContentSize` 写入真实尺寸与位置。
         val (screenWidth, screenHeight) = screenSize()
         val initial = floatingLyricsOffsets(
             placement = settings.value.placement,
@@ -254,7 +252,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         hostView = view
         params = layoutParams
 
-        // 换歌、改字号、转屏都会改窗口尺寸：中心分数不变，左上角必须跟着重算。
+        // 换歌、改字号、转屏都会改变窗口尺寸，中心分数不变时左上角需要重新计算。
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeWindow() }
 
         view.post {
@@ -266,14 +264,14 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         }
     }
 
-    /** 样式或锁定变化：改状态让 Compose 增量重组，不重建窗口。 */
+    /** 更新样式或锁定状态，只触发 Compose 重组，不重建窗口。 */
     fun update(settingsValue: FloatingLyricsSettings) {
         val lockedChanged = settings.value.locked != settingsValue.locked
         settings.value = settingsValue
         placeWindow()
         applyTouchable(settingsValue.locked)
         if (lockedChanged) {
-            // 锁定时先亮一下「已锁」再消失：此时窗口已经不接收触摸，全靠这一下反馈。
+            // 锁定时先显示一次「已锁」提示，此时窗口已不接收触摸，只能靠它反馈。
             lockHint.value = if (settingsValue.locked) {
                 FloatingLyricsLockHint.Locked
             } else {
@@ -282,7 +280,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         }
     }
 
-    /** 窗口标志位：锁定后改成点击穿透，浮层彻底不拦桌面上的触摸。 */
+    /** 窗口标志位：锁定后设为点击穿透，浮层不再拦截触摸。 */
     private fun windowFlags(locked: Boolean): Int {
         val base = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -299,18 +297,18 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
     }
 
     /**
-     * 按当前屏幕与窗口实际尺寸重新定位一次。
+     * 按当前屏幕与窗口尺寸重新计算位置。
      *
-     * 尺寸还没量出来时不定位，留给布局回调：按 0 算出来的位置一定是错的。
-     * 拖动期间一律不重新定位：此时窗口坐标由拖动控制，而 `settings.placement` 还是拖动前的旧分数，
-     * 一次重摆（换歌、改字号、转屏广播）就会把窗口拉回原位，松手再存下的也就是那个被拉回的位置。
+     * 尺寸尚未测量时跳过，由布局回调再触发；
+     * 拖动期间也跳过，因为 `settings.placement` 仍是拖动前的值，
+     * 此时重新定位会把窗口拉回原位，并在松手时保存错误的位置。
      */
     private fun placeWindow() {
         if (draggingWindow) return
 
         val view = hostView ?: return
         val layoutParams = params ?: return
-        // 宽高以参数里的为准：尺寸由我们显式给，`view` 可能还没按新尺寸布完。
+        // 宽高优先取窗口参数中的值，因为 `view` 可能尚未按新尺寸完成布局。
         val windowWidth = layoutParams.width.takeIf { it > 0 } ?: view.width
         val windowHeight = layoutParams.height.takeIf { it > 0 } ?: view.height
         if (windowWidth <= 0 || windowHeight <= 0) return
@@ -335,12 +333,12 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         lyrics.value = lines
     }
 
-    /** 时钟上报后推进一个信号，暂停时也能让重绘跟上外部跳转。 */
+    /** 时钟上报时递增状态，使暂停时的外部跳转也能触发重绘。 */
     fun onClockReported() {
         clockTick.longValue += 1L
     }
 
-    /** 播放时钟是否在走；暂停时画布停掉逐帧循环，减少后台绘制开销。 */
+    /** 播放时钟是否运行；暂停时画布停止逐帧循环，减少后台绘制。 */
     fun setPlaybackActive(active: Boolean) {
         if (playbackActive.value != active) playbackActive.value = active
     }
@@ -364,11 +362,11 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
     }
 
     /**
-     * 拖动、点击与双击。
+     * 处理拖动、点击与双击手势。
      *
-     * 浮层里没有真正的控件，所以全在窗口这一层判定：
-     * 拖超过阈值算拖动位置，点一下浮出锁图标，点锁图标锁住位置，双击收起窗口。
-     * 坐标用 `rawX/rawY`：拖动会把窗口自己挪走，局部坐标跟着窗口走，用量会原地打转。
+     * 浮层内没有真实控件，手势都在窗口这一层判定：
+     * 移动超过阈值视为拖动，单击显示锁图标，点击锁图标请求锁定，双击收起窗口。
+     * 坐标使用 `rawX` 与 `rawY`，因为拖动会移动窗口，局部坐标会随窗口一起变化。
      */
     private inner class TouchHandler(
         private val view: View,
@@ -382,7 +380,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
         private var tappedLock = false
         private var lastTapAt = 0L
 
-        /** 待生效的单击：要先等过双击窗口，否则每次点一下都会先闪一下锁图标。 */
+        /** 待生效的单击任务；延后到双击判定窗口之后执行，避免单击时提前显示锁图标。 */
         private var pendingTap: Runnable? = null
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
@@ -406,8 +404,8 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                     if (!dragging && abs(dx) + abs(dy) > touchSlop) {
                         dragging = true
                         draggingWindow = true
-                        // 拖动开始就把待生效的单击撤掉：否则锁图标会在拖动途中出现，
-                        // 松手后紧接的一下点击也会被误当成双击。
+                        // 拖动开始时取消待生效的单击，避免锁图标在拖动中出现，
+                        // 也避免松手后的下次点击被当作双击。
                         cancelPendingTap()
                         lastTapAt = 0L
                     }
@@ -423,8 +421,8 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                     draggingWindow = false
                     when {
                         dragging -> {
-                            // 松手位置按原始坐标重算，不读当前 params：
-                            // 拖动途中若有谁改过 params，存下的就是那个错位。
+                            // 按原始坐标重新计算松手位置，不读取当前 params，
+                            // 避免 params 在拖动期间被修改后保存错误位置。
                             val upX = originX + (event.rawX - downX).toInt()
                             val upY = originY + (event.rawY - downY).toInt()
                             if (layoutParams.x != upX || layoutParams.y != upY) {
@@ -455,7 +453,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
 
         private val touchSlop = android.view.ViewConfiguration.get(windowContext).scaledTouchSlop
 
-        /** 单击与双击的区分：单击延后到双击窗口之外再生效。 */
+        /** 区分单击与双击：单击延后到双击判定窗口结束后生效。 */
         private fun handleTap() {
             val now = SystemClock.uptimeMillis()
             if (now - lastTapAt < DoubleTapMs) {
@@ -468,7 +466,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
             lastTapAt = now
             val runnable = Runnable {
                 pendingTap = null
-                // 锁定时窗口已点击穿透，这里的判断只是双保险。
+                // 锁定时窗口已设为点击穿透，这里再判断一次以防万一。
                 if (!settings.value.locked) lockHint.value = FloatingLyricsLockHint.Touched
             }
             pendingTap = runnable
@@ -480,7 +478,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
             pendingTap = null
         }
 
-        /** 锁图标的热区：浮层右侧竖直居中那一小块，往外扩一圈；图标小，按不准就等于点不到。 */
+        /** 锁图标的触摸区域：位于浮层右侧竖直居中处，并向外扩展一圈，便于点击小图标。 */
         private fun lockBounds(): RectF {
             val density = windowContext.resources.displayMetrics.density
             val size = FloatingLyricsLockMetrics.sizeFor(settings.value.style.textSizeSp).value * density
@@ -491,7 +489,7 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
             return RectF(right - size - margin, centerY - half, right, centerY + half)
         }
 
-        /** 位置按窗口中心换算成屏幕分数，转屏与分屏后仍然落在相对位置。 */
+        /** 把窗口中心换算为屏幕分数，使转屏与分屏后仍保持相对位置。 */
         private fun savePosition(layoutParams: WindowManager.LayoutParams) {
             val (width, height) = screenSize()
             if (width <= 0 || height <= 0) return
@@ -504,25 +502,25 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
                 xFraction = (centerX / width).coerceIn(0f, 1f),
                 yFraction = (centerY / height).coerceIn(0f, 1f),
             )
-            // 宿主自己也记住新位置：否则之后一次 update 会拿旧分数把窗口挪回原处。
+            // 同步更新宿主内的位置分数，避免后续 update 用旧值把窗口移回原处。
             settings.value = settings.value.copy(placement = placement)
             onPlacementChanged?.invoke(placement)
             dev.follow.music.core.AppLog.info(
                 "floating",
                 "拖动落位：${layoutParams.x},${layoutParams.y}（${viewWidth}x$viewHeight）",
             )
-            // 拖动过程中不设限；松手后按钳制规则收回屏幕内，看到的位置就是保存到文件的位置。
+            // 拖动期间不限制范围，松手后按规则把窗口移回屏幕内，保证显示位置与保存位置一致。
             placeWindow()
         }
     }
 
-    /** 位置变化回调：服务写回设置文件，下次启动沿用新位置。 */
+    /** 位置变化回调，由服务写入设置文件，供下次启动使用。 */
     var onPlacementChanged: ((FloatingLyricsPlacement) -> Unit)? = null
 
-    /** 双击回调：服务负责隐藏窗口并更新通知。 */
+    /** 双击回调，由服务隐藏窗口并更新通知。 */
     var onDoubleTap: (() -> Unit)? = null
 
-    /** 锁图标被点：服务负责保存到文件，再把新设置推回来。 */
+    /** 锁图标被点击的回调，由服务保存设置并推回新状态。 */
     var onLockRequest: (() -> Unit)? = null
 
     private companion object {
@@ -531,10 +529,10 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
 }
 
 /**
- * 浮层 Compose 内容的生命周期宿主。
+ * 浮层 Compose 内容使用的生命周期宿主。
  *
- * ComposeView 需要一个 LifecycleOwner 与 SavedStateRegistryOwner 才能跑起来，
- * 服务里没有现成的，这里给一个最小实现：附加后即进入 RESUMED，移除即 DESTROYED。
+ * ComposeView 需要 LifecycleOwner 与 SavedStateRegistryOwner，
+ * 服务中没有现成实现，这里提供最小实现：附加后进入 RESUMED，移除时置为 DESTROYED。
  */
 private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
 

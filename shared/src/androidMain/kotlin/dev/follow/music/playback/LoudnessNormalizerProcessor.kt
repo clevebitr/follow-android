@@ -15,19 +15,17 @@ import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// 缓存曲目用静态增益，未缓存曲目边播边测，结果按曲目保存到文件
+// 缓存曲目用静态增益，未缓存曲目边播边测
 // agents see: .agents/memories/codes/playback-LoudnessNormalizer.md#双模式增益与缓存
 /**
  * 响度均衡处理器。
  *
- * 两种工作模式：
- *  - 未缓存曲目：边播边累计整体 RMS，向目标响度平滑调整（降低快、提升慢），
- *    满足时长门槛后把测定结果交给服务保存到文件；
- *  - 已缓存曲目：按记录直接算静态增益，不随段落起伏。
- * 两种模式都带峰值限幅，避免增益把输出推过约 -2 dBFS。
+ * 未缓存曲目播放时累计整体 RMS 并向目标响度平滑调整（降低快、提升慢），
+ * 达到时长要求后将测量结果交给服务保存；已缓存曲目按记录使用静态增益。
+ * 两种模式都带峰值限幅，使输出不超过约 -2 dBFS。
  *
- * 状态分为两组：曲目绑定与累计统计在主线程（换曲、保存到文件）与音频线程之间用锁保护，
- * 逐块增益与限幅器只在音频线程读写。块的统计带 generation 校验，切曲瞬间的旧缓冲不会记到新曲上。
+ * 曲目绑定与累计统计由主线程（换曲、保存到文件）和音频线程共享，用锁保护；
+ * 逐块增益与限幅器只在音频线程读写。每块统计校验 `generation`，切曲瞬间的旧缓冲不计入新曲目。
  */
 @OptIn(UnstableApi::class)
 internal class LoudnessNormalizerProcessor(
@@ -54,7 +52,7 @@ internal class LoudnessNormalizerProcessor(
     @Volatile
     private var statsChannelCount: Int = 0
 
-    // 以下字段只在音频线程读写
+    // 以下字段仅在音频线程读写
     private var appliedGeneration: Long = Long.MIN_VALUE
     private var currentGain: Float = 1f
     private var limiterGain: Float = 1f
@@ -62,7 +60,7 @@ internal class LoudnessNormalizerProcessor(
     private var limiterEnvelope = FloatArray(0)
     private var rhythmActive = false
 
-    /** 换曲：结算上一首的测定记录，并切到新曲目的绑定与缓存记录。 */
+    /** 切换曲目：结算上一首的测量记录，并绑定新曲目及其缓存记录。 */
     fun startTrack(trackId: String?, cached: LoudnessRecord?) {
         val measured = synchronized(lock) {
             val record = takeMeasuredLocked()
@@ -76,7 +74,7 @@ internal class LoudnessNormalizerProcessor(
         measured?.let { (id, record) -> onMeasured(id, record) }
     }
 
-    /** 播放结束或服务退出：结算当前曲目的测定记录并解绑。 */
+    /** 播放结束或服务退出：结算当前曲目的测量记录并解除绑定。 */
     fun finishTrack() {
         val measured = synchronized(lock) {
             val record = takeMeasuredLocked()
@@ -90,18 +88,18 @@ internal class LoudnessNormalizerProcessor(
         measured?.let { (id, record) -> onMeasured(id, record) }
     }
 
-    /** 曲目总时长：用于判断这次累计是否覆盖了足够长的片段，短于一半不保存到文件。 */
+    /** 设置曲目总时长，用于判断累计片段是否足够长：短于总时长一半时不保存到文件。 */
     fun updateExpectedDuration(durationMs: Long) {
         if (durationMs <= 0L) return
         synchronized(lock) { expectedDurationMs = durationMs }
     }
 
-    /** 只有当前活跃播放器才发布律动快照，避免交叉淡化时两个处理器互相覆盖。 */
+    /** 只有当前活跃播放器发布律动快照，避免交叉淡化时两个处理器互相覆盖。 */
     fun setPublishesRhythm(enabled: Boolean) {
         publishesRhythm = enabled
     }
 
-    /** 暂停或结束时把律动快照清零并重置分析清洗状态。 */
+    /** 重置律动分析器的内部累计状态；快照清零由调用方另行处理。 */
     fun resetRhythm() {
         synchronized(rhythmLock) { rhythmAnalyzer.reset() }
     }
@@ -145,7 +143,7 @@ internal class LoudnessNormalizerProcessor(
             val rhythmFrames = inputSize / frameSize
             synchronized(rhythmLock) {
                 if (!rhythmActive) {
-                    // 刚开始播放或从暂停/关闭恢复：清除旧包络，避免上一次的高响度残留冲一下。
+                    // 刚开始播放或从暂停、关闭状态恢复时重置分析器，避免上次的高响度残留影响本次结果。
                     rhythmAnalyzer.reset()
                     rhythmActive = true
                 }
@@ -223,7 +221,7 @@ internal class LoudnessNormalizerProcessor(
         val blockRms = LoudnessMath.integratedRms(block.sumSquares, blockSamples)
         return synchronized(lock) {
             if (this.generation == generation) {
-                // 完整时长按全部已处理样本算，响度只累计非静音块，避免长间奏把整体电平拉低。
+                // 已处理时长按全部样本累计，响度只累计非静音块，避免长间奏降低整体电平。
                 processedSamples += blockSamples
                 if (block.peak > peakLinear) peakLinear = block.peak
                 if (blockRms > LoudnessMath.SilenceGateRms) {
@@ -290,7 +288,7 @@ internal class LoudnessNormalizerProcessor(
             limiterEnvelope[frame] = min(baseGain, peakSafe)
         }
 
-        // 预读一小段，让限幅在峰值前就压低：保证增益不会从低处瞬间抬高。
+        // 反向限制增益上限的上升步长，使峰值前的帧提前降低，避免增益在峰值处突然变化。
         val range = LoudnessMath.MaxGain - LoudnessMath.MinGain
         val attackStep = range / (sampleRate * LIMITER_ATTACK_SECONDS).coerceAtLeast(1f)
         for (frame in frames - 2 downTo 0) {

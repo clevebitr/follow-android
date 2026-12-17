@@ -5,9 +5,9 @@ import dev.follow.music.data.LocalFiles
 import java.io.File
 
 /**
- * Android 侧实现：统计规则固定为三类——歌词、日志、曲库文件，
- * 图片占用单独取 Coil 的磁盘缓存，避免把同一批文件重复计算；
- * 音乐资料缓存体积不大，不单独列项，随「清理歌词与封面」一起删除。
+ * Android 侧的存储占用实现：占用列表包含歌词缓存、封面缓存、运行日志与曲库数据。
+ * 封面缓存读取 Coil 的磁盘缓存，避免与文件统计重复计算；
+ * 远程目录缓存体积不大，不单独列项，随「清理歌词与封面」一并删除。
  */
 actual object StorageAdmin {
 
@@ -64,7 +64,7 @@ actual object StorageAdmin {
         runCatching { SingletonImageLoader.get(AppContextHolder.context).diskCache?.size ?: 0L }
             .getOrDefault(0L)
 
-    /** 歌手、专辑与歌曲目录的缓存：并入「清理歌词与封面」一并清除。 */
+    /** 歌手、专辑与歌曲目录的缓存，随媒体缓存一并清除，不在占用列表中单独显示。 */
     private fun remoteCatalogSize(): Long = directorySize(File(root, "remote"))
 
     private fun directorySize(directory: File): Long {

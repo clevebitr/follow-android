@@ -5,13 +5,13 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 /**
- * 时间与时长的人读格式化。
+ * 时间与日期的可读文本格式化。
  *
- * 统一样式，避免统计页、播放页与趋势页各写一套：
- * 时长取中文阅读习惯的最大两个量级，日期按本地时区切日。
+ * 统一格式，避免统计页、播放页与趋势页各自实现；
+ * 时长取中文阅读习惯中最大的两个量级，日期按本地时区划分。
  */
 
-/** 收听时长：`38 分钟`、`3 小时 12 分`、`2 天 4 小时`。 */
+/** 收听时长，如 `38 分钟`、`3 小时 12 分`、`2 天 4 小时`。 */
 fun formatListenDuration(millis: Long): String {
     if (millis <= 0L) return "0 分钟"
 
@@ -31,7 +31,7 @@ fun formatListenDuration(millis: Long): String {
     }
 }
 
-/** 相对时间：只精确到天，播放列表与统计卡片不需要秒级精度。 */
+/** 相对时间：按分钟、小时、天、月取整显示，用于播放列表与统计卡片。 */
 fun formatRelativeTime(epochMs: Long, nowMs: Long): String {
     val elapsed = (nowMs - epochMs).coerceAtLeast(0L)
     val minutes = elapsed / 60_000L
@@ -44,20 +44,20 @@ fun formatRelativeTime(epochMs: Long, nowMs: Long): String {
     }
 }
 
-/** 日期：`2026年12月14日`。 */
+/** 日期，如 `2026年12月14日`。 */
 fun formatDate(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     val date = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).date
     return "${date.year}年${date.monthNumber}月${date.dayOfMonth}日"
 }
 
-/** 年份：`2001 年`；没有发行时间时返回空串，由调用方决定是否隐藏。 */
+/** 年份，如 `2001 年`；没有发行时间时返回空串，由调用方决定是否隐藏。 */
 fun formatYear(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     if (epochMs <= 0L) return ""
     val year = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).date.year
     return "$year 年"
 }
 
-    /** 日期与时间：`13:05`。 */
+    /** 时刻，如 `13:05`，按 24 小时制补零。 */
 fun formatClock(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     val moment = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
     val hour = moment.hour.toString().padStart(2, '0')
@@ -65,6 +65,6 @@ fun formatClock(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault())
     return "$hour:$minute"
 }
 
-/** 日期与时间：`2026年12月14日 13:05`。 */
+/** 日期与时间，如 `2026年12月14日 13:05`。 */
 fun formatDateTime(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String =
     "${formatDate(epochMs, zone)} ${formatClock(epochMs, zone)}"

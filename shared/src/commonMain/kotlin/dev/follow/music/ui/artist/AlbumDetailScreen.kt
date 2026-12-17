@@ -61,8 +61,8 @@ import dev.follow.music.ui.theme.LocalWindowSize
 /**
  * 专辑详情页：封面、发行信息、简介与曲目列表。
  *
- * 与艺术家页同一套顶栏与限宽规则；曲目行点开共用操作面板，
- * 面板里的艺人动作让多艺人歌曲也能分别进入对应艺术家页。
+ * 顶栏与限宽规则与艺术家页一致；点击曲目行打开共用操作面板，
+ * 面板为每位艺人提供入口，多艺人歌曲可分别进入对应艺术家页。
  */
 @Composable
 fun AlbumDetailScreen(
@@ -82,7 +82,7 @@ fun AlbumDetailScreen(
     val listState = rememberLazyListState()
 
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        // 顶栏图标需要跟随主题前景色，不指定时在无外层 Surface 时会退成黑色。
+        // 顶栏图标需要跟随主题前景色，未指定时在没有外层 Surface 的情况下会显示为黑色。
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier = Modifier
@@ -224,7 +224,7 @@ fun AlbumDetailScreen(
     }
 }
 
-/** 专辑头部：大封面、名称、可点艺人、发行信息与可展开说明。 */
+/** 专辑头部，包含大封面、名称、可点击的艺人、发行信息与可展开说明。 */
 @Composable
 private fun AlbumHeader(
     coverUrl: String?,
@@ -242,7 +242,7 @@ private fun AlbumHeader(
             url = coverUrl,
             modifier = Modifier.size(148.dp),
             cornerRadius = FollowRadius.largeIncreased,
-            // 专辑页的封面是大图，取原图。
+            // 专辑页封面显示为大图，需要请求原图。
             thumbnailSizePx = null,
         )
 

@@ -73,8 +73,8 @@ private val FloatingLyricsHelp = HelpContent(
 /**
  * 悬浮歌词的样式设置页。
  *
- * 顶部是与浮层完全相同的预览（同一个画布组件），下方按 MD3E 分组卡片放参数：
- * 改一下上面立刻能看到结果，不必先把浮层打开再慢慢试。
+ * 顶部预览与浮层使用同一个画布组件，下方按分组卡片列出参数，
+ * 修改后可直接看到效果。
  */
 @Composable
 fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifier) {
@@ -203,11 +203,10 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
 }
 
 /**
- * 预览区：画在一块与真实桌面等高的深色底上。
+ * 样式预览区，绘制在固定深色的底板上。
  *
- * 预览用的是浮层同一个 [FloatingLyricsCanvas]，因此字号、圆角、高亮的观感就是最终效果。
- * 底色固定为深色，不随应用主题走：浮层多半盖在深色桌面或其他应用上，
- * 白字预设放在浅底上会看不见。
+ * 预览与浮层共用同一个 [FloatingLyricsCanvas]，字号、圆角与高亮的显示效果与实际一致。
+ * 底板固定为深色，不跟随应用主题，因为白字预设放在浅色底上无法看清。
  */
 @Composable
 private fun StylePreview(style: FloatingLyricsStyle) {
@@ -235,20 +234,20 @@ private fun StylePreview(style: FloatingLyricsStyle) {
                 style = style,
                 positionProvider = { demoPosition.longValue },
                 modifier = Modifier.padding(12.dp),
-                // 预览也画那圈进度描边：放一遍循环，正好把整圈走满。
+                // 预览同时绘制进度描边，演示计时器循环一周正好走满整圈。
                 progressProvider = { demoPosition.longValue.toFloat() / PreviewLoopMs.toFloat() },
             )
         }
     }
 }
 
-/** 预览底板的固定深色，与浮层默认底板同族。 */
+/** 预览底板的固定深色，与浮层默认底板色一致。 */
 private val PreviewBackdrop = Color(0xFF141218)
 
-/** 预览循环一圈的时长：三行唱完再来一遍。 */
+/** 预览循环一次的时长，三行歌词演示完毕后重新开始。 */
 private const val PreviewLoopMs = 9_000L
 
-/** 预览用的三行歌词，带词级时间轴，用来演示逐字扫色。 */
+/** 预览用的三行歌词，带逐词时间轴，用于演示逐字扫色。 */
 private val PreviewLines: List<LyricLine> = listOf(
     LyricLine(
         startMs = 0,
@@ -270,7 +269,7 @@ private val PreviewLines: List<LyricLine> = listOf(
     ),
 )
 
-/** 把一段文本按四个字一组切成词：只为让扫色看起来连续。 */
+/** 把文本按每四个字一组切分，使逐字扫色的过渡保持连续。 */
 private fun words(text: String, startMs: Long, endMs: Long): List<LyricWord> {
     val chunkSize = 4
     val chunks = text.chunked(chunkSize)
@@ -286,10 +285,10 @@ private fun words(text: String, startMs: Long, endMs: Long): List<LyricWord> {
 }
 
 /**
- * 一节里的全部滑杆，定义取自 [FloatingLyricsStyleSpec]。
+ * 渲染某一节内的全部滑杆，参数定义来自 [FloatingLyricsStyleSpec]。
  *
- * 范围、步长、单位、文案与读写都在 core 的参数表里：
- * 这里只负责排版，加一个参数不必再改这个文件。
+ * 范围、步长、单位、文案与读写均由参数表定义，
+ * 此组件只负责布局，新增参数无需修改本文件。
  */
 @Composable
 private fun SliderRows(
@@ -375,7 +374,7 @@ private fun <T> ChoiceRow(
     }
 }
 
-/** 色板：给几组够用的选项，不做取色器，避免浮层上出现过于随意的颜色。 */
+/** 预设色板，不提供自由取色，避免浮层出现不适用的颜色。 */
 private val ColorChoices = listOf(
     0xFFFFFFFF,
     0xFFE8E2F5,

@@ -64,8 +64,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 趋势页：只读的地区榜单。
  *
- * 榜单条目里没有音频地址，因此这里只负责「看」：曲库里已有同名曲目时可以直接播放，
- * 其余条目点下去会明确提示需要先导入数据来源。地区规则固定为中国大陆。
+ * 榜单条目没有音频地址，曲库中存在同名曲目时才可直接播放，其余条目会提示需要先导入数据源。
+ * 地区规则固定为中国大陆。
  */
 @Composable
 fun TrendsScreen(
@@ -75,7 +75,7 @@ fun TrendsScreen(
     val chart = state.chart
     val topBar = rememberFollowTopBarState()
 
-    // 每行的本地匹配一次算好：逐行各自遍历曲库并归一化字符串会把切页首帧拖慢。
+    // 提前计算每行的本地匹配，避免每行重复遍历曲库和归一化字符串拖慢页面切换。
     val localMatches = remember(chart.entries, state.library.tracks) {
         chart.entries.associateWith { entry -> matchLocalTrack(state.library.tracks, entry) }
     }
@@ -216,7 +216,7 @@ fun TrendsScreen(
     }
 }
 
-/** 榜单里的一行：名次、封面、曲名与艺人，尾部标出本机是否已有这首歌。 */
+/** 榜单条目行，包含名次、封面、曲名与艺人，末尾标出本机曲库是否已有该曲目。 */
 @Composable
 private fun ChartRow(
     entry: ChartEntry,
@@ -345,4 +345,4 @@ private fun FailureCard(message: String, onRetry: () -> Unit) {
     }
 }
 
-/** 榜单条目的操作面板：能听就听，不能听就把关键词交给哔哩哔哩自己去搜。 */
+/** 榜单条目的操作面板：本机有匹配曲目时可播放，否则可复制关键词到哔哩哔哩搜索。 */

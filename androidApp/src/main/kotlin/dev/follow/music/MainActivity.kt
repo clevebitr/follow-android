@@ -27,10 +27,10 @@ import kotlinx.coroutines.withContext
 /**
  * 应用唯一的 Activity。
  *
- * 除了正常的启动入口，它还承担系统分享的接收方：哔哩哔哩「分享」过来的文本、
- * 浏览器「打开方式」传来的页面链接，以及「打开方式」选到本应用的歌单 JSON，
- * 都会在这里取出并交给共享层处理。
- * 通知栏与实时活动胶囊点进来时带一次性标记，直接落到播放页。
+ * 除了启动入口，它还接收系统分享的内容：哔哩哔哩分享的文本、
+ * 浏览器通过「打开方式」传来的页面链接，以及「打开方式」选到本应用的歌单 JSON，
+ * 都在这里取出并交给共享层处理。
+ * 从通知栏或实时活动进入时带有一次性标记，会直接打开播放页。
  */
 class MainActivity : ComponentActivity() {
 
@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
             SharedPlaylistPicker.deliver(uri)
         }
 
-    // 本地歌曲导入：支持一次多选音频文件，返回时申请持久化读权限。
+    // 本地歌曲导入：支持一次选择多个音频文件，返回后交给 LocalAudioPicker 处理。
     private val localAudioLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             LocalAudioPicker.deliver(uris)
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         SharedPlaylistPicker.attach(playlistFileLauncher)
         LocalAudioPicker.attach(localAudioLauncher)
 
-        // 只在新创建时消费意图：重建（进程恢复、主题切换）时重复解析同一条分享会很糟。
+        // 仅在新建时处理 Intent，避免重建（进程恢复、主题切换）时重复解析同一条分享。
         if (savedInstanceState == null) {
             sharedText = extractIncomingText(intent)
             openPlayerRequested = FollowPlaybackService.readsOpenPlayer(intent)
@@ -96,16 +96,16 @@ class MainActivity : ComponentActivity() {
 
     private fun extractIncomingText(intent: Intent?): String? = when (intent?.action) {
         Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-        // 只有页面链接走导入；「打开方式」送来的文件地址（content:// 等）归歌单 JSON 处理。
+        // 只有 http 页面链接按文本导入；content:// 等文件地址交给歌单 JSON 处理逻辑。
         Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") }
         else -> null
     }
 
     /**
-     * 「打开方式」选到本应用的歌单 JSON。
+     * 处理「打开方式」传入本应用的歌单 JSON。
      *
-     * 只处理 content:// 与 file://，读取放到后台并限制大小；
-     * 读不出来或超出上限时安静地丢弃，由用户自行重新选择文件。
+     * 只处理 content:// 与 file://，在后台读取并限制文件大小；
+     * 读取失败或超过上限时直接忽略。
      */
     private fun handleIncomingPlaylistIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 按上限读取外部文件：超过 [MAX_PLAYLIST_BYTES] 视为无效，避免大文件拖垮内存。 */
+    /** 按上限读取外部文件，超过 [MAX_PLAYLIST_BYTES] 时返回 null，避免大文件占用过多内存。 */
     private fun readPlaylistText(uri: Uri): String? {
         val stream = contentResolver.openInputStream(uri) ?: return null
         return stream.use { input ->
@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        /** 歌单分享文件的大小上限：纯文本清单，1MB 足够容纳大量歌单。 */
+        /** 歌单分享文件的大小上限；纯文本清单 1MB 足以容纳大量歌单。 */
         const val MAX_PLAYLIST_BYTES = 1024 * 1024
     }
 

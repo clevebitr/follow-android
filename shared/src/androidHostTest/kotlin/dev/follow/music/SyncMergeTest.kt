@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** 同步载荷的合并规则：统计取大、歌单取并集、记录去重。 */
+/** 同步载荷合并规则的测试：统计取较大值、歌单取并集、记录去重。 */
 class SyncMergeTest {
 
     private fun track(
@@ -209,7 +209,7 @@ class SyncMergeTest {
 
         val merged = mergeSyncPayload(emptyList(), emptyList(), local, remote, historyLimit = 3)
 
-        // 去重后共四条，只保留最近三条。
+        // 去重后共有四条记录，按时间只保留最近三条。
         assertEquals(3, merged.history.size)
         assertEquals(listOf(150L, 200L, 500L), merged.history.map { it.startedAtMs })
     }

@@ -39,9 +39,9 @@ import kotlinx.coroutines.launch
  * 悬浮歌词的前台服务。
  *
  * 只服务本应用的播放：曲目、进度与歌词都取自应用内的单例状态，
- * 因此不需要通知使用权，也不需要在线获取歌词的第二套链路。
+ * 因此不需要通知使用权，也不需要单独的在线获取歌词链路。
  *
- * 窗口本身由 [FloatingLyricsWindowHost] 持有；这里只负责生命周期、
+ * 窗口由 [FloatingLyricsWindowHost] 持有；本服务负责生命周期、
  * 暂停淡出、锁屏隐藏与通知栏开关。
  */
 class FloatingLyricsService : Service() {
@@ -52,14 +52,14 @@ class FloatingLyricsService : Service() {
     private lateinit var host: FloatingLyricsWindowHost
     private var settings = FloatingLyricsSettings()
     private var visible = true
-    /** 用户主动隐藏（双击浮层或通知栏关闭显示）：锁屏解锁后不得自动恢复。 */
+    /** 用户主动隐藏（双击浮层或在通知栏关闭显示）后，锁屏解锁时不会自动恢复显示。 */
     private var hiddenByUser = false
     private var fadeJob: Job? = null
     private var lyricsRequestTrackId: String? = null
     private var lastPlayWhenReady: Boolean? = null
 
-    // 通知内容只在可见性、锁定、曲目或歌词状态变化时重建，
-    // 不跟着 120ms 的进度上报反复 notify。
+    // 通知只在可见性、锁定状态、曲目或歌词状态变化时重建，
+    // 避免随每 120ms 的进度更新反复 notify。
     private var notificationInitialized = false
     private var notificationTrackId: String? = null
     private var notificationTitle: String? = null
@@ -84,14 +84,14 @@ class FloatingLyricsService : Service() {
 
         settings = FloatingLyricsStore.load()
         host = FloatingLyricsWindowHost(this).apply {
-            // 与播放页同一规则：歌词时间轴 = 播放位置 − 曲目偏移，
-            // 否则在播放页调过偏移的歌，桌面上的词会差上那几百毫秒。
+            // 与播放页规则一致：歌词时间 = 播放位置 − 曲目偏移；
+            // 否则在播放页调整过偏移的曲目，悬浮歌词会与实际进度相差数百毫秒。
             clockPosition = {
                 val playback = Playback.controller.state.value
                 val offset = AppState.get().currentTrack(playback)?.lyricOffsetMs ?: 0L
                 clock.positionAt(SystemClock.uptimeMillis()) - offset
             }
-            // 胶囊边缘的进度描边取原始播放位置：它表示「这首放了多少」，与歌词偏移无关。
+            // 胶囊边缘的进度描边使用原始播放位置：它表示当前曲目的播放进度，与歌词偏移无关。
             progressOf = {
                 val duration = Playback.controller.state.value.durationMs
                 if (duration > 0L) {
@@ -122,8 +122,8 @@ class FloatingLyricsService : Service() {
         }
         AppLog.info("floating", "前台服务已启动")
 
-        // 挂窗口失败（权限被收回、窗口被系统拒绝）时只记日志并自我停止：
-        // 让 START_STICKY 反复重启并触发同一个异常，会变成崩溃循环。
+        // 挂载窗口失败（权限被收回或被系统拒绝）时只记日志并停止服务；
+        // 否则 START_STICKY 会反复重启服务并再次异常，形成崩溃循环。
         val attachError = runCatching { host.attach(settings) }.exceptionOrNull()
         if (attachError != null) {
             AppLog.stack("floating", "悬浮窗挂载失败", attachError)
@@ -143,7 +143,7 @@ class FloatingLyricsService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            // 系统粘性重启时 intent 是空的：开关已经关了就别再出来。
+            // 系统粘性重启时 intent 为空：若总开关已关闭，则停止服务。
             null -> if (!FloatingLyricsStore.load().enabled) {
                 stopSelf()
                 return START_NOT_STICKY
@@ -156,7 +156,7 @@ class FloatingLyricsService : Service() {
             }
             ACTION_UNLOCK -> setLocked(false)
             ACTION_STOP -> {
-                // 从通知栏关闭等价于用户关掉开关，否则下次启动又会被自动拉起。
+                // 从通知栏关闭等价于用户关闭总开关，否则下次启动时服务会被自动启动。
                 settings = FloatingLyricsStore.load().copy(enabled = false)
                 persistSettings()
                 stopSelf()
@@ -202,8 +202,8 @@ class FloatingLyricsService : Service() {
                 notifyState()
             }
         }
-        // 歌词加载完成不一定会伴随播放状态或进度变化（缓冲、暂停时进度不动），
-        // 因此单独监听歌词本身，加载完就立刻推到画布并刷新通知。
+        // 歌词加载完成不一定伴随播放状态或进度变化（缓冲、暂停时进度不变），
+        // 因此单独监听歌词，加载完成后直接更新画布并刷新通知。
         scope.launch {
             snapshotFlow { state.lyrics?.lines.orEmpty() }
                 .distinctUntilChanged()
@@ -215,10 +215,10 @@ class FloatingLyricsService : Service() {
     }
 
     /**
-     * 曲库里有曲目但歌词还没取过时补一次。
+     * 曲目存在但尚未加载过歌词时触发一次加载。
      *
-     * 界面在前台时由它自己取；浮层在后台时只能由服务补充处理，
-     * 否则回到桌面换歌之后浮层会一直停在上一首的词上。
+     * 界面在前台时由界面自行加载；浮层处于后台时由本服务发起加载，
+     * 否则回到桌面切换曲目后，浮层仍会显示上一首的歌词。
      */
     private fun ensureLyrics(trackId: String?) {
         val state = AppState.get()
@@ -241,7 +241,7 @@ class FloatingLyricsService : Service() {
             val from = host.currentAlpha()
             val to = if (shouldFade) FadedAlpha else 1f
             if (from == to) return@launch
-            // 自己走一条短插值：浮层不是 Compose 动画的作用域，这里改的是窗口透明度。
+            // 浮层不在 Compose 动画作用域内，这里直接对窗口透明度做短时间插值。
             val steps = (FadeDurationMs / FadeStepMs).toInt()
             for (step in 1..steps) {
                 host.setAlpha(from + (to - from) * step / steps)
@@ -258,10 +258,9 @@ class FloatingLyricsService : Service() {
     }
 
     /**
-     * 位置锁定只能从浮层本身锁、从设置页或通知栏解。
+     * 位置锁定只能从浮层上触发，只能在设置页或通知栏解除。
      *
-     * 锁定后窗口切到点击穿透，没有任何触摸能传进浮层，因此当场就要告诉用户去哪解锁，
-     * 否则只能靠翻设置页或猜。
+     * 锁定后窗口变为点击穿透，浮层收不到触摸事件，因此锁定时立即提示用户解锁入口。
      */
     private fun setLocked(locked: Boolean) {
         if (settings.locked == locked) return
@@ -270,7 +269,7 @@ class FloatingLyricsService : Service() {
         host.update(settings)
         notifyState()
         if (locked) {
-            // 文字 toast 在后台也能弹；个别 ROM 关掉通知后可能不显示，因此只当辅助提醒。
+            // 文字 toast 在后台也能显示；部分 ROM 关闭通知后可能不显示，因此仅作为辅助提醒。
             runCatching {
                 Toast.makeText(this, "已锁定位置，可在通知栏里解锁", Toast.LENGTH_SHORT).show()
             }
@@ -278,10 +277,10 @@ class FloatingLyricsService : Service() {
     }
 
     /**
-     * 保存到文件并把设置推回界面副本。
+     * 保存设置到文件，并把设置同步回界面的副本。
      *
-     * 浮层与界面在同一个进程里各持一份设置：这里改完不推回去，
-     * 界面下一次写入文件（比如拨一下锁定开关）就会用旧副本覆盖浮层刚改的位置或锁定状态。
+     * 浮层与界面在同一进程中各自持有一份设置；此处修改后若不同步，
+     * 界面下次写入文件时会用旧副本覆盖浮层刚修改的位置或锁定状态。
      */
     private fun persistSettings() {
         FloatingLyricsStore.save(settings)
@@ -317,7 +316,7 @@ class FloatingLyricsService : Service() {
         val trackId = track?.id
         val title = track?.displayName ?: "悬浮歌词"
         val hasLyrics = state.lyrics != null
-        // 曲库保存到文件会换掉曲目对象但内容不变，因此按 id 与标题比较，不用对象引用。
+        // 曲库保存到文件时会替换曲目对象但内容不变，因此按 id 与标题比较，不使用对象引用。
         if (!force &&
             notificationInitialized &&
             notificationTrackId == trackId &&
@@ -441,12 +440,12 @@ class FloatingLyricsService : Service() {
         private const val STOP_REQUEST_CODE = 13
         private const val UNLOCK_REQUEST_CODE = 14
 
-        /** 暂停后多久开始淡出；太短会在换气口闪烁。 */
+        /** 暂停后开始淡出的延迟；时间过短会在短暂停顿时出现闪烁。 */
         private const val PauseFadeDelayMs = 3_000L
         private const val FadeDurationMs = 240L
         private const val FadeStepMs = 16L
 
-        /** 淡出后的不透明度：看得出有歌词，又不挡住桌面。 */
+        /** 淡出后的不透明度：仍能看清歌词，同时减少对桌面的遮挡。 */
         private const val FadedAlpha = 0.3f
 
         @Volatile

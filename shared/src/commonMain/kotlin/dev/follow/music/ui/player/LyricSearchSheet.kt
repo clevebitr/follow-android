@@ -35,13 +35,13 @@ import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.LocalWindowSize
 
-// 歌词候选标高源与逐字标记，逐字用主色容器强调
+// 候选条目显示歌词来源与逐字标记
 // agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
 /**
  * 歌词搜索面板。
  *
- * 自动匹配不中时，用户可以自己输入关键词从两家源里挑一条；
- * 选中后立即替换并缓存，后续同一首不再重复匹配。
+ * 自动匹配失败时，用户可以输入关键词从候选结果中手动选择；
+ * 选中后替换当前歌词并缓存，同一首曲目不再重复匹配。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +51,7 @@ fun LyricSearchSheet(state: FollowAppState) {
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // 面板本身仍铺到底，内容限宽居中
+    // 面板保持全宽，内容按最大宽度限宽居中
     val window = LocalWindowSize.current
 
     ModalBottomSheet(
@@ -109,7 +109,7 @@ fun LyricSearchSheet(state: FollowAppState) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 结果列表高度跟着窗口走：矮窗口不顶破面板，高窗口不空出一截。
+                    // 限制列表高度范围，矮窗口不超出面板，高窗口不留多余空白。
                     .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {

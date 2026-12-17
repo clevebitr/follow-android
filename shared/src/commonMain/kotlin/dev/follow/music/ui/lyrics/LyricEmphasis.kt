@@ -6,7 +6,7 @@ import kotlin.math.max
 /**
  * 逐词上浮的纯计算。
  *
- * 尾音逐字符强调（放大、推挤、辉光）已按用户要求移除，只保留每个唱到的词轻微上浮。
+ * 每个唱到的词只做轻微上浮，不包含放大、推挤和辉光等逐字符强调效果。
  */
 
 /** 单个词上浮的最终高度（em）。 */
@@ -15,10 +15,10 @@ internal const val LyricWordFloatEm = 0.05f
 private const val FloatMinDurationMs = 1000f
 
 /**
- * 普通词的上浮高度（em，正数表示向上）。
+ * 计算词的上浮高度，单位为 em，正数表示向上。
  *
- * 时长取词长与 1 秒的较大值；位移走轻微欠阻尼的弹簧曲线而不是直线 ease-out，
- * 起步与到位两端都是零速度，不会在词开始时硬顶一下；背景人声幅度翻倍。
+ * 动画时长取词长与 1 秒的较大值；上浮曲线采用轻微欠阻尼的弹簧曲线，
+ * 起步与结束时的速度均为零，避免词开始时位置突然跳动。背景人声的上浮幅度为两倍。
  */
 internal fun wordFloatEm(
     wordStartMs: Long,
@@ -29,7 +29,7 @@ internal fun wordFloatEm(
     val durationMs = max(FloatMinDurationMs, (wordEndMs - wordStartMs).toFloat())
     val elapsedMs = (positionMs - wordStartMs).toFloat()
     if (elapsedMs <= 0f) return 0f
-    // 按词长拉伸弹簧时钟，长词的位移铺得更慢。
+    // 按词长缩放弹簧时间，使长词的上浮过程更慢。
     val springMs = elapsedMs * FloatMinDurationMs / durationMs
     val eased = FloatingLyricsMotion.wordLift(springMs).coerceIn(0f, 1f)
     return LyricWordFloatEm * eased * if (isBacking) 2f else 1f

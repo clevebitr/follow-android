@@ -11,10 +11,10 @@ import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 
 /**
- * 曲库持久化。
+ * 曲库持久化数据。
  *
- * 只保存解析得到的元数据；音频直链有时效，重启后一律重新解析，
- * 因此磁盘上不出现任何播放地址。
+ * 只保存解析得到的元数据；音频直链会过期，重启后需要重新解析，
+ * 因此不保存播放地址。
  */
 @Serializable
 data class LibraryState(
@@ -23,7 +23,7 @@ data class LibraryState(
     val currentTrackId: String? = null,
     /** 近期播放记录，按时间升序，仅保留有限条数供统计页使用。 */
     val history: List<PlayRecord> = emptyList(),
-    /** 曲库页用网格还是列表；随曲库一起保存到文件，进播放页或重启都保持。 */
+    /** 曲库页使用网格还是列表；随曲库一起保存到文件，进入播放页或重启后仍保持。 */
     val libraryGrid: Boolean = false,
     /** 曲库页的排序方式；与视图模式同样随曲库保存到文件，缺省按最近添加。 */
     val librarySort: LibrarySort = LibrarySort.Default,
@@ -47,10 +47,10 @@ object LibraryStore {
     }
 
     /**
-     * 补齐缺失的多作者拆分。
+     * 补齐缺失的多作者拆分字段。
      *
-     * 早期曲库只存整串艺人，读盘时按同一条规则拆一次；之后写入的曲目都带着结果，
-     * 因此这里只在字段为空时动手，不做无谓的重算。
+     * 旧数据只保存整串艺人，读取时按统一规则拆分一次；新写入的曲目已包含拆分结果，
+     * 因此只在字段为空时处理。
      */
     private fun LibraryState.withParsedArtists(): LibraryState {
         if (tracks.none { it.artistNames.isEmpty() && it.artist.isNotBlank() }) return this
@@ -64,8 +64,8 @@ object LibraryStore {
     /**
      * 补齐缺失的艺人统计。
      *
-     * 老版本只有每首歌的统计，首次读到新版本时按曲库里的名字与统计推一份出来；
-     * 已经在库里的艺人键不再重算，后续增量由播放流程维护。
+     * 旧数据只有每首歌的统计，读取时根据曲库中的艺人与统计生成；
+     * 已有艺人键不重新计算，后续增量由播放流程维护。
      */
     private fun LibraryState.withArtistStatsBackfill(): LibraryState {
         val existingKeys = artistStats.map { artistKey(it.name) }.toSet()
@@ -99,8 +99,8 @@ object LibraryStore {
     /**
      * 补齐缺失的首次收听时间。
      *
-     * 早期版本没有这个字段，只能用播放记录里最早的一条倒推；倒推不到就留零，
-     * 界面上显示为尚无记录，而不是杜撰一个时间。
+     * 旧数据没有该字段时，使用播放记录中最早的一条推断；无法推断时保持为 0，
+     * 界面显示为尚无记录。
      */
     private fun LibraryState.withFirstPlayedBackfill(): LibraryState {
         if (history.isEmpty() || tracks.none { it.firstPlayedAtMs == 0L }) return this

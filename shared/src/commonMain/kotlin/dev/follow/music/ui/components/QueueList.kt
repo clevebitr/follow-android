@@ -55,10 +55,10 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 播放队列编辑器。
  *
- * 迷你面板与标签页面板共用一份：当前曲目固定在最上面（不可编辑），
- * 下面是待播顺序，每行可以上移、下移或从本次播放里屏蔽。
+ * 迷你面板与标签页面板共用此组件：当前曲目固定在最上方且不可编辑，
+ * 下方是待播顺序，每行可通过拖动调整顺序，也可从本次播放中移除。
  *
- * 屏蔽只影响当前会话，不动曲库；被屏蔽的条目可以一键恢复。
+ * 移除只影响当前会话，不修改曲库；移除的条目可以恢复。
  */
 @Composable
 fun QueueList(
@@ -81,8 +81,8 @@ fun QueueList(
     }
 
     var draggingId by remember { mutableStateOf<String?>(null) }
-    // 拖动锚点按下时的槽位与累计位移，中途重排不改它们，
-    // 行位置才不会因为逐格减偏移而累计误差。
+    // 拖动开始时记录槽位与累计位移，过程中保持不变，
+    // 避免逐格修正偏移产生累计误差。
     var dragAnchorIndex by remember { mutableIntStateOf(0) }
     var dragIndex by remember { mutableIntStateOf(0) }
     var dragTravelPx by remember { mutableFloatStateOf(0f) }
@@ -108,8 +108,8 @@ fun QueueList(
                 modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 8.dp),
             )
         } else {
-            // 行数由调用方截断，滚动交给外层容器：迷你面板不滚，面板页整页滚。
-            // 行用绝对定位摆放，槽位变化时才做得到平滑让位。
+            // 行数由调用方通过 maxRows 截断，滚动由外层容器处理：迷你面板不滚动，面板页整页滚动。
+            // 行采用绝对定位摆放，槽位变化时才能平滑移动到新位置。
             val slotById = rows.withIndex().associate { (index, track) -> track.id to index.toFloat() }
             val gapPx = with(density) { QueueRowGap.toPx() }
             val slotStepPx = rowHeightPx + gapPx
@@ -123,7 +123,7 @@ fun QueueList(
                     key(track.id) {
                         val dragging = draggingId == track.id
                         val targetSlot = slotById[track.id] ?: index.toFloat()
-                        // 其余行用弹簧滑到新槽位；拖动中的那行按锚点加累计位移直接摆放。
+                        // 其他行用弹簧动画移动到新槽位；正在拖动的行按锚点加累计位移直接定位。
                         val animatedSlot by animateFloatAsState(
                             targetValue = targetSlot,
                             animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f),
@@ -159,12 +159,12 @@ fun QueueList(
                                 val lastIndex = current.lastIndex
                                 if (lastIndex > 0) {
                                     dragTravelPx += delta
-                                    // 拖到边界时用尽余量，反向拖动不必先走一段空程。
+                                    // 限制拖动位移不超出首尾槽位，反向拖动时立即响应。
                                     dragTravelPx = dragTravelPx.coerceIn(
                                         -dragAnchorIndex * slotStepPx,
                                         (lastIndex - dragAnchorIndex) * slotStepPx,
                                     )
-                                    // 越过半个槽位就换位，视觉与数据始终一致。
+                                    // 位移超过半个槽位时立即换位，保证显示顺序与数据一致。
                                     val desired = (dragAnchorIndex + dragTravelPx / slotStepPx)
                                         .roundToInt()
                                         .coerceIn(0, lastIndex)
@@ -177,8 +177,8 @@ fun QueueList(
                             },
                             onDragEnd = {
                                 if (draggingId != null) {
-                                    // 提交必须紧跟松手：落回槽位的动画只是视觉收尾，
-                                    // 中途切走页面会取消协程，不能把重排结果一起丢掉。
+                                    // 松手后立即提交重排结果：归位动画只用于视觉过渡，
+                                    // 中途切换页面会取消协程，不能因此丢失已完成的排序。
                                     latestCommit.value()
                                     val targetTravel = (dragIndex - dragAnchorIndex) * slotStepPx
                                     settleJob?.cancel()
@@ -223,7 +223,7 @@ fun QueueList(
     }
 }
 
-/** 正在播放的那一行：只展示，不提供编辑。 */
+/** 当前播放曲目行，只展示信息，不提供编辑操作。 */
 @Composable
 private fun QueueRowHeader(track: Track, playing: Boolean) {
     Row(
@@ -279,7 +279,7 @@ private fun QueueRow(
             .fillMaxWidth()
             .height(rowHeight)
             .zIndex(if (dragging) 1f else 0f)
-            // 长按后上下拖动排序；指针输入按曲目 id 持有，重排不会打断手势。
+            // 长按后上下拖动排序；pointerInput 以曲目 id 为键，重排时不会中断手势。
             .pointerInput(track.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { onDragStart() },
@@ -367,14 +367,14 @@ private fun QueueAction(
     }
 }
 
-/** 队列行高：拖动排序按行高换算格数，必须固定。 */
+/** 队列行高，拖动排序按行高换算槽位，必须保持固定。 */
 val QueueRowHeight: Dp = 68.dp
 
-/** 行间留白；绝对定位换算槽位时要一起算进去。 */
+/** 行间距，计算绝对定位的槽位偏移时需一并计入。 */
 val QueueRowGap: Dp = 2.dp
 
-/** 迷你面板最多露三首，再多就换成整屏面板去看。 */
+/** 迷你面板最多显示的曲目数，超出的曲目在整屏面板中查看。 */
 const val MiniQueueMaxRows = 3
 
-/** 整屏面板最多渲染的待播条目：队列很长时不必一次铺完。 */
+/** 整屏面板最多渲染的待播曲目数，队列很长时不必一次全部渲染。 */
 const val SheetQueueMaxRows = 60

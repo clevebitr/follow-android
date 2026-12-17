@@ -161,22 +161,22 @@ import kotlinx.coroutines.withContext
 /**
  * 播放页的前景色。
  *
- * 播放页压在背景遮罩上，没有外层 Surface 提供内容色：文字与图标统一取 onSurface，
- * 浅色与深色主题各自成立，不再固定使用白色。
+ * 播放页叠在背景遮罩上，没有外层 Surface 提供内容色，因此文字与图标统一取
+ * `onSurface`，在浅色与深色主题下都适用。
  */
 @Composable
 private fun playerForeground(alpha: Float = 1f): Color =
     MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
 
-/** 播放页的三个视图：封面、歌词、统计。页面顺序即左右滑动的顺序。 */
+/** 播放页的三个分页：封面、歌词、统计。枚举顺序即左右滑动顺序。 */
 private enum class PlayerTab(val label: String) {
     Cover("封面"),
     Lyrics("歌词"),
     Stats("统计"),
 }
 
-/** 切歌时用于文字淡入淡出的曲目展示快照；不含收听统计，避免 10s 保存到文件触发过渡。 */
-// 切歌过渡只跟随曲目展示字段，不跟统计保存到文件
+/** 切歌时用于文字淡入淡出的曲目展示快照，不含收听统计。 */
+// 切歌过渡只跟随曲目展示字段
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#切歌时封面与曲名的过渡
 @Immutable
 private data class PlayerTrackInfo(
@@ -187,7 +187,7 @@ private data class PlayerTrackInfo(
     val album: String,
 )
 
-/** 播放页展示与歌词排版需要的曲目快照：统计字段变化不会替换它。 */
+/** 播放页展示与歌词排版使用的曲目快照；统计字段变化时不更新。 */
 @Immutable
 private data class PlayerTrackView(
     val id: String?,
@@ -214,7 +214,7 @@ private fun playerTrackViewOf(track: Track?): PlayerTrackView =
         )
     }
 
-/** 封面切换的稳定目标：只跟曲目 id 与封面地址变化。 */
+/** 封面切换动画的目标键，只在曲目 id 或封面地址变化时改变。 */
 @Immutable
 private data class PlayerCoverKey(val id: String?, val coverUrl: String?)
 
@@ -247,9 +247,9 @@ private fun playerTextTransition(): ContentTransform {
 /**
  * 播放页：封面、歌词、统计三页横向分页。
  *
- * 进入默认停在封面页，左上角始终是收起按钮；背景分两档：
- * 静态档用封面自身放大模糊再加主题色遮罩，流体档改用封面色相驱动的色场。
- * 页面只订阅播放事件，不订阅进度：进度由歌词与进度条各自在叶子节点读取。
+ * 进入时默认停在封面页，左上角始终是收起按钮。背景分两档：静态档用封面放大
+ * 模糊后叠加主题色遮罩，流体档用由封面色相驱动的色场。页面只订阅播放事件，
+ * 不订阅进度，进度由歌词与进度条在各自叶子节点读取。
  */
 @Composable
 fun PlayerScreen(
@@ -268,11 +268,11 @@ fun PlayerScreen(
     containerCenterYProvider: () -> Float = { 0f },
     onRequestCollapse: () -> Unit = {},
     requestedPage: Int? = null,
-    /** 展开/收起过渡期间暂停控制面板的星尘律动，等过渡结束后再开始重绘。 */
+    /** 展开与收起过渡期间暂停控制面板的星尘律动，过渡结束后恢复。 */
     pauseRhythm: () -> Boolean = { false },
-    /** 过渡期间暂停进度条订阅：每次进度刷新都会让滑块重组并触发语义检查。 */
+    /** 过渡期间暂停进度条订阅，避免每次进度刷新触发滑块重组与语义检查。 */
     progressEnabled: () -> Boolean = { true },
-    /** 展开过渡结束后才允许在幕后预组合歌词页，避免一次性开销落到展开动画的帧上。 */
+    /** 展开过渡结束后才允许提前组合歌词页，避免一次性开销落在展开动画的帧上。 */
     lyricsPrewarmSettled: () -> Boolean = { false },
     onDismissDragStart: () -> Unit = {},
     onDismissDragChange: (Float) -> Unit = {},
@@ -280,7 +280,7 @@ fun PlayerScreen(
     onDismissDragCancel: () -> Unit = {},
 ) {
     val playback by state.playback.collectAsState()
-    // 曲目展示快照按需重算：播放次数、收听时长等统计保存到文件不触发整页重组。
+    // 曲目展示快照按需重算：播放次数、收听时长等统计写入文件时不会触发整页重组。
     val trackView by remember(state, playback.trackId) {
         derivedStateOf { playerTrackViewOf(state.displayedTrack(state.playback.value.trackId)) }
     }
@@ -303,7 +303,7 @@ fun PlayerScreen(
         PlayerCoverKey(id = trackView.id, coverUrl = trackView.coverUrl)
     }
 
-    // 拖动进度状态用容器对象持有，不在本层读值：拖动过程中只重组滑块叶子。
+    // 拖动进度状态由容器对象持有，不在本层读取值；拖动过程中只重组滑块叶子。
     val scrubbingState = remember { mutableStateOf(false) }
     val scrubFractionState = remember { mutableFloatStateOf(0f) }
     val coverAtTopState = remember { mutableStateOf(true) }
@@ -317,7 +317,7 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
     val latestOnPageChanged = rememberUpdatedState(onPageChanged)
 
-    // 每次重新进入都回到封面页；收起动画期间旧页仍保留，不必等它销毁才复位。
+    // 每次进入播放页都回到封面页；复位不依赖旧页面销毁，收起动画期间也能执行。
     LaunchedEffect(pagerState, state) {
         snapshotFlow { state.screen is Screen.Player }.collect { isPlayer ->
             if (isPlayer && pagerState.currentPage != PlayerTab.Cover.ordinal) {
@@ -340,8 +340,8 @@ fun PlayerScreen(
         val target = requestedPage ?: return@LaunchedEffect
         if (target in visitedPages.indices) visitedPages[target].value = true
         if (pagerState.currentPage != target) {
-            // 收起时从统计页切到歌词页：直接瞬跳，不播翻页动画，
-            // 否则统计页会在歌词页收起的过程中残留在旁边。
+            // 收起时若从统计页切到歌词页，直接跳转且不播翻页动画，
+            // 否则统计页会在收起过程中残留在旁边。
             pagerState.scrollToPage(target)
         }
     }
@@ -354,9 +354,9 @@ fun PlayerScreen(
     val latestDismissEnd = rememberUpdatedState(onDismissDragEnd)
     val latestDismissCancel = rememberUpdatedState(onDismissDragCancel)
     val density = LocalDensity.current
-    // 歌词排版与内置字体的首次解包都提前放到后台：进入歌词页时只取现成结果，
-    // 主线程不再为整份歌词做测量。宽度换算与歌词页的可用内容宽度一致。
-    // 首屏歌词后台预热并幕后组合
+    // 歌词排版与内置字体的首次解包提前放到后台，进入歌词页时只取现成结果，
+    // 主线程不再测量整份歌词。宽度换算与歌词页的可用内容宽度一致。
+    // 首屏歌词的预热与预组合
     // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
     val lyricFontFamily = rememberLyricFontFamily()
     val lyricStyle = remember(lyricFontFamily) {
@@ -395,8 +395,8 @@ fun PlayerScreen(
         }
         premeasuredLyricLayout.value = measured
     }
-    // 排版在后台备好后，等展开过渡收尾再把歌词页在幕后组合出来：
-    // 首次进入歌词页时只剩翻页位移，不再临时组合整页歌词行。
+    // 排版在后台完成后，等展开过渡结束再把歌词页预先组合出来，
+    // 首次进入歌词页时只剩翻页位移，不临时组合整页歌词行。
     LaunchedEffect(pagerState) {
         snapshotFlow { premeasuredLyricLayout.value != null && lyricsPrewarmSettled() }
             .distinctUntilChanged()
@@ -411,8 +411,8 @@ fun PlayerScreen(
     var pagerTopInPlayerPx by remember { mutableFloatStateOf(0f) }
     var pagerHeightPx by remember { mutableFloatStateOf(0f) }
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
-    // 歌词页的回调与排版读取器保持稳定引用：播放状态刷新导致播放页重组时，
-    // 已经预组合好的歌词页可以整棵跳过，不重新组合几十行歌词。
+    // 歌词页的回调与排版读取器保持稳定引用，播放状态刷新导致播放页重组时，
+    // 已组合好的歌词页可以整棵跳过，不重新组合几十行歌词。
     val premeasuredLayoutProvider: () -> LyricLayout? = remember {
         { premeasuredLyricLayout.value }
     }
@@ -447,7 +447,7 @@ fun PlayerScreen(
     }
     val lyricsPositionKey = remember(trackView.id, lyricOffset) { trackView.id to lyricOffset }
 
-    // 封面页整页可下滑收起，其他页只认顶部区域，避免与歌词拖动和列表滚动冲突。
+    // 封面页整页可下滑收起，其他页仅顶部区域可触发，避免与歌词拖动和列表滚动冲突。
     val dismissModifier = Modifier.pointerInput(pagerState, topDismissZonePx) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -500,7 +500,7 @@ fun PlayerScreen(
         }
     }
 
-    // 播放页没有外层 Surface 提供内容色，图标统一取 onSurface
+    // 播放页内容色统一取 onSurface
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Box(
@@ -512,7 +512,7 @@ fun PlayerScreen(
                     if (top != playerRootTopPx) playerRootTopPx = top
                 },
         ) {
-            // 背景单独成层，过渡时只让背景透明度随容器进度变化，不影响上层文字与歌词。
+            // 背景单独成层，过渡时只有背景透明度随容器进度变化，不影响上层文字与歌词。
             FollowBackdrop(
                 style = state.appearance.backdrop,
                 coverUrl = trackView.coverUrl ?: playback.coverUrl,
@@ -522,7 +522,7 @@ fun PlayerScreen(
                     .graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) },
             ) {}
 
-            // 播放页各块都在这一列里限宽居中：手机宽度下上限大于可用宽度，等于没加。
+            // 播放页各块在这一列里限宽居中；手机宽度下宽度上限大于可用宽度，实际不生效。
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -532,7 +532,7 @@ fun PlayerScreen(
                         .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        // 固定顶栏高度：字体加载与元素显隐都不会推动下方封面页的目标位置。
+                        // 固定顶栏高度，避免字体加载与元素显隐推动下方封面页的目标位置。
                         .height(56.dp)
                         .padding(start = 6.dp, end = 6.dp, top = 8.dp)
                         .graphicsLayer {
@@ -561,7 +561,7 @@ fun PlayerScreen(
                     PlayerTopMenu(state = state, trackId = trackView.id)
                 }
 
-                // 外层不加图层变换：位置读数不受缩放/平移反馈影响，避免手拖时抖动。
+                // 外层不加图层变换，位置读数不受缩放与平移影响，避免拖动时抖动。
                 Box(
                     modifier = Modifier
                         .widthIn(max = window.contentMaxWidth)
@@ -578,7 +578,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            // 缩放居中只属于歌词页：封面页的共享封面变形依赖未变换的封面矩形。
+                            // 缩放居中只作用于歌词页；封面页的共享封面变形依赖未变换的封面矩形。
                             val centered = if (pagerState.currentPage == PlayerTab.Lyrics.ordinal) {
                                 lyricsCenterProgress().coerceIn(0f, 1f)
                             } else {
@@ -587,7 +587,7 @@ fun PlayerScreen(
                             if (centered > 0f && pagerHeightPx > 0f) {
                                 val scaleTarget = lyricsScaleProvider().coerceIn(0f, 1f)
                                 val scaleValue = 1f - (1f - scaleTarget) * centered
-                                // 歌词页顶部与 pager 顶部对齐，当前行中心就是本地锚点。
+                                // 歌词页顶部与 pager 顶部对齐，当前行中心即本地锚点。
                                 val localAnchorY = lyricsAnchorPx
                                 val pivotFraction = (localAnchorY / pagerHeightPx).coerceIn(0f, 1f)
                                 transformOrigin = TransformOrigin(0.5f, pivotFraction)
@@ -632,8 +632,8 @@ fun PlayerScreen(
                                         modifier = Modifier
                                             .widthIn(max = window.playerMaxWidth)
                                             .fillMaxSize()
-                                            // 上下边缘做 alpha 渐隐：用离屏合成把内容擦到透明，
-                                            // 而不是盖一层背景色——盖色在亮色封面上会变成一道深色方框。
+                                            // 上下边缘做 alpha 渐隐：用离屏合成把内容擦成透明，
+                                            // 不覆盖背景色，避免在亮色封面上出现深色方框。
                                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                             .drawWithCache {
                                                 val fadeTop = 72.dp.toPx()
@@ -647,7 +647,7 @@ fun PlayerScreen(
                                                 onDrawWithContent {
                                                     val centered = lyricsCenterProgress().coerceIn(0f, 1f)
                                                     if (centered > 0f) {
-                                                        // 退出时把歌词裁剪到当前句附近的窄视口，避免缩到胶囊后看到相邻句。
+                                                        // 退出时把歌词裁剪到当前句附近的窄范围，避免收起后看到相邻句。
                                                         val halfBand = with(density) { 30.sp.toPx() }
                                                         val top = (0f * (1f - centered) + (lyricsAnchorPx - halfBand) * centered)
                                                             .coerceIn(0f, size.height)
@@ -674,7 +674,7 @@ fun PlayerScreen(
                                             style = lyricStyle,
                                             litColor = playerForeground(),
                                             baseColor = playerForeground(),
-                                            // 曲目与偏移共同决定时间轴规则，任一变化都要重新锚定插值时钟。
+                                            // 曲目与偏移共同决定时间轴规则，任一变化都需要重新锚定插值时钟。
                                             positionKey = lyricsPositionKey,
                                             activeProvider = activeProvider,
                                             premeasuredLayout = premeasuredLayoutProvider,
@@ -713,8 +713,8 @@ fun PlayerScreen(
                     modifier = Modifier
                         .widthIn(max = window.playerMaxWidth)
                         .fillMaxWidth()
-                        // 面板滑入只改图层位移：用 offset 逐帧改布局位置会让语义树边界持续变动，
-                        // 开着无障碍服务时每帧的语义更新被节流成 10ms 级主线程卡顿。
+                        // 面板滑入只改图层位移：用 offset 逐帧修改布局位置会让语义树边界持续变化，
+                        // 启用无障碍服务时每帧的语义更新会节流到约 10ms，造成主线程卡顿。
                         .graphicsLayer {
                             val progress = panelProgress().coerceIn(0f, 1f)
                             val travel = if (panelHeightPx > 0f) {
@@ -759,7 +759,7 @@ fun PlayerScreen(
     }
 }
 
-/** 播放失败的提示条：把错误原文放到界面上，而不是只写进日志。 */
+/** 播放失败的提示条，直接显示错误原文。 */
 @Composable
 private fun PlaybackErrorBanner(
     message: String,
@@ -802,8 +802,8 @@ private fun PlaybackErrorBanner(
 /**
  * 分页页面的懒添加与可见性隔离。
  *
- * 首次访问前只占位不组合内容，访问过后随分页常驻；
- * 可见性用轻量 provider 下传，翻页只触发读取它的叶子而不是整页。
+ * 首次访问前只占位、不组合内容，访问过后随分页常驻。可见性通过轻量回调下传，
+ * 翻页只触发读取它的叶子，而不是整页。
  */
 @Composable
 private fun PlayerPageHost(
@@ -839,13 +839,13 @@ private fun PlayerTopMenu(
     }
 }
 
-// 两个视图放分页里，切换器用固定宽度与颜色过渡，不加底衬
+// 切换器用固定宽度与颜色过渡，不加底衬
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的两个视图与偏移面板
 /**
- * 歌词 / 信息的切换。
+ * 播放页分页切换器。
  *
- * 不加底衬：两个标签占固定宽度，选中项只换颜色并长出一条短横线，
- * 既不会因为背景色块显得重，也不会在切换时挤动相邻控件。
+ * 不加底衬：各标签占固定宽度，选中项只改变颜色并显示一条短横线，
+ * 不会出现背景色块，切换时也不会挤动相邻控件。
  */
 @Composable
 private fun TabSwitcher(
@@ -896,10 +896,10 @@ private fun TabSwitcher(
     }
 }
 
-// 封面页与统计页分工：封面页只放展示信息，曲目卡片、艺人与收听统计放到统计页
+// 封面页只放展示信息，统计信息放在统计页
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
 /**
- * 封面页：大封面、歌名、艺人与专辑入口。
+ * 封面页：封面、歌名、艺人与专辑入口。
  */
 @Composable
 private fun CoverPanel(
@@ -927,7 +927,7 @@ private fun CoverPanel(
     ) {
         Spacer(Modifier.height(12.dp))
 
-        // 封面按比例取宽，但给一个绝对上限：宽屏上封面不该跟着列宽长成半屏。
+        // 封面按比例取宽，但限制绝对上限，避免宽屏上随列宽放大到半屏。
         Box(
             modifier = Modifier
                 .widthIn(max = 400.dp)
@@ -936,7 +936,7 @@ private fun CoverPanel(
                 .onGloballyPositioned { coordinates ->
                     onCoverBoundsChanged(coordinates.boundsInRoot())
                 }
-                // 封面共享变形期间隐藏本页封面，由动画层的封面替代；布局与测量保持不变。
+                // 封面共享变形期间隐藏本页封面，由动画层封面替代；布局与测量保持不变。
                 .graphicsLayer { alpha = if (hideCover()) 0f else 1f },
             contentAlignment = Alignment.Center,
         ) {
@@ -951,7 +951,7 @@ private fun CoverPanel(
                     url = shown.coverUrl,
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = FollowRadius.largeIncreased,
-                    // 封面页的封面是大图，取原图而不是缩略图。
+                    // 封面页显示大图，取原图而不是缩略图。
                     thumbnailSizePx = null,
                 )
             }
@@ -959,7 +959,7 @@ private fun CoverPanel(
 
         Spacer(Modifier.height(20.dp))
 
-        // 收起时封面页只留封面作为缩放主体：文字随详情透明度退场，不被缩小中的容器带着走。
+        // 收起时封面页只留封面作为缩放主体，文字随详情透明度隐藏，不随容器缩小。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1040,8 +1040,8 @@ private fun CoverPanel(
 /**
  * 统计页：曲目信息、艺人资料与收听统计。
  *
- * 编辑信息、匹配元数据与歌词偏移都收在右上角的菜单里，这里只读不改；
- * 各块用 [InfoCard] 承载，与趋势页、统计页共用同一种卡片容器。
+ * 编辑信息、匹配元数据与歌词偏移都在右上角菜单中操作，这里只展示不修改。
+ * 各块用 [InfoCard] 承载，与其他页面共用同一种卡片容器。
  */
 @Composable
 private fun StatsInfoPanel(
@@ -1050,12 +1050,12 @@ private fun StatsInfoPanel(
     maxWidth: Dp,
     activeProvider: () -> Boolean,
 ) {
-    // 统计页自身订阅曲库统计：只有真正可见时统计更新才重组这一页。
+    // 曲目信息从曲库按 trackId 读取，调用方只需传入曲目编号。
     val track = state.trackById(trackId)
     val cardColors = playerForeground(0.10f)
     val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
     val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
-    // 歌手资料按单个人检索：整串「A/B/C」在两家接口里都查不到。
+    // 歌手资料按单个歌手检索，多个歌手拼接的字符串在所有接口中都查不到。
     val primaryArtist = track?.artists?.firstOrNull().orEmpty()
     ArtistProfileLoader(primaryArtist, activeProvider) { state.loadArtistProfile(primaryArtist) }
 
@@ -1169,7 +1169,7 @@ private fun StatsInfoPanel(
     }
 }
 
-/** 统计页首次可见时才拉取歌手资料，切走期间不把请求带在后台。 */
+/** 统计页可见时才拉取歌手资料，切走期间不发起请求。 */
 @Composable
 private fun ArtistProfileLoader(
     artist: String,
@@ -1182,7 +1182,7 @@ private fun ArtistProfileLoader(
     }
 }
 
-/** 信息视图里的一个字段：小字标签在上、数值在下，两列并排时不会互相挤压。 */
+/** 信息视图中的字段：小标签在上、数值在下，两列并排时不会互相挤压。 */
 @Composable
 private fun InfoPair(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier.padding(end = 8.dp)) {
@@ -1206,8 +1206,8 @@ private fun InfoPair(label: String, value: String, modifier: Modifier = Modifier
 /**
  * 艺人卡片：头像、名称、别名、简介与作品数。
  *
- * 头像与简介来自网易云的歌手接口，取不到时改用 QQ 音乐的头像，
- * 都取不到才退回首字占位。演出一类数据没有可信来源，因此卡片不写这类占位文案。
+ * 头像与简介来自网易云歌手接口，取不到时改用 QQ 音乐头像，
+ * 都取不到时显示名称首字。演出信息没有可信来源，卡片不显示这类内容。
  */
 @Composable
 private fun ArtistSummary(
@@ -1358,12 +1358,7 @@ private fun ArtistSummary(
 
 }
 
-/**
- * 底部控制区。
- *
- * 层级按 M3E：主播放键最大、前后曲次之、随机与循环退到最弱；
- * 进度条与两端时间合并成一行，避免出现两行零散的小字。
- */
+/** 播放进度条，颜色与播放页前景色保持一致。 */
 @Composable
 private fun PlayerPlaybackSlider(
     durationMs: Long,
@@ -1388,7 +1383,7 @@ private fun PlayerPlaybackSlider(
     )
 }
 
-/** 律动背景的独立小组：过渡期间关闭后重新开启只重组这一小块。 */
+/** 律动背景单独成组，开关切换时只重组这一小块。 */
 @Composable
 private fun PanelRhythm(
     isPlaying: Boolean,
@@ -1406,6 +1401,7 @@ private fun PanelRhythm(
     )
 }
 
+/** 底部控制区：曲目信息、队列入口、进度条与播放控制。 */
 @Composable
 private fun Controls(
     modifier: Modifier = Modifier,
@@ -1428,8 +1424,8 @@ private fun Controls(
     val panelColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
     val panelBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
     val layoutDirection = LocalLayoutDirection.current
-    // 面板不能用带圆角的形状裁剪：圆角裁剪会在星尘每次重绘时生成一张软件蒙版。
-    // 底色与描边直接画圆角路径，星尘则在离屏层里用 DstIn 蒙版收边。
+    // 面板不能用带圆角的形状裁剪，否则星尘每次重绘都会生成一张软件蒙版。
+    // 路径绘制底色描边，星尘用 DstIn 裁剪
     // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#圆角裁剪会生成软件蒙版
     Box(
         modifier = modifier
@@ -1484,7 +1480,7 @@ private fun Controls(
                     }
                 }
 
-                // 队列入口：与胶囊上的按钮打开同一个面板，只是这里用整屏面板。
+                // 队列入口与胶囊上的按钮打开同一个队列面板。
                 IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.QueueMusic,
@@ -1728,7 +1724,7 @@ private fun PlayerMenu(
     }
 }
 
-/** 菜单项统一成「图标 + 文案」，避免菜单里有的带图标有的不带。 */
+/** 菜单项统一为图标加文案，保持菜单项样式一致。 */
 @Composable
 private fun MenuItem(
     icon: ImageVector,
@@ -1746,7 +1742,7 @@ private fun MenuItem(
     )
 }
 
-/** 偏移量的统一写法：正数补加号，毫秒与秒各给一次，便于对照歌词源。 */
+/** 歌词偏移的显示格式：正数带加号，同时给出秒与毫秒，便于对照歌词源。 */
 internal fun formatOffsetLabel(offsetMs: Long): String {
     if (offsetMs == 0L) return "0 ms"
     val sign = if (offsetMs > 0) "+" else "−"
@@ -1762,5 +1758,5 @@ private fun formatSeconds(seconds: Double): String {
     return if (fraction == 0) "$whole" else "$whole.${fraction.toString().padStart(2, '0')}"
 }
 
-/** 歌词行数，空歌词按 0 行计；供提示文案判断是否已有歌词。 */
+/** 歌词行数，空歌词按 0 行计。 */
 internal fun lyricLineCount(lines: List<LyricLine>?): Int = lines?.size ?: 0

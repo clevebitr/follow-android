@@ -15,20 +15,19 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
 import io.ktor.util.encodeBase64
 
-// PROPFIND 需要自建 HTTP 方法且必须带 Depth
+// PROPFIND 需自建方法并带 Depth
 // agents see: .agents/memories/codes/net-WebDavClient.md#方法与环境
 /**
- * 极简 WebDAV 客户端。
+ * WebDAV 客户端，支持 PROPFIND 验证、GET 下载、PUT 上传与 MKCOL 创建目录。
  *
- * 只用到四个动作：PROPFIND 验证连接、GET 下载、PUT 上传、MKCOL 补建目录。
- * 认证用 Basic；匿名服务器可以不填用户名与密码；局域网 NAS 的 HTTP 地址同样可用。
- *
- * 全部方法只在成功时返回，失败一律抛出带中文说明的异常，由状态中枢转成界面提示。
- * 内部 HttpClient 占着连接与线程，单次操作结束后必须调用 [close]。
+ * 认证使用 Basic，用户名与密码都为空时不发送认证头。
+ * HTTP 地址是否允许由 [WebDavConfig] 决定。
+ * 公开方法只在成功时返回，失败时抛出带中文说明的异常，由调用方转成界面提示。
+ * 内部 HttpClient 会占用连接与线程，单次操作结束后必须调用 [close]。
  */
 class WebDavClient(private val config: WebDavConfig) {
 
-    // 重定向由本类手动处理，引擎不跟随，否则 PUT/PROPFIND 可能被改写成 GET。
+    // 重定向由本类手动处理，引擎不跟随；否则 PUT 与 PROPFIND 可能被改成 GET。
     private val http = HttpClient(httpEngine(followRedirects = false)) {
         expectSuccess = false
         install(HttpTimeout) {
@@ -43,14 +42,14 @@ class WebDavClient(private val config: WebDavConfig) {
         else -> "Basic " + "${config.userName}:${config.password}".encodeToByteArray().encodeBase64()
     }
 
-    /** 释放底层连接；调用方在单次操作结束后必须调用。 */
+    /** 释放底层连接，单次操作结束后必须调用。 */
     fun close() {
         http.close()
     }
 
-    /** 验证地址与凭据：拿到 207 或 200 即视为可用，失败时抛出带说明的异常。 */
+    /** 验证地址与凭据，返回 200 或 207 视为可用，失败时抛出带说明的异常。 */
     suspend fun verify() {
-        // PROPFIND 目录时带末尾斜杠，避免服务器先返回 301 再跳一次。
+        // PROPFIND 目录时地址带末尾斜杠，避免服务器返回 301 重定向。
         val response = send(PROPFIND, "${config.normalizedUrl}/", depth = "0")
         val code = response.status.value
         response.bodyAsText()
@@ -66,7 +65,7 @@ class WebDavClient(private val config: WebDavConfig) {
     /**
      * 读取文件；不存在时返回 null。
      *
-     * 坚果云对父目录不存在的 GET 返回 409 而不是 404，两种都按「远端还没有数据」处理。
+     * 坚果云对父目录不存在的 GET 返回 409 而不是 404，两种状态都视为远端没有数据。
      */
     suspend fun read(path: String): String? {
         val response = send(HttpMethod.Get, url(path))
@@ -88,7 +87,7 @@ class WebDavClient(private val config: WebDavConfig) {
         }
     }
 
-    /** 写入文件，父目录不存在时先建目录再重试一次。 */
+    /** 写入文件；父目录不存在时先创建目录再重试一次。 */
     suspend fun write(path: String, content: String) {
         var response = put(path, content)
         if (response.status.value == 409 || response.status.value == 404) {
@@ -115,10 +114,10 @@ class WebDavClient(private val config: WebDavConfig) {
     )
 
     /**
-     * 逐级建目录。
+     * 按路径逐级创建目录。
      *
-     * 目录已存在时多数服务器返回 405，坚果云返回 409，两种都按已存在处理；
-     * 真正没建成时随后的 PUT 仍会报错，不在这里误报成功。
+     * 目录已存在时多数服务器返回 405，坚果云返回 409，两种都视为已存在；
+     * 目录确实未建成时随后的 PUT 会报错，这里不提前判断失败。
      */
     private suspend fun mkcol(path: String) {
         val segments = path.trim('/').split('/').filter { it.isNotBlank() }
@@ -141,8 +140,8 @@ class WebDavClient(private val config: WebDavConfig) {
     /**
      * 发送请求并手动跟随重定向。
      *
-     * 引擎对 PROPFIND、PUT 这类方法不保证跟随 301/302，跟随也可能改掉方法；
-     * 这里按原方法重放，最多跳 [MAX_REDIRECTS] 次。
+     * 引擎对 PROPFIND、PUT 不保证跟随 301/302，且跟随可能改变方法；
+     * 这里按原方法重放，最多重定向 [MAX_REDIRECTS] 次。
      */
     private suspend fun send(
         method: HttpMethod,
@@ -158,7 +157,7 @@ class WebDavClient(private val config: WebDavConfig) {
                 applyAuth()
                 header(HttpHeaders.UserAgent, USER_AGENT)
                 depth?.let { header("Depth", it) }
-                // 显式用 TextContent：正文长度与 Content-Type 一起交给引擎，避免重复头。
+                // 显式使用 TextContent，把正文与 Content-Type 一起交给引擎，避免重复的头部。
                 if (body != null) setBody(TextContent(body, contentType ?: ContentType.Text.Plain))
             }
             if (response.status.value in REDIRECT_CODES) {
@@ -192,7 +191,7 @@ class WebDavClient(private val config: WebDavConfig) {
         return if (index <= 0) "" else trimmed.substring(0, index)
     }
 
-    /** 把 Location 解析成绝对地址；只处理绝对、协议相对、站内绝对与相对四种常见写法。 */
+    /** 把 Location 解析成绝对地址，支持绝对、协议相对、以 / 开头的绝对路径与相对路径四种写法。 */
     private fun resolveUrl(base: String, location: String): String = when {
         location.startsWith("http://") || location.startsWith("https://") -> location
         location.startsWith("//") -> base.substringBefore("://") + ":" + location
@@ -213,7 +212,7 @@ class WebDavClient(private val config: WebDavConfig) {
     /**
      * 只允许同主机重定向，且禁止 https 降级到 http。
      *
-     * 每跳都会带上 Basic 凭据与待上传正文，跟到其他主机或明文地址会泄露凭据。
+     * 每次重定向都会带上 Basic 凭据与待上传正文，跟随到其他主机或明文地址会泄露凭据。
      */
     private fun ensureSafeRedirect(from: String, to: String) {
         val fromScheme = schemeOf(from)

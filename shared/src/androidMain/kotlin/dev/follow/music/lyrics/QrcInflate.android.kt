@@ -11,7 +11,7 @@ internal actual fun inflateZlibOrNull(bytes: ByteArray): ByteArray? = runCatchin
         val buffer = ByteArray(4096)
         while (!inflater.finished()) {
             val count = inflater.inflate(buffer)
-            // 损坏或占位密文可能既不前进也不结束，直接跳出避免死循环。
+            // 损坏数据或占位密文可能既不产生输出也不结束，此时直接退出循环，避免死循环。
             if (count == 0) break
             output.write(buffer, 0, count)
         }

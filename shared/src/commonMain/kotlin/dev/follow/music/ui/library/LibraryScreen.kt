@@ -118,9 +118,9 @@ import dev.follow.music.ui.theme.LocalWindowSize
  * 曲库分区：曲目与歌单两页。
  *
  * 顶部分类徽章与左右滑动都能换页，页内各自滚动；多选与批量任务的横条固定在曲目页顶部。
- * 歌单不再是独立分区，也不再有自己的顶栏，避免出现「分区里套分区」的导航层级。
+ * 歌单页属于本分区，没有独立顶栏，避免出现分区嵌套的导航层级。
  *
- * 行组件只接收曲目与一组稳定的回调，任意一首曲目变化时其余行都能跳过重组。
+ * 行组件只接收曲目与一组稳定的回调，单首曲目变化时其余行可以跳过重组。
  */
 @Composable
 fun LibraryScreen(
@@ -135,7 +135,7 @@ fun LibraryScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
 
-    // 外部状态（返回自歌单详情、点徽章）与滑动互相同步，避免两边各记一份页码。
+    // 外部状态（从歌单详情返回、点击分类徽章）与左右滑动互相同步，避免两处各自保存页码。
     LaunchedEffect(page) {
         if (pagerState.currentPage != page.ordinal) pagerState.animateScrollToPage(page.ordinal)
     }
@@ -143,7 +143,7 @@ fun LibraryScreen(
         val target = LibraryPage.entries[pagerState.currentPage]
         if (state.libraryPage != target) state.selectLibraryPage(target)
     }
-    // 搜索只服务曲目页：离开时收起并清空，回来不残留过滤条件。
+    // 搜索仅用于曲目页：离开时收起并清空，返回时不会残留过滤条件。
     LaunchedEffect(page) {
         if (page != LibraryPage.Tracks) {
             searchOpen = false
@@ -234,7 +234,7 @@ fun LibraryScreen(
     }
 }
 
-/** 顶栏展开的搜索框：输入即过滤，清空后回到聚合头部。 */
+/** 顶栏展开的搜索框：输入内容直接作为过滤条件，清空后重新显示聚合头部。 */
 @Composable
 private fun LibrarySearchField(
     value: String,
@@ -262,7 +262,7 @@ private fun LibrarySearchField(
     )
 }
 
-/** 曲库分区的分类徽章：曲名与歌单两枚，带条目数量。 */
+/** 曲库分区的分类徽章，点击切换曲目页与歌单页。 */
 @Composable
 private fun LibraryPageChips(
     current: LibraryPage,
@@ -283,7 +283,7 @@ private fun LibraryPageChips(
     }
 }
 
-/** 曲目页：聚合头部、搜索过滤、排序、曲目列表或网格，以及多选批量横条。 */
+/** 曲目页：聚合头部、搜索过滤与排序结果、列表或网格，以及多选与批量横条。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TracksPage(
@@ -293,18 +293,18 @@ private fun TracksPage(
     gridMode: Boolean,
     query: String,
 ) {
-    // 分享导入的占位曲目只在所属歌单里出现，曲目页不拿它充数。
+    // 分享导入的占位曲目只在所属歌单中显示，曲目页将其排除。
     val tracks = remember(state.library.tracks) {
         state.library.tracks.filterNot { it.pendingSource }
     }
-    // 过滤与排序一次算完：搜索框每敲一个字都重建这份列表，排序也在这一步落定。
+    // 过滤与排序合并在一次计算中，搜索条件变化时重新生成列表。
     val sort = state.librarySort
     val visibleTracks = remember(tracks, query, sort) {
         sortTracks(filterTracks(tracks, query), sort)
     }
     val searching = query.isNotBlank()
     val visibleDurationMs = remember(visibleTracks) { visibleTracks.sumOf { it.durationMs } }
-    // 聚合块的入场只在首次进入曲目页时播一次，滚动回来或切页回来都不重播。
+    // 聚合块的入场动画只在首次进入曲目页时播放，滚动或切页后返回不重播。
     var homeEntered by rememberSaveable { mutableStateOf(false) }
     val batch = state.batch
     val window = LocalWindowSize.current
@@ -342,8 +342,7 @@ private fun TracksPage(
             )
         }
 
-        // 列表与网格共用同一个懒网格：切换排列方式只改列数，滚动位置不丢，不会跳回顶部。
-        // 列表模式只有一列，条目仍然占满整行。
+        // 列表与网格共用同一个懒网格，切换排列方式只改列数，滚动位置不会丢失。
         val gridState = rememberLazyGridState()
         LazyVerticalGrid(
             columns = if (gridMode) {
@@ -428,7 +427,7 @@ private fun TracksPage(
     }
 }
 
-/** 顶栏里的列表 / 网格切换按钮。 */
+/** 列表与网格视图的切换按钮。 */
 @Composable
 private fun LibraryViewToggle(grid: Boolean, onToggle: () -> Unit) {
     IconButton(onClick = onToggle) {
@@ -441,9 +440,9 @@ private fun LibraryViewToggle(grid: Boolean, onToggle: () -> Unit) {
 }
 
 /**
- * 多选与批量操作的横条。
+ * 多选与批量操作横条。
  *
- * 选中态下给全选与两个批量动作；任务执行期间只留取消，进度条走真实完成比例。
+ * 选中状态下提供全选与两个批量操作；任务执行期间只保留取消操作，进度显示实际完成比例。
  */
 @Composable
 private fun BatchBar(
@@ -507,7 +506,7 @@ private fun BatchBar(
 }
 
 /**
- * 网格里的一个曲目格：封面在上、标题在下，右上角叠选中标记。
+ * 网格里的一个曲目格：封面在上、标题在下，右上角显示选中标记。
  *
  * 与列表行共用同一组回调，点击行为随多选状态切换。
  */
@@ -542,7 +541,7 @@ private fun LibraryGridCell(
                     .fillMaxWidth()
                     .aspectRatio(1f),
                 cornerRadius = FollowRadius.large,
-                // 网格格子在宽屏上会放大，用中等边长而不是列表小缩略图。
+                // 宽屏下网格格子会被放大，因此使用中等缩略图尺寸。
                 thumbnailSizePx = ImageThumbMedium,
             )
 
@@ -593,7 +592,7 @@ private fun LibraryGridCell(
     }
 }
 
-/** 多选标记：未选中时是空心圆，选中后填强调色并显示勾。 */
+/** 多选标记：未选中时为空心圆，选中后填充强调色并显示勾。 */
 @Composable
 private fun SelectionMark(selected: Boolean, visible: Boolean) {
     if (!visible) return
@@ -619,7 +618,7 @@ private fun SelectionMark(selected: Boolean, visible: Boolean) {
     }
 }
 
-/** 曲库行的回调集合。用 @Stable 包住，行组件才能稳定跳过重组。 */
+/** 曲库行的回调集合；标注 @Stable 后行组件才能稳定跳过重组。 */
 @Stable
 private class LibraryActions(
     val play: (Track) -> Unit,
@@ -633,10 +632,10 @@ private class LibraryActions(
 )
 
 /**
- * 导入失败的就地提示。
+ * 导入失败时就地显示的提示。
  *
- * 解析进度与成功结果都在底部导入面板里呈现；失败除了面板提示，也在输入区下方留在原地，
- * 用户往往要对照输入框重试。
+ * 解析进度与成功结果由底部导入面板显示；失败信息另外留在输入区下方，
+ * 便于用户对照输入内容重试。
  */
 @Composable
 private fun ImportStatusLine(importState: ImportState) {
@@ -657,9 +656,9 @@ private fun ImportStatusLine(importState: ImportState) {
 }
 
 /**
- * 曲库标题区：大字标题、数量与总时长摘要，右侧排序菜单与视图切换。
+ * 曲库标题区：标题、数量与总时长摘要，以及排序菜单、视图切换与全部播放按钮。
  *
- * 全部播放单独一行放在摘要旁：标题行的宽度留给两个图标，窄屏不会把标题挤断。
+ * 全部播放放在第二行与摘要同行，标题行只放排序与视图切换两个图标，窄屏下标题不会被挤断。
  */
 @Composable
 private fun LibraryHeader(
@@ -708,11 +707,11 @@ private fun LibraryHeader(
     }
 }
 
-/** 曲库摘要：首数与总时长；总时长缺失时只给首数。 */
+/** 曲库摘要：曲目数量与总时长；总时长缺失时只显示数量。 */
 private fun librarySummary(count: Int, totalDurationMs: Long): String =
     if (totalDurationMs > 0L) "$count 首 · ${formatListenDuration(totalDurationMs)}" else "$count 首"
 
-/** 排序入口：图标按钮加下拉菜单，当前方式用勾标记。 */
+/** 排序菜单入口：图标按钮加下拉菜单，当前排序方式用勾标记。 */
 @Composable
 private fun LibrarySortMenu(
     sort: LibrarySort,
@@ -761,7 +760,7 @@ private fun TrackRow(
     val active = track.id == snapshot.trackId
     var menuOpen by remember { mutableStateOf(false) }
 
-    // 当前播放行用 primary 容器，与多选行的 secondary 容器分开；两种高亮不叠色。
+    // 当前播放行使用 primaryContainer，多选行使用 secondaryContainer，两种高亮不会叠加。
     val rowColor = when {
         selected -> MaterialTheme.colorScheme.secondaryContainer
         active -> MaterialTheme.colorScheme.primaryContainer
@@ -789,7 +788,7 @@ private fun TrackRow(
             ),
     ) {
         Box {
-            // 进度底色铺在内容背后：已播放部分从左往右填一层强调色，随后由外层 Surface 裁圆角。
+            // 进度底色绘制在内容背后：已播放部分从左向右填充强调色，圆角由外层 Surface 裁剪。
             if (active) {
                 PlaybackFill(
                     durationMs = track.durationMs,
@@ -823,12 +822,12 @@ private fun TrackRow(
                             color = titleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            // 不填满剩余宽度：徽标紧跟标题，不漂到行尾；标题过长时先截断标题。
+                            // 标题不占满剩余宽度，使本地徽章紧跟标题；标题过长时优先截断标题。
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (track.isLocal) {
                             Spacer(Modifier.width(8.dp))
-                            // 行被选中或正在播放时底色变重，徽章需要换色才看得出来。
+                            // 选中或播放时行底色变深，徽章改用 surface 背景以保持可见。
                             val highlighted = active || selected
                             TagBadge(
                                 text = "本地",
@@ -926,13 +925,9 @@ private fun TrackRow(
     }
 }
 
-// 当前播放行的进度底色单独成组，逐帧刷新不带着整行重组
+// 进度订阅只影响底色，不让整行重组
 // agents see: .agents/memories/codes/ui-HomeHeader.md#聚合块的入场与高度约束
-/**
- * 当前播放行的进度底色：已播放部分从左往右铺一层强调色。
- *
- * 进度订阅只在这一小组合里，逐次进度刷新不会让整行重组。
- */
+/** 当前播放行的进度底色，已播放部分从左向右填充强调色。 */
 @Composable
 private fun PlaybackFill(
     durationMs: Long,
@@ -950,14 +945,14 @@ private fun PlaybackFill(
     )
 }
 
-/** 进度底色的不透明度：能看出已播放的段落，又不遮挡行内文字。 */
+/** 进度底色的不透明度：既能分辨已播放部分，又不影响文字可读性。 */
 private const val PlaybackFillAlpha = 0.22f
 
 /**
  * 正在播放的律动条。
  *
- * 只在绘制阶段推进相位，不逐帧触发布局；分区不可见时停掉帧循环，
- * 否则它会在被播放页盖住时仍以屏幕帧率重绘。
+ * 只在绘制阶段推进相位，不触发布局；分区不可见时停止帧循环，
+ * 避免被播放页覆盖时仍按屏幕帧率重绘。
  */
 @Composable
 private fun PlayingBars(
@@ -1023,10 +1018,10 @@ private const val PlayingBarMinScale = 0.35f
 private const val BarsFrameIntervalNanos = 33_000_000L
 
 /**
- * 空库引导：三步说明加两个主按钮。
+ * 空库引导：三步说明与两个主要按钮。
  *
- * 曲库为空时占据首屏，替代原来的空状态图标与已展开的导入面板；
- * 失败提示写在这里，剪贴板里没有链接时用户正好能看到。
+ * 曲库为空时显示在首屏顶部；导入失败提示也放在这里，
+ * 让剪贴板没有链接时也能看到失败原因。
  */
 @Composable
 private fun EmptyLibraryGuide(
@@ -1112,7 +1107,7 @@ private fun GuideStep(index: Int, text: String) {
     }
 }
 
-/** 搜索无结果时的占位。 */
+/** 搜索无结果时的提示。 */
 @Composable
 private fun NoMatchHint() {
     Text(

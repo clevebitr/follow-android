@@ -43,15 +43,14 @@ import dev.follow.music.ui.state.MatchState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
 
-// 候选项要标数据源，封面随候选自带
+// 候选项标注数据源，封面由候选自带
 // agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
 /**
  * 元数据匹配面板。
  *
- * 检索词默认由「艺人 + 标题」拼成，用户可改写；
- * 选中一条即把标题、艺人、专辑与封面回填到曲目，并记下来源。
+ * 用户可在输入框中修改检索词；选中一条候选后，将其标题、艺人、专辑与封面写回曲目并记录来源。
  */
-/** 面板的帮助内容：搜什么、选中后回填什么。 */
+/** 面板的帮助说明，介绍搜索范围与选中后的回填内容。 */
 private val MatchHelp = HelpContent(
     title = "关于元数据匹配",
     paragraphs = listOf(
@@ -70,7 +69,7 @@ fun MetadataMatchSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // 面板本身仍铺到底，内容限宽居中
+    // 面板保持全宽，内容按最大宽度限宽居中
     val window = LocalWindowSize.current
 
     ModalBottomSheet(

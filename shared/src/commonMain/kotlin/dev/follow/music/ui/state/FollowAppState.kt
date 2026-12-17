@@ -101,7 +101,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** 顶层页面。播放页为全屏页，其余是底部导航的四个分区。 */
+/** 顶层页面。播放页为全屏页，其余为底部导航的四个分区。 */
 sealed interface Screen {
     data object Library : Screen
     data object Trends : Screen
@@ -112,13 +112,13 @@ sealed interface Screen {
     data object FloatingLyrics : Screen
 }
 
-/** 曲库分区内的两个页面：曲目与歌单，用顶部分类徽章与左右滑动切换。 */
+/** 曲库分区内的两个页面：曲目与歌单，由顶部选项和左右滑动切换。 */
 enum class LibraryPage(val label: String) {
     Tracks("曲库"),
     Playlists("歌单"),
 }
 
-/** 链接导入的进度状态：曲库页输入区的行内反馈用，底部面板另有完整会话状态。 */
+/** 链接导入的进度状态。曲库页输入区用它显示行内反馈，底部面板另有完整的会话状态。 */
 sealed interface ImportState {
     data object Idle : ImportState
     data object Loading : ImportState
@@ -128,8 +128,8 @@ sealed interface ImportState {
 /**
  * 导入音乐面板的状态。
  *
- * 解析中显示进度；完成后保留曲目 id，面板据此读取曲库里的最新元数据，
- * 编辑或匹配元数据后标题与封面会跟着刷新；歌词状态单独记，便于失败后重试。
+ * 解析完成后保留曲目 id，面板据此读取曲库中的最新元数据，编辑或匹配元数据后标题与封面会随之更新。
+ * 歌词状态单独记录，便于失败后重试。
  */
 data class ImportSessionState(
     val visible: Boolean = false,
@@ -155,7 +155,7 @@ sealed interface LyricLoadState {
 /** 歌词搜索面板状态。 */
 data class LyricSearchState(
     val visible: Boolean = false,
-    /** 打开搜索面板时的曲目 id：选中候选后歌词归给这首歌，不跟着播放变化跑。 */
+    /** 打开搜索面板时的曲目 id。选中候选后歌词归属这首歌，不随播放曲目变化。 */
     val trackId: String? = null,
     val query: String = "",
     val loading: Boolean = false,
@@ -173,7 +173,7 @@ data class TrackEditState(
     val visible: Boolean get() = track != null
 }
 
-/** 元数据匹配面板：按标题与作者搜索，选中后回填曲目信息。 */
+/** 元数据匹配面板：按标题与作者搜索，选中后写回曲目信息。 */
 data class MatchState(
     val visible: Boolean = false,
     val trackId: String? = null,
@@ -195,17 +195,17 @@ data class PlaylistExportState(
     val selectedIds: Set<String> = emptySet(),
 )
 
-/** 歌单新建/重命名/加入选择。 */
+/** 歌单对话框状态，用于新建歌单、重命名歌单和选择歌单。 */
 data class PlaylistDialogState(
     val visible: Boolean = false,
-    /** 非空表示重命名既有歌单。 */
+    /** 非空时表示正在重命名既有歌单。 */
     val playlistId: String? = null,
     val name: String = "",
     /** 歌单简介，只在编辑既有歌单时随表单一起保存。 */
     val description: String = "",
     /** 非空表示正在为某首曲目挑选歌单。 */
     val pickerTrackId: String? = null,
-    /** 从选择面板新建歌单时带上的曲目，创建完成后自动加入。 */
+    /** 从选择面板新建歌单时附带的曲目 id，创建完成后自动加入新歌单。 */
     val pendingTrackId: String? = null,
     val message: String? = null,
 )
@@ -218,7 +218,7 @@ data class StorageState(
     val message: String? = null,
 )
 
-/** 歌手资料状态：按歌手名缓存，切换曲目时只在资料未就绪时重查。 */
+/** 歌手资料状态。资料按歌手名缓存，切换曲目时只在资料未就绪时重新请求。 */
 data class ArtistProfileState(
     val artistName: String = "",
     val profile: ArtistProfile? = null,
@@ -226,13 +226,13 @@ data class ArtistProfileState(
     val failure: String? = null,
 )
 
-/** 全屏详情层的页面：艺术家与专辑，可层层进入。 */
+/** 全屏详情层的页面：艺术家与专辑，可逐层进入。 */
 sealed interface DetailPage {
     data class Artist(val name: String, val artistId: Long? = null) : DetailPage
     data class Album(val name: String, val artist: String = "", val albumId: Long? = null) : DetailPage
 }
 
-/** 艺术家详情页状态：资料、专辑分页与歌曲分页分开记录加载与失败。 */
+/** 艺术家详情页状态。资料、专辑分页与歌曲分页分别记录加载状态和失败信息。 */
 data class ArtistDetailState(
     val name: String = "",
     val artistId: Long? = null,
@@ -266,13 +266,13 @@ data class AlbumDetailState(
     val refreshing: Boolean = false,
 )
 
-/** 多艺人选择面板：整块入口点击时列出全部艺人供选择。 */
+/** 多艺人选择面板，点击整块入口时列出全部艺人供选择。 */
 data class ArtistPickerState(
     val visible: Boolean = false,
     val artists: List<ArtistRef> = emptyList(),
 )
 
-/** 播放队列面板的三种状态：收起、从胶囊上弹、整屏标签页。 */
+/** 播放队列面板的三种状态：收起、迷你面板和整屏标签页。 */
 enum class QueuePanel { Hidden, Mini, Sheet }
 
 /** 批量任务类型。 */
@@ -321,9 +321,8 @@ private data class LibraryPersistRequest(val revision: Long, val snapshot: Libra
 /**
  * 进程级界面状态。
  *
- * 分享进入、通知点入与桌面启动可能各起一个 Activity 实例；
- * 状态若跟着 Activity 走，就会出现「这个实例里加了歌、那个实例里看不到」，
- * 而且后结束的实例会把磁盘上的曲库按自己的旧数据覆盖回去。
+ * 分享进入、通知点击和桌面启动可能各自创建 Activity 实例。
+ * 若状态跟随 Activity，其他实例无法看到新加入的曲目，后结束的实例还会用旧数据覆盖磁盘上的曲库。
  * 因此状态保存在进程级单例中，与 Activity 生命周期解耦。
  */
 object AppState {
@@ -335,10 +334,10 @@ object AppState {
 // 续播位置只在用户主动暂停时记录
 // agents see: .agents/memories/codes/state-FollowAppState.md#续播位置与播放上下文
 /**
- * 界面状态中枢。
+ * 应用界面状态的管理类。
  *
- * 负责链接导入、播放编排、歌词取用、曲目信息维护、歌单与缓存运维。
- * 音频直链只在内存里保留一份，重启后按需重新解析；磁盘上只有元数据、歌词与进度。
+ * 负责链接导入、播放调度、歌词获取、曲目信息维护、歌单与缓存管理。
+ * 音频直链只保留在内存中，重启后按需重新解析；磁盘只保存元数据、歌词与进度。
  */
 /** 曲库行需要的轻量播放快照：只含当前曲目与播放/暂停，不含时长与缓冲。 */
 @Immutable
@@ -357,26 +356,26 @@ class FollowAppState(
     private val subtitleUrls = mutableMapOf<String, String?>()
     private val prepared = mutableSetOf<String>()
 
-    // 曲库只读索引：currentTrack/trackById 在播放与浮层逐帧绘制中反复调用，
-    // 按 tracks 引用缓存映射，避免每次线性扫描整库；曲库变更时才重建。
+    // 曲库只读索引：trackById 在播放和浮层绘制中会被反复调用，
+    // 按 tracks 引用缓存映射，避免每次线性扫描整个曲库；仅在曲库变更时重建。
     private var indexedTracks: List<Track>? = null
     private var tracksById: Map<String, Track> = emptyMap()
 
     /**
-     * 曲库保存到文件队列：界面命中率高的操作（选歌、切歌、记一次播放）只需把最新快照丢进来，
-     * 序列化与写入文件在后台单协程顺序执行，不占用播放页展开动画的主线程帧。
-     * 容量为 1 的合并队列只保留最后一份快照，连续翻页般的保存到文件不会堆积。
+     * 曲库保存请求队列。频繁操作（选歌、切歌、记录播放）只提交最新快照，
+     * 序列化和写入文件由后台单协程顺序执行，避免占用主线程导致掉帧。
+     * 队列容量为 1，只保留最后一份快照，连续操作不会堆积写入请求。
      */
     private val persistRequests = Channel<LibraryPersistRequest>(Channel.CONFLATED)
     private val libraryWriteLock = Mutex()
 
-    /** 每次保存到文件请求递增，旧快照在消费时据此跳过；清空曲库也靠它作废排队中的旧写入。 */
+    /** 每次保存请求递增。消费时据此跳过旧快照，清空曲库也用它作废排队中的旧写入。 */
     @Volatile
     private var libraryRevision: Long = 0L
 
-    /** 当前播放上下文中的曲目顺序，决定「下一首」补解析谁。 */
-    // 必须是 Compose 状态：拖动排序每挪一格都要立刻反映到队列列表，
-    // 否则列表顺序在松手前不动，行位移与数据错位后表现为来回跳变。
+    /** 当前播放上下文中的曲目顺序，决定下一首预解析哪首曲目。 */
+    // 必须是 Compose 状态：拖动排序每次移动都要立即反映到队列列表，
+    // 否则松手前列表顺序不变，行位置与数据不一致会出现跳动。
     private var playContext by mutableStateOf<List<String>>(emptyList())
 
     /** 本次播放里被用户屏蔽的曲目，只在当前会话有效，不动曲库。 */
@@ -398,14 +397,14 @@ class FollowAppState(
     /** 当前播放上下文来自哪张歌单；非空时本次收听单独计到该歌单上。 */
     private var listeningPlaylistId: String? = null
 
-    /** 一次性轻提示：走独立提示通道，由界面底部胶囊提示条展示，展示后即弃。 */
+    /** 一次性提示：通过独立通道发送，由界面底部提示条展示，展示后即丢弃。 */
     private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
     val notices: SharedFlow<String> = mutableNotices.asSharedFlow()
 
     var library by mutableStateOf(LibraryState())
         private set
 
-    /** 启动数据是否已从磁盘读入：界面据此决定何时消费分享意图、恢复浮层与进入播放页。 */
+    /** 启动数据是否已从磁盘读入。界面据此决定何时处理分享意图、恢复浮层和进入播放页。 */
     var bootLoaded by mutableStateOf(false)
         private set
 
@@ -416,8 +415,8 @@ class FollowAppState(
     // 切页必须同步最近停留分区
     // agents see: .agents/memories/codes/state-FollowAppState.md#播放页返回时的最近分区
     /**
-     * 顶层页面；切到非播放页时统一在这里刷新 [lastTab]，
-     * 防止 `back()` 或删除歌单等直接跳页后留下过期的播放页返回目标。
+     * 顶层页面。切到非播放页时统一刷新 [lastTab]，
+     * 避免 `back()` 或删除歌单等直接跳页后保留过期的播放页返回目标。
      */
     var screen: Screen
         get() = screenState
@@ -427,13 +426,13 @@ class FollowAppState(
         }
 
     /**
-     * 用户刚选中的曲目：播放器实际切歌回调到达前，界面先按它展示封面与曲目信息，
-     * 避免从列表进入播放页或手动切歌时先闪一下旧曲目再替换。
+     * 用户刚选中的曲目 id。播放器切歌回调到达前，界面先按它展示封面与曲目信息，
+     * 避免进入播放页或手动切歌时先显示旧曲目再替换。
      */
     var pendingTrackId by mutableStateOf<String?>(null)
         private set
 
-    /** 异步解析音轨的会话号：连续选歌时旧的解析结果不得启动播放。 */
+    /** 音轨解析的请求编号：连续选歌时，旧请求的结果不能启动播放。 */
     private var playRequestToken: Long = 0L
 
     var libraryPage by mutableStateOf(LibraryPage.Tracks)
@@ -447,7 +446,7 @@ class FollowAppState(
     var importState by mutableStateOf<ImportState>(ImportState.Idle)
         private set
 
-    /** 导入音乐底部面板的状态；visible 为 true 时面板弹出。 */
+    /** 导入音乐底部面板的状态。visible 为 true 时面板显示。 */
     var importSession by mutableStateOf(ImportSessionState())
         private set
 
@@ -455,28 +454,28 @@ class FollowAppState(
     var localImportBusy by mutableStateOf(false)
         private set
 
-    /** 导入解析与歌词匹配的请求编号：新一次导入或关闭面板后，旧协程结果一律丢弃。 */
+    /** 导入解析与歌词匹配的请求编号：新一次导入或关闭面板后，旧请求的结果一律丢弃。 */
     private var importToken: Long = 0L
     private var importLyricToken: Long = 0L
     private var importJob: Job? = null
     private var importLyricJob: Job? = null
 
-    /** 本次会话里歌词获取失败的曲目 id；元数据变更后据此判断要不要用新信息重搜歌词。 */
+    /** 本次会话中获取歌词失败的曲目 id，元数据变更后据此判断是否用新信息重新搜索。 */
     private val lyricFailedTrackIds = mutableSetOf<String>()
 
-    /** 获取歌词请求请求编号：换曲、手动选词或清空曲库后，旧请求的结果不得回写界面。 */
+    /** 获取歌词的请求编号：换曲、手动选词或清空曲库后，旧请求的结果不能写回界面。 */
     private var lyricRequestToken: Long = 0L
 
-    /** 元数据匹配请求的请求编号：重搜、应用候选或关闭面板后，旧结果不得回写。 */
+    /** 元数据匹配的请求编号：重新搜索、应用候选或关闭面板后，旧结果不能写回。 */
     private var matchRequestToken: Long = 0L
 
-    /** 歌词筛选搜索的请求编号：旧搜索的结果不得覆盖新搜索。 */
+    /** 歌词搜索的请求编号：旧搜索的结果不能覆盖新搜索。 */
     private var searchRequestToken: Long = 0L
 
     var lyrics by mutableStateOf<LyricDocument?>(null)
         private set
 
-    /** 当前这份歌词属于哪首曲目；换曲后歌还没取回来时，界面靠它判断是不是旧词。 */
+    /** 当前歌词所属的曲目 id。换曲后新歌词尚未取回时，界面据此判断是否为旧歌词。 */
     var lyricsTrackId by mutableStateOf<String?>(null)
         private set
 
@@ -498,7 +497,7 @@ class FollowAppState(
     var playlistExport by mutableStateOf(PlaylistExportState())
         private set
 
-    /** 正在获取元数据的预处理歌单 id；非空时入口显示进度并禁用。 */
+    /** 正在获取元数据的预处理歌单 id，非空时入口显示进度并禁用。 */
     var playlistMetadataBusy by mutableStateOf<String?>(null)
         private set
 
@@ -514,23 +513,23 @@ class FollowAppState(
     var chart by mutableStateOf(ChartState())
         private set
 
-    /** 榜单请求的当前任务与请求编号：切榜后旧结果不得回写新榜。 */
+    /** 榜单请求的当前任务与请求编号：切换榜单后，旧结果不能写回新榜单。 */
     private var chartJob: Job? = null
     private var chartRequestToken: Long = 0L
 
     var appearance by mutableStateOf(AppearanceSettings())
         private set
 
-    /** 音频处理设置：响度均衡与歌曲交叉淡化。 */
+    /** 音频处理设置，包含响度均衡和歌曲交叉淡化。 */
     var audioSettings by mutableStateOf(AudioProcessingSettings())
         private set
 
-    /** 新手引导：首次启动自动打开，完成或跳过后保存到文件；设置里可重看。 */
+    /** 新手引导：首次启动自动打开，完成或跳过后写入文件；可在设置中重新查看。 */
     private var onboardingCompleted = false
     var onboardingVisible by mutableStateOf(false)
         private set
 
-    /** 悬浮歌词设置：开关、样式与位置；保存到文件后通知浮层重读。 */
+    /** 悬浮歌词设置，包含开关、样式与位置；写入文件后通知浮层重新读取。 */
     var floatingLyrics by mutableStateOf(FloatingLyricsSettings())
         private set
 
@@ -540,17 +539,17 @@ class FollowAppState(
     var artistProfile by mutableStateOf(ArtistProfileState())
         private set
 
-    /** 歌手资料的会话内缓存：简介是长文本，来回切曲目不必重复请求。 */
+    /** 歌手资料的会话内缓存。简介为长文本，切换曲目时不必重复请求。 */
     private val artistProfileCache = mutableMapOf<String, ArtistProfile>()
 
-    /** 歌手资料请求的请求编号：切歌手后旧请求的结果不得回写新歌手的资料。 */
+    /** 歌手资料请求的请求编号：切换歌手后，旧请求的结果不能写回新歌手的资料。 */
     private var profileRequestToken: Long = 0L
 
-    /** 详情层返回栈：艺术家与专辑可层层进入，系统返回键逐层退回。 */
+    /** 详情层返回栈。艺术家与专辑可逐层进入，系统返回键逐层退回。 */
     var detailStack by mutableStateOf<List<DetailPage>>(emptyList())
         private set
 
-    /** 详情加载的请求编号：每次切页、返回与刷新递增，旧协程的结果一律丢弃。 */
+    /** 详情加载的请求编号：每次切页、返回和刷新时递增，旧请求的结果一律丢弃。 */
     private var detailToken: Long = 0L
 
     var artistDetail by mutableStateOf(ArtistDetailState())
@@ -564,29 +563,29 @@ class FollowAppState(
 
     private var batchJob: Job? = null
 
-    /** 队列预解析请求的请求编号：队列被编辑、曲目被删或清空后，旧结果不得追加回播放器。 */
+    /** 队列预解析请求的请求编号：队列被编辑、曲目被删除或清空后，旧结果不能追加回播放器。 */
     private var queuePrefetchToken: Long = 0L
 
     private var playlistMetadataJob: Job? = null
 
     val playback: StateFlow<PlaybackState> = Playback.controller.state
 
-    // 开始播放事件只推进行内快照，播放页打开期间不推给被盖住的曲库
+    // 起播事件只更新行内快照
     // agents see: .agents/memories/codes/state-FollowAppState.md#起播事件与曲库行的订阅边界
     /**
-     * 正在播放的曲目与播放状态：曲库行只在自己组合里读这份状态，
-     * 开始播放/暂停时只有行内小节点重组，不带着整个曲库与顶栏重走一遍。
+     * 正在播放的曲目与播放状态。曲库行只在自己的组合中读取这份状态，
+     * 开始播放或暂停时只重组行内节点，不重组整个曲库与顶栏。
      */
     private val playingUiState = mutableStateOf(PlayingUi(null, false))
     val playingUi: State<PlayingUi> get() = playingUiState
 
     init {
-        // 冷启动即预热 HTTP 客户端，避免第一次点歌时把客户端初始化压在主线程上。
+        // 冷启动预热 HTTP 客户端
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch(Dispatchers.Default) {
             runCatching { FollowHttp }
         }
-        // 曲库与设置放到后台读盘：主线程只接收一次读好的结果并更新状态。
+        // 曲库与设置在后台读取，主线程只更新结果
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch {
             val boot = withContext(Dispatchers.Default) {
@@ -601,7 +600,7 @@ class FollowAppState(
             }
             applyStartupSnapshot(boot)
         }
-        // 单协程按顺序消费曲库快照：合并后的最后一份一定会在本次写入后保存到文件。
+        // 单个协程按顺序处理曲库快照：合并后的最后一份一定会在本次写入后保存到文件。
         scope.launch(Dispatchers.Default) {
             for (request in persistRequests) {
                 if (request.revision != libraryRevision) continue
@@ -613,7 +612,7 @@ class FollowAppState(
         }
     }
 
-    /** 后台读盘结果：一次性从后台送回主线程。 */
+    /** 后台读取磁盘的结果，一次性从后台送回主线程。 */
     private data class StartupSnapshot(
         val library: LibraryState,
         val syncConfig: WebDavConfig,
@@ -631,7 +630,7 @@ class FollowAppState(
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted
         floatingLyrics = snapshot.floatingLyrics
-        // 后台播放服务可能先于界面启动，设置要在读盘完成后推给运行时。
+        // 后台播放服务可能先于界面启动，因此读取完成后要把音频设置同步给运行时。
         AudioProcessingRuntime.update(audioSettings)
         MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
@@ -639,14 +638,14 @@ class FollowAppState(
         startPlaybackCollectors()
     }
 
-    /** 播放事件与进度的订阅：启动数据就绪后才开始，避免空曲库被当成真实状态保存到文件。 */
+    /** 订阅播放事件与进度。启动数据就绪后才开始，避免把空曲库当成真实状态写入文件。 */
     private fun startPlaybackCollectors() {
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
-        // 当前曲目与播放/暂停单独成一份轻量状态：行内读取，不在曲库根组合订阅。
-        // 播放页打开期间不推给曲库：下方列表被盖住，更新只会让行重组并触发语义树检查，
-        // 正好落在胶囊入场和展开帧上；退回分区时再按最新播放快照对齐一次。
+        // 当前曲目与播放状态单独作为轻量状态，供曲库行读取，不在曲库根组合订阅。
+        // 播放页打开期间不更新这份状态：下方列表被遮挡，更新只会导致行重组并检查语义树，
+        // 与打开播放页的动画帧冲突。返回分区时再按最新播放快照同步一次。
         scope.launch {
             playback
                 .map { PlayingUi(it.trackId, it.isPlaying) }
@@ -664,7 +663,7 @@ class FollowAppState(
                     playingUiState.value = PlayingUi(snapshot.trackId, snapshot.isPlaying)
                 }
         }
-        // 进度单独订阅：只用来累计收听时长与结算续播位置，不参与界面重组。
+        // 进度单独订阅：只用于累计收听时长和记录续播位置，不参与界面重组。
         scope.launch {
             Playback.controller.progress.collect { progress -> onProgressTick(progress) }
         }
@@ -674,10 +673,10 @@ class FollowAppState(
 
     fun currentTrack(state: PlaybackState): Track? = trackById(state.trackId)
 
-    /** 界面展示用的曲目：用户刚选中的 pending 优先，切歌回调追上后回到真实播放项。 */
+    /** 界面展示用的曲目：刚选中的暂存曲目优先，切歌回调追上后显示真实播放项。 */
     fun displayedTrack(state: PlaybackState): Track? = displayedTrack(state.trackId)
 
-    /** 只按播放器曲目 id 取展示曲目；根组合只需订阅 id，不跟着进度外的播放快照重组。 */
+    /** 只按播放器曲目 id 获取展示曲目；根组合只需订阅 id，不随其他播放快照变化重组。 */
     fun displayedTrack(trackId: String?): Track? {
         val pending = pendingTrackId
         if (pending != null) {
@@ -702,15 +701,15 @@ class FollowAppState(
     }
 
     /**
-     * 统计墙的数据快照。
+     * 统计数据的快照。
      *
-     * 聚合在这里的后台协程里完成，界面直接读，组合期不做任何遍历：
-     * 切到统计页时若还在组合阶段算八十四格热力图，首帧必然会掉。
+     * 聚合在后台协程中完成，界面直接读取，组合期间不做遍历，
+     * 避免进入统计页时在组合阶段计算大量数据导致首帧掉帧。
      */
     var stats by mutableStateOf(listeningStats(emptyList(), emptyList(), 0L))
         private set
 
-    /** 提交链接解析：弹出底部导入面板，解析中显示指示器，成功后留在面板管理。 */
+    /** 提交链接解析：打开底部导入面板，解析中显示进度指示器，成功后留在面板中操作。 */
     fun submitInput(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) return
@@ -735,7 +734,7 @@ class FollowAppState(
                     subtitleUrls[id] = result.subtitleUrl
 
                     val existing = library.tracks.firstOrNull { it.id == id }
-                    // 分享歌单里的占位等着用户自己准备音频：导入的链接对得上就直接认领它。
+                    // 分享歌单中的占位曲目等待用户准备音频：导入的链接匹配时直接替换该占位曲目。
                     val claimed = if (existing == null) {
                         findPlaceholderToClaim(library.tracks, playable.track.title, playable.track.artist)
                     } else {
@@ -776,7 +775,7 @@ class FollowAppState(
                         alreadyInLibrary = existing != null,
                         claimedPlaceholder = claimed != null,
                     )
-                    // 解析完成后不再自动播放或跳页，由面板里的操作入口决定。
+                    // 解析完成后不自动播放或跳页，由面板中的操作入口决定。
                     fetchImportLyrics(finalTrack, result.subtitleUrl)
                 }
                 .onFailure { error ->
@@ -789,7 +788,7 @@ class FollowAppState(
         }
     }
 
-    /** 展开导入面板，停在未提交的输入态；面板内的输入与两个导入动作由它承接。 */
+    /** 打开导入面板并停在未提交的输入状态；面板中的输入和两个导入动作由面板处理。 */
     fun openImportSheet() {
         if (importSession.visible) return
         importSession = ImportSessionState(visible = true)
@@ -815,13 +814,13 @@ class FollowAppState(
         submitInput(raw)
     }
 
-    /** 面板里的歌词匹配失败后手动重试。 */
+    /** 歌词匹配失败后在面板中手动重试。 */
     fun retryImportLyrics() {
         val track = trackById(importSession.trackId) ?: return
         fetchImportLyrics(track)
     }
 
-    /** 只针对面板里这首歌获取歌词：更新面板状态并写入歌词缓存，不打扰正在播放的曲目。 */
+    /** 只为面板中的曲目获取歌词：更新面板状态并写入歌词缓存，不影响正在播放的曲目。 */
     private fun fetchImportLyrics(track: Track, subtitleFromResolve: String? = null) {
         importLyricToken += 1
         val token = importLyricToken
@@ -863,9 +862,9 @@ class FollowAppState(
         submitInput(text)
     }
 
-    // 本地音频引用持久化 URI，播放不经过站内解析
+    // 本地音频直接使用持久化 URI 播放
     // agents see: .agents/memories/codes/platform-LocalAudio.md#本地音频导入与播放
-    /** 打开系统文件选择器选本地音频；拿到 URI 后逐个解析标签并写入曲库。 */
+    /** 打开系统文件选择器选择本地音频；获得 URI 后逐个读取标签并写入曲库。 */
     fun chooseLocalAudioFiles() {
         if (localImportBusy) return
         pickLocalAudioFiles { uris ->
@@ -874,8 +873,8 @@ class FollowAppState(
     }
 
     /**
-     * 导入一批本地音频：读标签与内嵌封面，已在曲库的跳过，
-     * 能认领分享歌单占位就认领；完成后后台依次预取歌词。
+     * 导入一批本地音频：读取标签与内嵌封面，跳过已在曲库的曲目，
+     * 能匹配分享歌单占位时替换占位；完成后在后台依次预取歌词。
      */
     private fun importLocalSongs(uris: List<String>) {
         if (localImportBusy) return
@@ -959,7 +958,7 @@ class FollowAppState(
         }
     }
 
-    /** 依次为刚导入的本地歌曲匹配歌词并写入缓存，不阻塞导入提示。 */
+    /** 依次为刚导入的本地歌曲匹配歌词并写入缓存，不阻塞导入结果的提示。 */
     private fun prefetchLocalLyrics(tracks: List<Track>) {
         scope.launch {
             for (track in tracks) {
@@ -975,9 +974,9 @@ class FollowAppState(
         }
     }
 
-    // 获取歌词失败后修改元数据会用新信息自动重搜
+    // 取词失败后修改元数据会自动重搜歌词
     // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#元数据变更后自动重搜歌词
-    /** 曲目元数据被手动修改或匹配后，若之前获取歌词失败就用新信息重搜歌词。 */
+    /** 曲目元数据被手动修改或匹配后，若之前获取歌词失败则用新信息重新搜索。 */
     private fun onTrackMetadataChanged(updated: Track) {
         if (updated.id !in lyricFailedTrackIds) return
         when {
@@ -991,7 +990,7 @@ class FollowAppState(
         }
     }
 
-    /** 非当前播放、也不在导入面板里时，静默重搜一次歌词写入缓存，不碰当前歌词显示。 */
+    /** 曲目不是当前播放项且不在导入面板中时，重新搜索一次歌词并写入缓存，不修改当前歌词显示。 */
     private fun prefetchLyrics(track: Track) {
         scope.launch {
             lyricsRepository.autoMatch(track, subtitleUrls[track.id])
@@ -1011,18 +1010,17 @@ class FollowAppState(
     /**
      * 播放一首曲目，默认从头开始。
      *
-     * 如果它正是当前曲目，只切到播放页，不重新开始。
-     * 暂停点不再自动续上：几乎每首都听过的人会觉得「每次都是中途开始」，
-     * 想接着听走显式入口 [resumeFrom]。
+     * 若该曲目正在播放，只切换到播放页，不重新开始。
+     * 不会自动从暂停点继续，需要续播时使用 [resumeFrom]。
      */
     fun play(track: Track, restart: Boolean = false, context: List<String>? = null) {
         val currentId = pendingTrackId ?: playback.value.trackId
         if (!restart && currentId == track.id) {
-            // 点正在播放的曲目只是切到播放页：不清当前收听所属的歌单。
+            // 点击正在播放的曲目只切换到播放页，不清除当前收听所属的歌单。
             navigateTo(Screen.Player)
             return
         }
-        // 通用入口默认不算在歌单头上；从歌单开始播放的路径会在调用后再标回去。
+        // 通用入口默认不归属任何歌单；从歌单开始播放的路径会在调用后设置归属。
         listeningPlaylistId = null
         playFrom(track, startPositionMs = 0L, context = context)
     }
@@ -1033,21 +1031,21 @@ class FollowAppState(
     }
 
     /**
-     * 暂停点的当前值：不足 3 秒或距结尾不足 5 秒都算没有，
-     * 界面据此决定要不要给出「继续上次」的入口。
+     * 曲目当前的续播位置。不足 3 秒或距结尾不足 5 秒时返回 0，
+     * 界面据此决定是否显示「继续上次」入口。
      */
     fun resumePointOf(track: Track): Long = resumePointMs(track)
 
-    /** 换曲与起点的公共部分：解析音轨后按 [startPositionMs] 开始播放。 */
+    /** 换曲与设置起点的公共逻辑：解析音轨后从 [startPositionMs] 开始播放。 */
     private fun playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
         listeningPlaylistId = null
         val requestToken = ++playRequestToken
         pendingTrackId = track.id.takeIf { it != playback.value.trackId }
-        // 切到缓存曲目或本地曲目时不会重新进入 Loading，先关闭被放弃解析的加载态。
+        // 切换到缓存曲目或本地曲目时不会进入 Loading，需要先清除之前解析的加载状态。
         if (!importSession.loading && importState is ImportState.Loading) importState = ImportState.Idle
         navigateTo(Screen.Player)
-        // 没有显式上下文（用户只是点了某一首）时，按曲库随机铺一条队列，
-        // 这样队列不会只有一首歌，也不至于每次都按曲库顺序放。
+        // 没有显式上下文（用户只点击单首曲目）时，以该曲目开头随机生成队列，
+        // 避免队列只有一首歌或总是按曲库顺序播放。
         playContext = context ?: shuffledQueueAround(track.id)
 
         val cached = resolved[track.id]
@@ -1106,10 +1104,10 @@ class FollowAppState(
     }
 
     /**
-     * 把队列里的一首往上或往下挪一格；跨过屏蔽项时找最近的可交换项。
+     * 将队列中的一首曲目上移或下移一个位置，跨过屏蔽项时使用最近的可交换项。
      *
-     * [commit] 为 false 时只改内存顺序：拖动过程中每越过一行都会调用一次，
-     * 每次都清队重排会触发预解析与网络请求，手势立刻拖不动。
+     * [commit] 为 false 时只修改内存顺序：拖动过程中每次越过一行都会调用，
+     * 每次都清空队列并重排会触发预解析与网络请求，导致拖动卡顿。
      */
     fun moveQueueItem(track: Track, delta: Int, commit: Boolean = true) {
         val order = playContext.toMutableList()
@@ -1128,12 +1126,12 @@ class FollowAppState(
         if (commit) refreshUpcomingQueue()
     }
 
-    /** 供拖动结束后统一生效，把手势期间的多次挪动一次性落到播放器。 */
+    /** 拖动结束后调用，把手势期间的多次移动一次性同步到播放器。 */
     fun commitQueueOrder() {
         refreshUpcomingQueue()
     }
 
-    /** 从本次播放队列里屏蔽一首；曲库里的条目不动，下次播放照常出现。 */
+    /** 从本次播放队列中屏蔽一首曲目；曲库中的条目不受影响，下次播放仍会出现。 */
     fun hideFromQueue(track: Track) {
         hiddenFromQueue = hiddenFromQueue + track.id
         refreshUpcomingQueue()
@@ -1147,7 +1145,7 @@ class FollowAppState(
         refreshUpcomingQueue()
     }
 
-    /** 重新随机铺一条队列，把当前曲目放在最前面。 */
+    /** 重新随机生成播放队列，把当前曲目放在最前面。 */
     fun regenerateQueue() {
         val currentId = playback.value.trackId ?: return
         playContext = shuffledQueueAround(currentId)
@@ -1156,7 +1154,7 @@ class FollowAppState(
         notify("已按曲库重新生成队列")
     }
 
-    /** 当前曲目打头，其余曲目随机排列。 */
+    /** 当前曲目排在首位，其余曲目随机排列。 */
     private fun shuffledQueueAround(trackId: String): List<String> {
         val others = tracksWithSource().map { it.id }
             .filter { it != trackId }
@@ -1173,9 +1171,9 @@ class FollowAppState(
     }
 
     /**
-     * 队列被编辑后重排播放器里的待播项。
+     * 队列被编辑后重新设置播放器中的待播曲目。
      *
-     * 播放器只持有当前曲目与预排的一首，因此清空待播再补一次即可，
+     * 播放器只持有当前曲目与预排的一首，因此清空待播后重新补充一首即可，
      * 正在播放的曲目不受影响。
      */
     private fun refreshUpcomingQueue() {
@@ -1185,7 +1183,7 @@ class FollowAppState(
         playback.value.trackId?.let { prepareNext(it) }
     }
 
-    /** 从曲库第一首开始，按曲库顺序播放；占位曲目不算曲库内容。 */
+    /** 从曲库第一首开始按曲库顺序播放；占位曲目不参与。 */
     fun playAll() {
         val tracks = tracksWithSource()
         val first = tracks.firstOrNull() ?: return
@@ -1193,9 +1191,9 @@ class FollowAppState(
     }
 
     /**
-     * 从曲库随机抽一首开始播放；后续队列同样按曲库随机铺开。
+     * 从曲库随机选择一首开始播放，后续队列同样按曲库随机排列。
      *
-     * 避开当前曲目：抽到同一首时 [play] 会走「同一首」分支只跳播放页，不开始播放。
+     * 避开当前曲目：选到同一首时 [play] 只会跳转到播放页，不会重新开始播放。
      */
     fun shuffleAll() {
         val tracks = tracksWithSource()
@@ -1211,11 +1209,11 @@ class FollowAppState(
             .filterNot { it.pendingSource }
         val first = tracks.firstOrNull() ?: return
         play(first, context = tracks.map { it.id })
-        // 这次收听记到歌单上，与曲库逐曲时长分开累计。
+        // 这次收听记到该歌单上，与曲库中逐曲的时长分开累计。
         listeningPlaylistId = playlist.id
     }
 
-    /** 在歌单详情里点某一首：队列按歌单顺序铺，收听时长同样记在这张歌单上。 */
+    /** 在歌单详情中播放一首曲目：队列按歌单顺序生成，收听时长也记在该歌单上。 */
     fun playFromPlaylist(playlist: Playlist, track: Track) {
         if (track.pendingSource) return
         val order = playlist.trackIds
@@ -1262,8 +1260,8 @@ class FollowAppState(
         lyricsRepository.invalidate(track)
         if (track.isLocal) deleteLocalCover(track.coverUrl)
 
-        // 移出正在播放的曲目必须同时停掉播放器，
-        // 否则会出现「界面显示未在播放、声音还在响」的错位状态。
+        // 移出正在播放的曲目时必须同时停止播放器，
+        // 否则界面显示未在播放但声音仍在输出。
         if (playing) {
             lyricRequestToken += 1
             lyrics = null
@@ -1276,22 +1274,22 @@ class FollowAppState(
     }
 
     fun navigateTo(target: Screen) {
-        // 空曲库时播放页没有可播内容；有曲目就放行，
-        // 因为刚提交导入的那一刻播放快照还没跟上。
+        // 曲库为空时播放页没有可播放内容；有曲目就允许进入，
+        // 因为刚提交导入时播放快照尚未更新。
         if (target is Screen.Player && tracksWithSource().isEmpty()) return
         screen = target
     }
 
-    /** 切换曲库分区内的页面；由芯片点击与左右滑动共同驱动。 */
+    /** 切换曲库分区内的页面，由顶部选项点击和左右滑动触发。 */
     fun selectLibraryPage(page: LibraryPage) {
         libraryPage = page
     }
 
     /**
-     * 曲库的列表 / 网格模式。
+     * 曲库的列表或网格显示模式。
      *
-     * 存在曲库里而不是界面记忆：进出播放页会重建整个分区，
-     * 用 `rememberSaveable` 时子树被移除就再也取不回来。
+     * 保存在曲库数据中而非界面状态：进出播放页会重建整个分区，
+     * 使用 `rememberSaveable` 时子树被移除后无法恢复。
      */
     val libraryGrid: Boolean get() = library.libraryGrid
 
@@ -1309,7 +1307,7 @@ class FollowAppState(
         persistLibrary()
     }
 
-    /** 返回上一级；返回 false 表示交给系统处理。 */
+    /** 返回上一级，返回 false 表示交由系统处理。 */
     fun back(): Boolean {
         if (artistPicker.visible) {
             dismissArtistPicker()
@@ -1342,7 +1340,7 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 新手引导
 
-    /** 完成或跳过引导：关闭浮层、记下已看过，并回到曲库。 */
+    /** 完成或跳过引导：关闭浮层、记录已完成并回到曲库。 */
     fun finishOnboarding() {
         onboardingVisible = false
         if (!onboardingCompleted) {
@@ -1352,14 +1350,14 @@ class FollowAppState(
         navigateTo(Screen.Library)
     }
 
-    /** 设置里重看引导：只打开浮层，不改变看过状态。 */
+    /** 在设置中重新查看引导：只打开浮层，不改变完成状态。 */
     fun reopenOnboarding() {
         onboardingVisible = true
     }
 
     // ---------------------------------------------------------------- 音频处理
 
-    /** 调音频参数时只更新内存与运行时，不逐帧写文件。 */
+    /** 调整音频参数时只更新内存与运行时，不逐帧写入文件。 */
     fun previewAudioSettings(settings: AudioProcessingSettings) {
         if (audioSettings == settings) return
         audioSettings = settings
@@ -1391,7 +1389,7 @@ class FollowAppState(
         updateAppearance(appearance.copy(themeMode = mode))
     }
 
-    /** 拖动外观类滑杆时只改内存，松手才写入文件。 */
+    /** 拖动外观滑杆时只修改内存，松手后才写入文件。 */
     fun previewAppearance(settings: AppearanceSettings) {
         if (appearance == settings) return
         appearance = settings
@@ -1419,22 +1417,22 @@ class FollowAppState(
     }
 
     /**
-     * 位置锁定。
+     * 设置悬浮歌词位置锁定。
      *
-     * 锁定后浮层不接收触摸，解锁入口只剩这里与通知栏，
-     * 因此这个开关必须一直可点，不能随浮层是否运行一起禁用。
+     * 锁定后浮层不接收触摸，解锁入口只有这里和通知栏，
+     * 因此该开关必须始终可点击，不能随浮层运行状态禁用。
      */
     fun setFloatingLyricsLocked(locked: Boolean) {
         if (floatingLyrics.locked == locked) return
         updateFloatingLyrics(floatingLyrics.copy(locked = locked))
     }
 
-    /** 拖动滑杆时只改内存中的样式，避免每帧写一次文件。 */
+    /** 拖动滑杆时只修改内存中的样式，避免每帧写入文件。 */
     fun previewFloatingLyricsStyle(style: FloatingLyricsStyle) {
         floatingLyrics = floatingLyrics.copy(style = style)
     }
 
-    /** 松手或点了选项：保存到文件并让浮层重读。 */
+    /** 松手或选择选项后保存到文件，并通知浮层重新读取。 */
     fun commitFloatingLyricsStyle() {
         updateFloatingLyrics(floatingLyrics)
     }
@@ -1444,7 +1442,7 @@ class FollowAppState(
         updateFloatingLyrics(floatingLyrics)
     }
 
-    /** 从磁盘重读：通知栏里关闭浮层后，界面上的开关要跟着回到关闭。 */
+    /** 从磁盘重新读取：在通知栏关闭浮层后，界面开关要同步为关闭。 */
     fun refreshFloatingLyrics() {
         floatingLyrics = FloatingLyricsStore.load()
     }
@@ -1460,7 +1458,7 @@ class FollowAppState(
     private fun updateFloatingLyrics(settings: FloatingLyricsSettings) {
         floatingLyrics = settings
         FloatingLyricsStore.save(settings)
-        // 浮层在运行时立刻生效；没运行就只是把设置存下来。
+        // 浮层运行时立即生效；未运行时只保存设置。
         FloatingLyricsHost.refresh()
     }
 
@@ -1480,7 +1478,7 @@ class FollowAppState(
         AppearanceStore.save(settings)
     }
 
-    /** 面板律动关掉时同时停掉音频侧的律动分析，避免浪费计算。 */
+    /** 关闭面板律动时同时停止音频侧的律动分析，避免无谓消耗。 */
     private fun syncPanelRhythm(settings: AppearanceSettings) {
         MusicRhythm.enabled = settings.panelRhythmEnabled
         if (!settings.panelRhythmEnabled) MusicRhythm.silence()
@@ -1488,9 +1486,9 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 歌手资料
 
-    /** 取当前曲目所属歌手的头像与简介；会话内与磁盘缓存均可复用。 */
+    /** 获取歌手头像与简介，优先使用会话内缓存和磁盘缓存。 */
     fun loadArtistProfile(artistName: String) {
-        // 接口按单个艺人检索，「A/B/C」这种整串一定搜不到，取首位作者。
+        // 接口按单个艺人检索，整串「A/B/C」无法搜到，因此取第一位作者。
         val name = ArtistNames.primary(artistName)
         if (name.isEmpty()) return
         if (artistProfile.artistName == name && (artistProfile.loading || artistProfile.profile != null)) return
@@ -1503,7 +1501,7 @@ class FollowAppState(
 
         artistProfile = ArtistProfileState(artistName = name, loading = true)
         scope.launch {
-            // 目录缓存读写都在后台做，回调主线程时再核对请求号。
+            // 目录缓存的读写都在后台执行，回到主线程时再校验请求编号。
             val cached = withContext(Dispatchers.Default) {
                 RemoteCatalogStore.loadArtistProfileByName(name)
             }
@@ -1554,13 +1552,13 @@ class FollowAppState(
         pushDetail(DetailPage.Artist(clean, artistId))
     }
 
-    /** 打开专辑详情层；本地曲目只有专辑名时传空 id，进页后再按名字解析。 */
+    /** 打开专辑详情页；本地曲目只有专辑名时传入空 id，进入后再按名称解析。 */
     fun openAlbum(albumId: Long? = null, name: String, artist: String = "") {
         if (albumId == null && name.isBlank()) return
         pushDetail(DetailPage.Album(name = name.trim(), artist = artist.trim(), albumId = albumId))
     }
 
-    /** 整块入口遇到多艺人时先弹选择面板；只有一位时直接打开。 */
+    /** 点击整块入口时，有多位艺人则打开选择面板，只有一位则直接打开。 */
     fun openArtistPicker(artists: List<ArtistRef>) {
         val cleaned = artists.filter { it.name.isNotBlank() }
         when (cleaned.size) {
@@ -1587,7 +1585,7 @@ class FollowAppState(
         if (detailStack.isEmpty()) return false
         detailToken += 1
         detailStack = detailStack.dropLast(1)
-        // 栈空时不清详情数据：滑出动画期间要接着画上一页，下次打开会重新覆盖。
+        // 栈为空时不清空详情数据：退出动画期间仍需绘制上一页，下次打开会重新覆盖。
         when (val top = detailStack.lastOrNull()) {
             null -> Unit
             is DetailPage.Artist -> loadArtistDetail(top)
@@ -1596,7 +1594,7 @@ class FollowAppState(
         return true
     }
 
-    /** 刷新最上层详情页：强制绕过缓存有效期重拉。 */
+    /** 刷新最上层详情页，忽略缓存有效期重新请求。 */
     fun refreshTopDetail() {
         when (val top = detailStack.lastOrNull()) {
             is DetailPage.Artist -> loadArtistDetail(top, forceRefresh = true)
@@ -1621,7 +1619,7 @@ class FollowAppState(
         scope.launch { fetchArtistSongs(artistId, offset = state.songs.size, replace = false, token = token) }
     }
 
-    /** 远程歌曲落到本地曲库播放；找不到时提示需要数据来源，不自动抓取音频。 */
+    /** 用本地曲库中的曲目播放远程歌曲；找不到时提示需要数据来源，不自动抓取音频。 */
     fun playRemoteSong(song: RemoteSong) {
         val matched = matchLocalTrack(library.tracks, song)
         if (matched == null) {
@@ -1771,7 +1769,8 @@ class FollowAppState(
                 if (!isCurrentArtistLoad(artistId, token)) return
                 val message = error.message?.takeIf { it.isNotBlank() } ?: "专辑列表拉取失败"
                 AppLog.warn("artist", "歌手专辑拉取失败：$artistId / $message")
-                // 首次拉取有旧缓存时静默保留；翻页失败要留错误，避免滚到底自动重试成死循环。
+                // 首次拉取且有旧缓存时不提示错误；翻页失败要显示错误，
+                // 避免滚动到底部时自动重试形成循环。
                 val keepStaleSilently = replace && artistDetail.albums.isNotEmpty()
                 artistDetail = artistDetail.copy(
                     albumsLoading = false,
@@ -1909,10 +1908,10 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 趋势页
 
-    /** 切换榜单并重新拉取；同一榜单重复点击不重复请求。 */
+    /** 切换榜单并重新请求；当前榜单正在加载或已有条目时，重复点击不会再次请求。 */
     fun selectChart(target: MusicChart) {
         if (chart.chart == target && (chart.loading || chart.entries.isNotEmpty())) return
-        // 切榜先取消旧请求并解除加载态，否则 loadChart 会因为旧请求仍在加载而直接返回。
+        // 切换榜单前先取消旧请求并清除加载状态，否则 loadChart 会因旧请求仍在加载而直接返回。
         chartJob?.cancel()
         chartJob = null
         chartRequestToken += 1
@@ -1920,7 +1919,7 @@ class FollowAppState(
         loadChart()
     }
 
-    /** 拉取当前榜单；失败只写提示，不清空已经拿到的条目。 */
+    /** 请求当前榜单；失败时只记录错误信息，不清空已获取的条目。 */
     fun loadChart() {
         if (chart.loading) return
 
@@ -1948,9 +1947,9 @@ class FollowAppState(
     }
 
     /**
-     * 点榜单条目：只在本地曲库里找同一首歌。
+     * 播放榜单条目：只在本地曲库中匹配同一首歌。
      *
-     * 榜单不含可播放地址，找不到就明确告知需要数据来源，不在后台擅自去搜索下载。
+     * 榜单不含可播放地址，找不到时提示需要数据来源，不在后台搜索或下载。
      */
     fun playChartEntry(entry: ChartEntry) {
         val matched = matchLocalTrack(tracksWithSource(), entry)
@@ -1969,7 +1968,7 @@ class FollowAppState(
         startBatch(BatchKind.Resolve, trackIds.mapNotNull { trackById(it) })
     }
 
-    /** 逐首按「艺人 + 标题」搜索并回填元数据，取标题最接近的一条候选。 */
+    /** 逐首按「艺人 + 标题」搜索并写回元数据，选择标题最接近的候选。 */
     fun startBatchMetadata(trackIds: List<String>) {
         startBatch(BatchKind.Metadata, trackIds.mapNotNull { trackById(it) })
     }
@@ -1988,9 +1987,9 @@ class FollowAppState(
     }
 
     /**
-     * 批量执行的统一外壳：串行跑完队列，逐首更新进度，结束给出汇总。
+     * 批量任务的统一入口：串行处理队列，逐首更新进度，结束后给出汇总。
      *
-     * 每首之间留 [BATCH_INTERVAL_MS] 间隔，接口对短时间密集请求不友好。
+     * 每首之间间隔 [BATCH_INTERVAL_MS]，避免短时间密集请求被接口限流。
      */
     private fun startBatch(kind: BatchKind, queue: List<Track>) {
         if (batch.running) return
@@ -2037,7 +2036,7 @@ class FollowAppState(
         }
     }
 
-    /** 按类型处理单首曲目；返回是否成功，异常由调用方计数。 */
+    /** 按类型处理单首曲目，返回是否成功；异常由调用方计入失败。 */
     private suspend fun processOne(kind: BatchKind, track: Track): Boolean = when (kind) {
         BatchKind.Resolve -> {
             if (track.isLocal) {
@@ -2074,7 +2073,7 @@ class FollowAppState(
         }
     }
 
-    /** 批量匹配的候选评分：标题越接近越优先，其次看时长差在 30 秒内的加成。 */
+    /** 批量匹配的候选评分：标题越接近得分越高，时长差在 30 秒内另有加分。 */
     private fun pickMetadataCandidate(candidates: List<LyricCandidate>, track: Track): LyricCandidate? {
         if (candidates.isEmpty()) return null
 
@@ -2153,7 +2152,7 @@ class FollowAppState(
     }
 
     fun openMatch(track: Track) {
-        // 预填用首位作者：整串「A/B/C 歌名」在两家接口里都搜不到。
+        // 预填第一位作者：整串「A/B/C 歌名」在歌词和元数据接口中都搜不到。
         val query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
         match = MatchState(visible = true, trackId = track.id, query = query)
         if (query.isNotBlank()) runMatch(query)
@@ -2229,7 +2228,7 @@ class FollowAppState(
         )
     }
 
-    /** 从「加入歌单」面板新建歌单，创建后把曲目一并放进去。 */
+    /** 从「加入歌单」面板新建歌单，创建后自动加入该曲目。 */
     fun openPlaylistEditorFromPicker(trackId: String) {
         playlistDialog = PlaylistDialogState(
             visible = true,
@@ -2287,7 +2286,7 @@ class FollowAppState(
         playlistDialog = PlaylistDialogState()
     }
 
-    /** 指定歌单封面；传 null 表示改回自动，即取第一首带封面的曲目。 */
+    /** 设置歌单封面；传入 null 表示改回自动，即使用第一首带封面的曲目。 */
     fun setPlaylistCover(playlistId: String, coverUrl: String?) {
         val playlist = playlistById(playlistId) ?: return
         if (playlist.coverUrl == coverUrl) return
@@ -2338,10 +2337,10 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 歌单分享
 
-    /** 曲库里带音频源的曲目；占位曲目只出现在所属歌单里，不进曲库。 */
+    /** 曲库中带音频源的曲目；占位曲目只出现在所属歌单中，不计入曲库。 */
     fun tracksWithSource(): List<Track> = library.tracks.filterNot { it.pendingSource }
 
-    /** 打开导出选择面板，默认全选，用户再取消不要的。 */
+    /** 打开导出选择面板，默认选中全部歌单，用户可取消不需要的。 */
     fun openPlaylistExport() {
         if (library.playlists.isEmpty()) {
             notify("还没有歌单可导出")
@@ -2364,7 +2363,7 @@ class FollowAppState(
         playlistExport = PlaylistExportState()
     }
 
-    /** 把勾选的歌单写成分享文件，交给系统分享面板。 */
+    /** 把选中的歌单写入分享文件，并交给系统分享面板。 */
     fun confirmPlaylistExport() {
         val selected = library.playlists.filter { it.id in playlistExport.selectedIds }
         if (selected.isEmpty()) {
@@ -2387,14 +2386,14 @@ class FollowAppState(
         }
     }
 
-    /** 从系统文件选择器读一份分享文件并导入；用户取消时保持安静。 */
+    /** 从系统文件选择器读取分享文件并导入，用户取消时不提示。 */
     fun pickSharedPlaylist() {
         pickSharedPlaylistFile { text ->
             if (text != null) importSharedPlaylist(text)
         }
     }
 
-    /** 解析分享文件文本，为每张歌单建一张只有标题、作者与专辑的预处理歌单。 */
+    /** 解析分享文件内容，为每张歌单创建只含标题、作者与专辑、待补全元数据的歌单。 */
     fun importSharedPlaylist(text: String) {
         val file = decodeSharedPlaylistFile(text)
         if (file == null) {
@@ -2420,7 +2419,7 @@ class FollowAppState(
         persistLibrary()
 
         AppLog.info("playlist", "导入分享歌单：${imported.size} 张")
-        // 导入后直接落到新歌单：从文件「打开方式」进来时用户不在歌单页，不必自己再找。
+        // 导入后直接进入新歌单详情：从文件「打开方式」进入时用户不在歌单页，可直接查看。
         val single = imported.singleOrNull()
         if (single != null) {
             navigateTo(Screen.PlaylistDetail(single.playlist.id))
@@ -2433,11 +2432,11 @@ class FollowAppState(
     }
 
     /**
-     * 获取预处理歌单的元数据。
+     * 获取待补全歌单的元数据。
      *
-     * 先按标题与作者对一遍本机曲库：已有音频源的曲目直接换成正式条目，占位从曲库删掉；
-     * 对不上的联网查一次元数据（专辑与封面），查不到就保持占位，等用户自行准备音频后认领。
-     * 逐首串行并留间隔，与批量任务同一套限流思路。
+     * 先按标题与作者匹配本机曲库：已有音频源的曲目替换占位并删除占位条目；
+     * 未匹配的联网查询一次元数据（专辑与封面），仍查不到则保留占位，等待用户准备音频后替换。
+     * 逐首串行并保留间隔，与批量任务相同，避免请求过密。
      */
     fun resolvePlaylistMetadata(playlistId: String) {
         if (playlistMetadataBusy != null) return
@@ -2499,7 +2498,7 @@ class FollowAppState(
                 AppLog.info("playlist", "元数据获取结束：匹配 $matched，补全 $enriched，待补音频源 $waiting")
                 notify("元数据获取完成：已有音频源 $matched 首，待补音频源 $waiting 首")
             } finally {
-                // 无论成功、失败还是被取消都要复位忙碌标记，并保存已经完成的修改。
+                // 无论成功、失败还是被取消，都要重置忙碌标记并保存已完成的修改。
                 playlistMetadataBusy = null
                 playlistMetadataJob = null
                 persistLibrary()
@@ -2507,7 +2506,7 @@ class FollowAppState(
         }
     }
 
-    /** 清除不再被任何歌单引用的占位曲目，避免删除歌单后它们还留在曲库文件里。 */
+    /** 清除不再被任何歌单引用的占位曲目，避免删除歌单后这些曲目仍留在曲库文件中。 */
     private fun pruneUnusedPlaceholders() {
         val referenced = library.playlists.flatMap { it.trackIds }.toSet()
         val kept = library.tracks.filterNot { it.pendingSource && it.id !in referenced }
@@ -2517,8 +2516,8 @@ class FollowAppState(
     // ---------------------------------------------------------------- 歌词
 
     fun loadLyrics(track: Track, subtitleUrl: String? = null) {
-        // 同一首曲目已经在获取歌词或已有可用歌词时不重复发起：
-        // 列表选歌会同时触发 playFrom 与播放回调两条路径，重复获取只会多一次清空与请求。
+        // 同一首曲目正在获取歌词或已有可用歌词时不重复请求：
+        // 列表选歌会同时触发 playFrom 和播放回调，重复请求会多一次清空与网络请求。
         val existingState = lyricState
         if (lyricsTrackId == track.id &&
             (existingState is LyricLoadState.Loading || existingState is LyricLoadState.Ready)
@@ -2563,7 +2562,7 @@ class FollowAppState(
         setLyricOffset(trackId, track.lyricOffsetMs + deltaMs)
     }
 
-    /** 直接把偏移设成某个值，供面板手填使用；超出上下限时夹紧。 */
+    /** 直接把歌词偏移设为指定值，供面板手动输入使用；超出范围时限制到上下限内。 */
     fun setLyricOffset(trackId: String, offsetMs: Long) {
         val track = trackById(trackId) ?: return
         val clamped = offsetMs.coerceIn(-MAX_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS)
@@ -2613,7 +2612,7 @@ class FollowAppState(
     }
 
     fun applyCandidate(candidate: LyricCandidate) {
-        // 歌词归给打开搜索面板时的那首歌；搜索结果应用期间不再跟着正在播放的曲目变化。
+        // 歌词归属打开搜索面板时的曲目，应用搜索结果期间不跟随正在播放的曲目变化。
         val track = search.trackId?.let { trackById(it) } ?: currentTrack(playback.value) ?: return
         val token = ++lyricRequestToken
         searchRequestToken += 1
@@ -2641,7 +2640,7 @@ class FollowAppState(
 
     fun refreshStorage() {
         scope.launch {
-            // 目录遍历可能很慢，放到后台算完再回填界面。
+            // 目录遍历可能耗时较长，放到后台计算后再更新界面。
             val usages = withContext(Dispatchers.Default) { StorageAdmin.usage() }
             storage = storage.copy(
                 usages = usages,
@@ -2654,7 +2653,7 @@ class FollowAppState(
     fun clearMediaCaches() {
         scope.launch {
             val freed = withContext(Dispatchers.Default) { StorageAdmin.clearMediaCaches() }
-            // 磁盘上的目录缓存已删，内存里的歌手资料缓存也一并作废，下次重新拉。
+            // 磁盘上的目录缓存已删除，内存中的歌手资料缓存也一并清空，下次使用时重新请求。
             artistProfileCache.clear()
             artistProfile = ArtistProfileState()
             refreshStorage()
@@ -2696,7 +2695,7 @@ class FollowAppState(
         matchRequestToken += 1
         searchRequestToken += 1
         profileRequestToken += 1
-        // 正在进行的导入、批量与歌单补全任务一并作废，避免它们的结果在清空后写回来。
+        // 取消正在进行的导入、批量与歌单补全任务，避免结果在清空后写回。
         importToken += 1
         importLyricToken += 1
         importJob?.cancel()
@@ -2728,7 +2727,8 @@ class FollowAppState(
         lyricFailedTrackIds.clear()
         clearLocalCovers()
         Playback.controller.stop()
-        // 清空操作不可延迟：先同步保存到文件；后台正写旧快照时改排队到末尾覆盖，避免旧库回写。
+        // 清空操作需要立即生效：先同步写入文件；若后台正在写旧快照，则排队在其后覆盖，
+        // 避免旧数据写回。
         persistLibraryNow()
         refreshStats()
         storage = storage.copy(message = "曲库与歌单已清空")
@@ -2736,7 +2736,7 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- WebDAV 同步
 
-    /** 保存配置并保存到文件；连接是否可用留给「测试连接」去验证。 */
+    /** 保存配置并写入文件；连接是否可用由「测试连接」验证。 */
     fun saveWebDavConfig(config: WebDavConfig) {
         val saved = config.copy(lastSyncedAtMs = sync.config.lastSyncedAtMs)
         sync = sync.copy(config = saved)
@@ -2744,13 +2744,13 @@ class FollowAppState(
         notify("WebDAV 配置已保存")
     }
 
-    /** 单独控制是否允许不加密的 HTTP 地址；默认关闭，自建局域网 NAS 需用户手动开启。 */
+    /** 是否允许不加密的 HTTP 地址；默认关闭，使用局域网自建 NAS 时需用户手动开启。 */
     fun setWebDavAllowInsecureHttp(enabled: Boolean) {
         if (sync.config.allowInsecureHttp == enabled) return
         saveWebDavConfig(sync.config.copy(allowInsecureHttp = enabled))
     }
 
-    /** 同步前的配置校验：地址为空或明文地址未获允许时给出对应提示。 */
+    /** 同步前的配置检查：地址为空或明文地址未获允许时返回对应提示。 */
     private fun syncConfigProblem(config: WebDavConfig): String? = when {
         config.baseUrl.isBlank() -> "先填写 WebDAV 服务器地址"
         config.usesInsecureHttp && !config.allowInsecureHttp ->
@@ -2788,9 +2788,9 @@ class FollowAppState(
     }
 
     /**
-     * 上传：把本机数据与远端已有载荷合并后写回远端，不改动本机曲库。
+     * 上传：将本机数据与远端已有数据合并后写入远端，不修改本机曲库。
      *
-     * 远端不存在时直接写入本机载荷；合并是为了不抹掉另一台设备独有的曲目统计。
+     * 远端不存在时直接写入本机数据；合并用于保留另一台设备独有的曲目统计。
      */
     fun uploadWebDav() {
         startSync(uploading = true, action = "上传") { client ->
@@ -2809,9 +2809,9 @@ class FollowAppState(
     }
 
     /**
-     * 恢复：拉取远端载荷并与本机合并，只写本机，不回写远端。
+     * 恢复：拉取远端数据并与本机合并，只写入本机，不写回远端。
      *
-     * 远端不存在时视为没有可恢复的数据，给出提示而不是把空数据合进来。
+     * 远端不存在时视为没有可恢复的数据并给出提示，避免合并空数据。
      */
     fun restoreWebDav() {
         startSync(restoring = true, action = "恢复") { client ->
@@ -2835,7 +2835,7 @@ class FollowAppState(
         }
     }
 
-    /** 上传与恢复共用的流程：校验配置、占住状态、建客户端、成功后记时间。 */
+    /** 上传与恢复共用的流程：校验配置、锁定状态、创建客户端，成功后记录同步时间。 */
     private fun startSync(
         uploading: Boolean = false,
         restoring: Boolean = false,
@@ -2865,7 +2865,7 @@ class FollowAppState(
                     sync = sync.copy(config = saved, uploading = false, restoring = false)
                     WebDavStore.save(saved)
                 } else {
-                    // 同步期间改过服务器或凭据：不要把新配置标成已同步。
+                    // 同步期间修改过服务器或凭据，不要把新配置标记为已同步。
                     sync = sync.copy(uploading = false, restoring = false)
                 }
                 notify("${action}完成")
@@ -2877,7 +2877,7 @@ class FollowAppState(
         }
     }
 
-    /** 读取并解析远端载荷；文件不存在返回 null，格式或版本不对直接报错，避免误覆盖。 */
+    /** 读取并解析远端数据；文件不存在时返回 null，格式或版本不支持时直接报错，避免误覆盖。 */
     private suspend fun readRemotePayload(client: WebDavClient): SyncPayload? {
         val text = client.read(SYNC_PATH) ?: return null
         val remote = runCatching { FollowJson.decodeFromString<SyncPayload>(text) }.getOrElse {
@@ -2889,13 +2889,13 @@ class FollowAppState(
 
     // ---------------------------------------------------------------- 内部
 
-    // 播放事件只在换曲、暂停、缓冲、模式变化时到来，进度走 onProgressTick
+    // 播放事件与进度分别由两个入口处理
     // agents see: .agents/memories/codes/state-FollowAppState.md#统计与进度分离
     private fun onPlaybackEvent(snapshot: PlaybackState) {
         val id = snapshot.trackId
         val wasPaused = paused
 
-        // 真实切歌回调追上了用户选择就清除临时展示；实际已经切到别的曲目时也不能继续压着旧选择。
+        // 切歌回调与用户选择一致时清除暂存曲目；实际已切换到其他曲目时也要清除。
         val pending = pendingTrackId
         if (pending != null) {
             if (id == pending || (id != null && id != trackedTrackId)) {
@@ -2903,7 +2903,7 @@ class FollowAppState(
             }
         }
 
-        // 曲目一旦不在曲库里就不再播放：队列里残留的媒体项会让状态与界面脱节。
+        // 曲目不在曲库中时停止播放，避免队列中残留的媒体项导致状态与界面不一致。
         if (id != null && trackById(id) == null) {
             AppLog.warn("player", "播放中的曲目已不在曲库，停止播放：$id")
             Playback.controller.stop()
@@ -2911,13 +2911,13 @@ class FollowAppState(
         }
 
         if (id != trackedTrackId) {
-            // 离开上一首：它处于暂停时保留已记下的续播点，否则作废。
+            // 离开上一首时，若它处于暂停则保留已记录的续播位置，否则清除。
             flushProgress(rememberPosition = if (paused) null else false, force = true)
             trackedTrackId = id
             lastPositionMs = 0L
             if (id != null) {
                 beginListening(id)
-                // 自动切歌不经过 play()，歌词必须在这里跟上，否则会一直显示上一首的词。
+                // 自动切歌不经过 play()，需要在这里加载歌词，否则会继续显示上一首歌词。
                 trackById(id)?.let { track -> loadLyrics(track, subtitleUrls[id]) }
             }
         }
@@ -2930,7 +2930,7 @@ class FollowAppState(
             // 用户主动暂停：这是唯一写入续播位置的时机。
             paused -> flushProgress(rememberPosition = true, force = true)
 
-            // 从暂停状态重新开始播放，暂停点即作废：续播位置只代表「此刻停在这里」。
+            // 从暂停状态恢复播放时清除续播位置，续播位置只表示用户主动暂停时的位置。
             wasPaused -> flushProgress(rememberPosition = false, force = true)
 
             nowMs() - lastProgressFlushMs > PROGRESS_FLUSH_MS ->
@@ -2944,7 +2944,7 @@ class FollowAppState(
         if (snapshot.queueIds.lastOrNull() == id) prepareNext(id)
     }
 
-    /** 换曲即记一次播放，并开一条收听记录。 */
+    /** 换曲时记录一次播放，并新增一条收听记录。 */
     private fun beginListening(trackId: String) {
         val track = trackById(trackId) ?: return
         val now = nowMs()
@@ -2953,7 +2953,7 @@ class FollowAppState(
         library = library.copy(
             tracks = library.tracks.map {
                 if (it.id == trackId) {
-                    // 新一次播放会消耗掉旧的暂停点；首次收听只记一次。
+                    // 新一次播放会清除旧的续播位置；首次播放时间只记录一次。
                     it.copy(
                         playCount = it.playCount + 1,
                         lastPlayedAtMs = now,
@@ -2971,16 +2971,16 @@ class FollowAppState(
         activeRecordAtMs = now
         listenAccumMs = 0L
         lastProgressFlushMs = now
-        // 用更新后的曲目回写解析缓存，重播时不会把播放次数覆盖回旧值。
+        // 用更新后的曲目更新解析缓存，避免重播时把播放次数覆盖回旧值。
         val updated = library.tracks.firstOrNull { it.id == trackId } ?: track
         resolved[trackId]?.let { resolved[trackId] = it.copy(track = updated) }
         persistLibrary()
     }
 
     /**
-     * 累计真实收听时长。
+     * 累计实际收听的时长。
      *
-     * 只有连续前进的差值才计入，拖动与缓冲回跳都会把差值拉到阈值以上而直接丢弃。
+     * 只累加连续前进的进度差；拖动或缓冲回跳会使差值超过阈值，直接忽略。
      */
     private fun onProgressTick(progress: PlaybackProgress) {
         if (trackedTrackId == null) return
@@ -2995,15 +2995,15 @@ class FollowAppState(
 
         if (nowMs() - lastProgressFlushMs <= PROGRESS_FLUSH_MS) return
 
-        // 暂停中拖动进度也要落一次，续播点始终指向用户最后停留的位置。
+        // 暂停中拖动进度也要保存一次，使续播位置始终对应用户最后停留的位置。
         flushProgress(rememberPosition = paused, force = paused)
     }
 
     /**
      * 结算当前曲目的收听时长，并按需写入续播位置。
      *
-     * [rememberPosition] 为 true 时把当前位置记为续播点，false 时清零，null 时保持原值。
-     * 续播位置只在用户暂停时才需要记，因此其它调用点一律传 false。
+     * [rememberPosition] 为 true 时记录当前位置，为 false 时清零，为 null 时保持原值。
+     * 只有用户主动暂停时才需要记录续播位置，因此其他调用点都传 false。
      */
     private fun flushProgress(rememberPosition: Boolean?, force: Boolean) {
         val trackId = trackedTrackId
@@ -3040,7 +3040,7 @@ class FollowAppState(
                     )
                 }
             },
-            // 歌单时长单独累计：只有播放上下文来自歌单时才计入，不动曲库逐曲时长。
+            // 歌单时长单独累计，仅在播放上下文来自歌单时计入，不影响曲库中逐曲的时长。
             playlists = if (listened > 0L && listeningPlaylistId != null) {
                 library.playlists.map {
                     if (it.id == listeningPlaylistId) it.copy(listenedMs = it.listenedMs + listened) else it
@@ -3075,15 +3075,15 @@ class FollowAppState(
     }
 
     /**
-     * 补解析播放上下文里的下一首并追加到队列。
-     * 哔哩哔哩直链有有效期，只提前解析一首，不预取整张歌单。
+     * 解析播放上下文中的下一首曲目并追加到播放队列。
+     * 哔哩哔哩直链有有效期，因此只提前解析一首，不预取整个歌单。
      */
     private fun prepareNext(currentId: String) {
         val order = playContext.ifEmpty { tracksWithSource().map { it.id } }
         val index = order.indexOf(currentId)
         if (index < 0) return
 
-        // 跳过本次会话里被屏蔽的曲目。
+        // 跳过本次会话中被屏蔽的曲目。
         val nextId = order.drop(index + 1).firstOrNull { it !in hiddenFromQueue } ?: return
         if (!prepared.add(nextId)) return
         val token = ++queuePrefetchToken
@@ -3117,7 +3117,7 @@ class FollowAppState(
         }
     }
 
-    // 艺人统计按归一化名字累计，随曲库保存到文件并进 WebDAV 同步
+    // 艺人统计按标准化名称累计并随曲库保存
     // agents see: .agents/memories/codes/core-ArtistStats.md#累计口径与补齐
     /** 把一次播放记到曲目涉及的全部艺人上。 */
     private fun recordArtistPlay(track: Track, now: Long): List<ArtistStat> {
@@ -3139,7 +3139,7 @@ class FollowAppState(
         return byKey.values.toList()
     }
 
-    /** 把一段真实收听时长加到曲目涉及的全部艺人上。 */
+    /** 把一段实际收听时长累加到曲目涉及的全部艺人上。 */
     private fun recordArtistListening(track: Track, listenedMs: Long, now: Long): List<ArtistStat> {
         if (listenedMs <= 0L) return library.artistStats
         val names = track.artists
@@ -3160,7 +3160,7 @@ class FollowAppState(
         return byKey.values.toList()
     }
 
-    /** 用曲库里用户确认过的信息覆盖接口返回值，避免编辑被覆盖。 */
+    /** 用曲库中用户确认过的信息覆盖接口返回的数据，避免编辑内容被覆盖。 */
     private fun mergeMetadata(fresh: Track, stored: Track): Track = fresh.copy(
         id = stored.id,
         title = stored.title,
@@ -3184,7 +3184,7 @@ class FollowAppState(
     private fun replaceTrack(track: Track, persist: Boolean = true) {
         val previous = library.tracks.firstOrNull { it.id == track.id }
 
-        // 本地曲目换了封面（例如匹配元数据后改用在线封面）时，清除原有的本地封面文件。
+        // 本地曲目更换封面（如匹配元数据后改为在线封面）时，删除原有的本地封面文件。
         if (previous != null && previous.coverUrl != track.coverUrl && previous.isLocal) {
             deleteLocalCover(previous.coverUrl)
         }
@@ -3192,7 +3192,7 @@ class FollowAppState(
         library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
         resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
 
-        // 元数据变了才回写播放器：只改进度时不应扰动媒体项。
+        // 仅在元数据变化时更新播放器，只修改播放进度时不更新媒体项。
         if (previous != null && previous.metadataChanged(track) && playback.value.trackId == track.id) {
             Playback.controller.updateMetadata(track)
         }
@@ -3206,7 +3206,7 @@ class FollowAppState(
             album != other.album ||
             coverUrl != other.coverUrl
 
-    /** 曲库或播放记录变化后触发一次后台重算，结果整体替换快照。 */
+    /** 曲库或播放记录变化后触发后台重新计算，完成后整体替换统计快照。 */
     private fun refreshStats() {
         val tracks = library.tracks
         val history = library.history
@@ -3227,14 +3227,14 @@ class FollowAppState(
     )
 
     private fun persistLibrary() {
-        // 启动数据还没读回来时不得写入文件，否则会把空曲库覆盖到旧数据上。
+        // 启动数据尚未读取完成时不能写入文件，否则会用空曲库覆盖旧数据。
         if (!bootLoaded) return
         val revision = ++libraryRevision
         persistRequests.trySend(LibraryPersistRequest(revision, librarySnapshot()))
         refreshStats()
     }
 
-    /** 清空曲库这类不可延迟的写入：空闲时同步保存到文件，后台正在写旧快照时排队到它之后覆盖。 */
+    /** 清空曲库等需要立即生效的写入：空闲时同步保存，后台正在写入旧快照时排队在其后覆盖。 */
     private fun persistLibraryNow() {
         val revision = ++libraryRevision
         val snapshot = librarySnapshot()
@@ -3251,7 +3251,7 @@ class FollowAppState(
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
-    /** 供界面在动作完成后给一句反馈，走与应用内提示同一条通道。 */
+    /** 供界面在操作完成后显示反馈，使用与应用内提示相同的通道。 */
     fun showNotice(message: String) {
         notify(message)
     }
@@ -3268,20 +3268,20 @@ class FollowAppState(
 
     private companion object {
         const val PROGRESS_FLUSH_MS = 10_000L
-        /** 提示通道的缓冲容量；提示只用于反馈结果，满了就丢。 */
+        /** 提示通道的缓冲容量；提示只用于反馈结果，缓冲区满时丢弃新提示。 */
         const val NOTICE_BUFFER = 8
-        /** 单次进度差值上限：超过它视为拖动或跳转，不计入收听时长。 */
+        /** 单次进度差值上限，超过时视为拖动或跳转，不计入收听时长。 */
         const val MAX_LISTEN_STEP_MS = 2_000L
         /** 播放记录只留最近若干条，统计页只需要近期数据。 */
         const val HISTORY_LIMIT = 300
-        /** 歌词偏移的上下限：超过一分钟的手动偏移基本都是误操作。 */
+        /** 歌词偏移的上下限，超过一分钟的手动偏移通常是误操作。 */
         const val MAX_LYRIC_OFFSET_MS = 60_000L
-        /** 批量匹配用的正则提前编译，避免每首曲目都重编译一次。 */
+        /** 批量匹配用的正则表达式提前编译，避免每首曲目都重新编译。 */
         val MATCH_BRACKET = Regex("""[（(【\[].*?[)）】\]]""")
         val MATCH_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
         /** 同步文件在 WebDAV 上的相对路径；固定单文件，不做多版本。 */
         const val SYNC_PATH = "follow/follow-sync.json"
-        /** 批量任务两首之间的间隔，避免接口对密集请求限流。 */
+        /** 批量任务两首曲目之间的间隔，避免请求过密被接口限流。 */
         const val BATCH_INTERVAL_MS = 400L
         /** 本地导入后依次预取歌词的间隔，避免批量导入时请求过密。 */
         const val LOCAL_LYRIC_INTERVAL_MS = 300L

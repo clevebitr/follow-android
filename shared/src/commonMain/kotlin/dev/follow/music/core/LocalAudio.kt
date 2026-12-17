@@ -1,10 +1,10 @@
 package dev.follow.music.core
 
 /**
- * 本地音频曲目 id：由持久化 URI 推出稳定的 FNV-1a 64 位哈希。
+ * 由本地音频的持久化 URI 计算稳定的曲目 id，使用 FNV-1a 64 位哈希。
  *
- * 同一文件重复导入得到同一个 id，可据此跳过已存在的曲目；
- * 不同 URI 碰撞概率极低，也不依赖重启后可能变化的顺序号。
+ * 同一文件重复导入会得到相同 id，可用于跳过已存在曲目；
+ * 不同 URI 的碰撞概率很低，也不依赖重启后可能变化的顺序号。
  */
 fun localTrackId(uri: String): String {
     var hash = 0xCBF29CE484222325uL

@@ -19,10 +19,10 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 可点的艺人名字串。
+ * 可点击的艺人名字列表。
  *
- * 名字之间用「 / 」分隔，每个名字各自可点，多艺人时可分别进入对应详情页；
- * 用流式布局，长名单自动折行而不会让一行超出屏幕。
+ * 各名字之间用斜杠分隔，每个名字单独响应点击，可分别进入对应艺人详情页；
+ * 使用流式布局，名字较多时自动换行，避免超出屏幕宽度。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -34,7 +34,7 @@ fun ClickableArtistNames(
     color: Color = MaterialTheme.colorScheme.primary,
     separatorColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(2.dp),
-    /** 名字后的普通文本（如专辑名），随流式布局一起折行，自身不可点。 */
+    /** 名字后的不可点击文本（如专辑名），随流式布局一起换行。 */
     suffix: String? = null,
 ) {
     if (artists.isEmpty()) return

@@ -6,9 +6,9 @@ import kotlinx.serialization.json.Json
 /**
  * 歌单分享文件。
  *
- * 只带歌单名、简介与每首曲目的标题、作者、专辑，刻意不写播放地址、曲目 id、
- * 收听统计与任何收听数据：对方拿到的只是一份歌单清单，音频源由对方自行准备，
- * 避免把带链接的内容分发出去。
+ * 只包含歌单名、简介与每首曲目的标题、作者、专辑，不写入播放地址、曲目 id、
+ * 收听统计与其他收听数据：接收方得到的只是一份歌单清单，音频源由接收方自行准备，
+ * 避免分发带链接的内容。
  * 字段含义变化时递增 [SharedPlaylistFile.SHARE_VERSION]，旧客户端遇到更高版本会拒绝导入。
  */
 @Serializable
@@ -35,8 +35,8 @@ data class SharedPlaylistFile(
     }
 }
 
-/** 分享文件的编解码器：写得可读（缩进），读得宽松（忽略未知字段与非严格语法）。 */
-// 分享格式单独一份 JSON 配置，不与网络层共用
+/** 分享文件的编解码配置：输出带缩进便于阅读，解析时忽略未知字段并接受非严格语法。 */
+// 分享格式使用独立 JSON 配置，不与网络层共用
 // agents see: .agents/memories/codes/core-PlaylistShare.md#分享文件的编解码
 private val ShareJson = Json {
     prettyPrint = true
@@ -45,7 +45,7 @@ private val ShareJson = Json {
     isLenient = true
 }
 
-/** 把歌单转成分享文件；已不在曲库里的 id 直接跳过，不凭空造条目。 */
+/** 把歌单转为分享文件；曲库中不存在的曲目 id 直接跳过，不生成无效条目。 */
 fun sharedPlaylistFileOf(
     playlists: List<Playlist>,
     tracksById: Map<String, Track>,
@@ -72,8 +72,8 @@ fun encodeSharedPlaylistFile(file: SharedPlaylistFile): String =
 /**
  * 解析分享文件。
  *
- * 不是本格式、版本高于当前支持或一张歌单都没有时返回 null，由界面提示导入失败；
- * 逐条内容的有效性留给 [importedSharedPlaylistOf] 过滤。
+ * 格式不匹配、版本高于当前支持或歌单列表为空时返回 null，由界面提示导入失败；
+ * 各条目的有效性由 [importedSharedPlaylistOf] 过滤。
  */
 fun decodeSharedPlaylistFile(text: String): SharedPlaylistFile? {
     val file = runCatching { ShareJson.decodeFromString(SharedPlaylistFile.serializer(), text) }
@@ -83,17 +83,17 @@ fun decodeSharedPlaylistFile(text: String): SharedPlaylistFile? {
     return file
 }
 
-/** 一张分享歌单导入后的产物：新的预处理歌单，以及要写进曲库的占位曲目。 */
+/** 单张分享歌单的导入结果：新建的预处理歌单，以及要写入曲库的占位曲目。 */
 data class ImportedSharedPlaylist(
     val playlist: Playlist,
     val placeholders: List<Track>,
 )
 
 /**
- * 把分享来的一张歌单转成预处理歌单。
+ * 将分享的一张歌单转换为预处理歌单。
  *
- * 每个条目先建一条只有标题、作者、专辑的占位曲目，等「获取元数据」时再对上本机曲库或联网补全；
- * 标题为空的条目没有可展示的信息，直接丢弃。整张歌单没有有效条目时返回 null。
+ * 每个条目先创建只包含标题、作者、专辑的占位曲目，待获取元数据时再匹配本机曲库或联网补全；
+ * 标题为空的条目没有可展示信息，直接丢弃。歌单没有有效条目时返回 null。
  */
 fun importedSharedPlaylistOf(
     shared: SharedPlaylist,
@@ -121,7 +121,7 @@ fun importedSharedPlaylistOf(
 /**
  * 占位曲目：只有元数据，没有音频源。
  *
- * pageUrl 留空表示没有可解析的来源页；[Track.pendingSource] 为真让曲库、队列与统计跳过它。
+ * pageUrl 为空表示没有可解析的来源页；[Track.pendingSource] 为 true 时曲库、队列与统计会跳过该曲目。
  */
 fun placeholderTrackOf(entry: SharedPlaylistTrack, id: String, addedAtMs: Long): Track = Track(
     id = id,
@@ -135,10 +135,10 @@ fun placeholderTrackOf(entry: SharedPlaylistTrack, id: String, addedAtMs: Long):
 ).withParsedArtists()
 
 /**
- * 预处理歌单获取元数据时，在曲库里找已有的正式曲目。
+ * 预处理歌单获取元数据时，在曲库中查找已有的正式曲目。
  *
- * 占位曲目不参与匹配，避免两条占位互相顶替；标题与作者都对得上才算命中，
- * 作者为空时只比标题，宁可不认领也不乱认。
+ * 占位曲目不参与匹配，避免占位曲目之间互相匹配；标题与作者都匹配才算命中，
+ * 作者为空时只比较标题，匹配不确定时不返回结果。
  */
 fun findLibraryMatchFor(shared: SharedPlaylistTrack, tracks: List<Track>): Track? {
     val title = normalizeShareText(shared.title)
@@ -161,10 +161,10 @@ fun findLibraryMatchFor(shared: SharedPlaylistTrack, tracks: List<Track>): Track
 }
 
 /**
- * 导入链接解析成功后，在曲库里找可以被它认领的占位曲目。
+ * 导入链接解析成功后，在曲库中查找可由它替换的占位曲目。
  *
- * 完全同名且作者对得上优先；但哔哩哔哩返回的作者是 UP 主名，与歌曲作者常不一致，
- * 因此再退一步只比标题（与趋势页的本地匹配同一规则），宁可不认领也不乱认。
+ * 优先匹配标题完全相同且作者一致的曲目；但哔哩哔哩返回的作者是 UP 主名，常与歌曲作者不一致，
+ * 因此再按仅标题匹配（与趋势页的本地匹配规则相同），匹配不确定时不返回结果。
  */
 fun findPlaceholderToClaim(tracks: List<Track>, title: String, artist: String): Track? {
     val targetTitle = normalizeShareText(title)
@@ -184,7 +184,7 @@ fun findPlaceholderToClaim(tracks: List<Track>, title: String, artist: String): 
     }
 }
 
-/** 把歌单里的某个曲目 id 换成另一个，并去掉替换后重复的条目。 */
+/** 将歌单中的某个曲目 id 替换为另一个，并去除替换后重复的条目。 */
 fun replacePlaylistTrackId(playlists: List<Playlist>, fromId: String, toId: String): List<Playlist> =
     playlists.map { playlist ->
         if (!playlist.contains(fromId)) {
@@ -198,19 +198,19 @@ fun replacePlaylistTrackId(playlists: List<Playlist>, fromId: String, toId: Stri
         }
     }
 
-/** 单个作者名对分享串里的作者做包含判断，合作者写法不同也能对上。 */
+/** 判断本机作者名与分享文件中的作者名是否存在包含关系，兼容合作者写法差异。 */
 private fun nameMatchesShare(localName: String, remoteArtist: String): Boolean {
     val local = normalizeShareText(localName)
     if (local.isEmpty()) return false
     return local.contains(remoteArtist) || remoteArtist.contains(local)
 }
 
-// 正则用顶层常量，避免每次匹配都重新编译
+// 正则使用顶层常量，避免重复编译
 // agents see: .agents/memories/codes/core-PlaylistShare.md#归一化正则
 private val SHARE_BRACKET = Regex("""[（(【\[].*?[)）】\]]""")
 private val SHARE_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
 
-/** 去掉括号内容、空白与标点并统一小写，抵消分享双方写法差异。 */
+/** 去除括号内容、空白与标点并转为小写，减少双方分享内容的写法差异。 */
 private fun normalizeShareText(text: String): String = SHARE_PUNCTUATION.replace(
     SHARE_BRACKET.replace(text.lowercase(), ""),
     "",

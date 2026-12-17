@@ -11,8 +11,8 @@ import kotlinx.serialization.Serializable
 /**
  * 网易云的歌手资料。
  *
- * 两步：先按名字搜索拿到歌手 id，再取详情补头像与简介。
- * 搜索接口顺带给了头像与作品数，详情接口挂了也能退回去用搜索结果，
+ * 分两步：先按名字搜索得到歌手 id，再取详情补全头像与简介。
+ * 搜索结果已包含头像与作品数，详情接口失败时可以回退到搜索结果，
  * 因此详情失败不算整体失败。
  */
 object ArtistProfiles {
@@ -76,12 +76,12 @@ object ArtistProfiles {
         val best = pickBest(matches, name)
         val netease = if (best == null) null else buildFromNetease(best)
 
-        // 网易云没有头像时改用 QQ 音乐的头像：QQ 只稳定提供头像，没有简介接口。
+        // 网易云没有头像时改用 QQ 音乐的头像；QQ 音乐只提供头像，没有简介接口。
         if (netease?.avatarUrl != null) return netease
         return qqArtist(name, netease) ?: netease
     }
 
-    /** 已有歌手 id 时直接取详情，跳过按名字搜索；详情失败再退回按名字搜。 */
+    /** 已有歌手 id 时直接取详情，跳过按名字搜索；详情失败时改为按名字搜索。 */
     suspend fun fetchById(artistId: Long, nameHint: String = ""): ArtistProfile? {
         val detail = runCatching { detail(artistId) }.getOrNull()
         if (detail != null) {
@@ -103,7 +103,7 @@ object ArtistProfiles {
         return fetch(nameHint)?.copy(artistId = artistId)
     }
 
-    /** 网易云搜索结果与详情合并成一个资料。 */
+    /** 网易云搜索结果与详情合并为一份资料。 */
     private suspend fun buildFromNetease(best: SearchArtist): ArtistProfile {
         val detail = runCatching { detail(best.id) }.getOrNull()
 
@@ -125,8 +125,8 @@ object ArtistProfiles {
     /**
      * QQ 音乐的歌手头像。
      *
-     * 歌手搜索接口已不返回结果，改为从歌曲搜索结果的歌手栏位里捞出 mid，
-     * 再用固定的头像地址拼出来；简介接口已经停供，因此只补头像。
+     * 歌手搜索接口已不返回结果，改为从歌曲搜索结果的歌手字段中提取 mid，
+     * 再拼接固定的头像地址；简介接口已停止提供，因此只补头像。
      */
     private suspend fun qqArtist(artistName: String, fallback: ArtistProfile?): ArtistProfile? {
         val body = runCatching {
@@ -154,7 +154,7 @@ object ArtistProfiles {
         )
     }
 
-    /** 接口偶尔套一层 JSONP 回调，剥掉再交给序列化。 */
+    /** 接口偶尔会在响应外包裹一层 JSONP 回调，需要先去掉再解析。 */
     private fun stripWrapper(body: String): String {
         val start = body.indexOf('{')
         val end = body.lastIndexOf('}')
@@ -185,7 +185,7 @@ object ArtistProfiles {
             .getOrNull()?.data?.artist
     }
 
-    /** 名字归一后相等优先，其次取第一条：搜索结果是按相关度排的。 */
+    /** 优先返回规范化后名字相等的候选，否则取第一条；搜索结果按相关度排序。 */
     private fun pickBest(candidates: List<SearchArtist>, artistName: String): SearchArtist? {
         if (candidates.isEmpty()) return null
 

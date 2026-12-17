@@ -13,12 +13,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
-// 歌词缓存七天过期，过期先重试再退回旧缓存
+// 缓存七天后过期，过期先重试再使用旧缓存
 // agents see: .agents/memories/codes/lyrics-LyricsRepository.md#七天缓存与过期回退
-/** 歌词缓存有效期：超过七天后重新匹配，匹配不到再退回旧缓存。 */
+/** 歌词缓存有效期；超过七天后重新匹配，仍匹配不到时使用旧缓存。 */
 const val LYRIC_CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
 
-/** 歌词缓存条目：记住用了哪个候选与写入时间，便于界面显示来源并支持换源。 */
+/** 歌词缓存条目，记录使用的候选与写入时间，供界面显示来源并切换歌词源。 */
 @Serializable
 data class CachedLyric(
     val candidate: LyricCandidate? = null,
@@ -26,15 +26,15 @@ data class CachedLyric(
     val savedAtMs: Long = 0L,
 )
 
-/** 缓存写入时间是否仍在有效期内；未记录写入时间的旧缓存视作已过期。 */
+/** 缓存写入时间是否仍在有效期内；未记录写入时间视为已过期。 */
 internal fun isLyricCacheFresh(savedAtMs: Long, nowMs: Long): Boolean =
     savedAtMs > 0L && nowMs - savedAtMs <= LYRIC_CACHE_TTL_MS
 
 /**
- * 歌词取用流程。
+ * 歌词获取流程。
  *
- * 顺序固定：本地缓存 → 按曲目推导的检索词逐家搜索 → 站内字幕作为最后来源。
- * 每份歌词都会校验时长是否与音轨相差过大，差太多宁可不用，避免整段错位。
+ * 顺序固定：本地缓存 → 按曲目推导的检索词依次搜索各歌词源 → 站内字幕作为最后来源。
+ * 每份歌词都会校验结束时间与音轨时长的差异，差异过大时不采用，避免整段歌词错位。
  */
 class LyricsRepository(
     private val providers: List<LyricProvider> = AllLyricProviders,
@@ -42,11 +42,11 @@ class LyricsRepository(
 
     suspend fun autoMatch(track: Track, subtitleUrl: String?): Result<LyricDocument> =
         withContext(Dispatchers.Default) { autoMatchBlocking(track, subtitleUrl) }
-    // 读缓存与解析 JSON 不在主线程做，点击曲目展开播放页时不会被一次同步读盘卡住
+    // 读取缓存与解析 JSON 放在后台线程，避免展开播放页时同步读盘阻塞主线程
     // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
 
     /**
-     * 获取歌词的主要流程：磁盘读缓存、JSON 解析与网络请求都在后台线程完成，
+     * 获取歌词的主要流程；读取磁盘缓存、解析 JSON 与网络请求都在后台线程完成，
      * 主线程只接收结果并更新界面状态。
      */
     private suspend fun autoMatchBlocking(track: Track, subtitleUrl: String?): Result<LyricDocument> {
@@ -81,14 +81,14 @@ class LyricsRepository(
             return Result.success(subtitle)
         }
 
-        // 网络取不到新词时退回已过期的旧缓存，总比没有歌词可用。
+        // 网络获取不到新歌词时使用已过期的旧缓存，避免无歌词可用。
         if (previous != null) return Result.success(previous.document)
 
         val reason = errors.firstOrNull() ?: "没有找到时间轴匹配的歌词"
         return Result.failure(IllegalStateException(reason))
     }
 
-    /** 取仍在有效期内的歌词缓存；过期缓存由 [autoMatch] 内部退回使用。 */
+    /** 返回仍在有效期内的歌词缓存；过期缓存由 [autoMatch] 在匹配失败时使用。 */
     suspend fun cached(track: Track): CachedLyric? = withContext(Dispatchers.Default) {
         val record = readCache(track) ?: return@withContext null
         record.takeIf { isLyricCacheFresh(it.savedAtMs, nowMs()) }
@@ -102,10 +102,10 @@ class LyricsRepository(
     private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
     /**
-     * 同时搜两家歌词源。
+     * 同时搜索两个歌词源并合并候选。
      *
-     * [markWordSync] 为 true 时并发探测每条候选是否有逐字歌词（网易云查 yrc），
-     * 供手动筛选面板打标记；元数据匹配只取标题与歌手，不必多花这组请求。
+     * [markWordSync] 为 true 时并发检查每条候选是否有逐字歌词（网易云查询 yrc），
+     * 供手动筛选面板显示标记；仅按元数据匹配时不需要这组请求。
      */
     suspend fun search(term: String, markWordSync: Boolean = false): List<LyricCandidate> =
         withContext(Dispatchers.Default) { searchBlocking(term, markWordSync) }
@@ -131,7 +131,7 @@ class LyricsRepository(
         }
     }
 
-    /** 取候选的封面：QQ 在搜索结果里就有，网易云要再查一次详情。 */
+    /** 返回候选的封面地址；QQ 搜索结果已包含封面，网易云需要额外查询详情。 */
     suspend fun coverFor(candidate: LyricCandidate): String? = withContext(Dispatchers.Default) {
         val url = when (candidate.provider) {
             NeteaseProvider.id -> candidate.coverUrl.ifBlank { NeteaseProvider.coverFor(candidate.id) }
@@ -155,7 +155,7 @@ class LyricsRepository(
         return Result.success(document)
     }
 
-    /** 换源时清除旧缓存，避免下次启动又读到旧歌词。 */
+    /** 换源时清除旧缓存，避免下次启动读到旧歌词。 */
     fun invalidate(track: Track) {
         LocalFiles.remove(cacheName(track.id))
     }
@@ -197,7 +197,7 @@ class LyricsRepository(
     private fun normalize(text: String): String =
         text.lowercase().replace(Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’()（）\[\]【】]"""), "")
 
-    /** 结束时间与音轨时长相差超过两成时，视为词曲不匹配。 */
+    /** 歌词行数少于 4，或结束时间与音轨时长相差超过 20 秒与时长的两成中的较大值时，视为不匹配。 */
     private fun isUsable(document: LyricDocument, track: Track): Boolean {
         if (document.lines.size < 4) return false
         if (track.durationMs <= 0L) return true

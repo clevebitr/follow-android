@@ -4,14 +4,14 @@ import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
 import kotlinx.coroutines.flow.StateFlow
 
-/** 循环模式，对应 M3 里常见的三态循环按钮。 */
+/** 循环模式，对应 Material 3 中常见的三态循环按钮。 */
 enum class RepeatMode { Off, All, One }
 
 /**
  * 播放进度快照。
  *
- * 与 [PlaybackState] 分开发布：进度每秒变多次，状态只在事件发生时变，
- * 否则界面会为了一个进度数字整棵树重组。
+ * 与 [PlaybackState] 分开发布：进度每秒多次变化，状态只在事件发生时变化，
+ * 避免界面因进度数字频繁重组。
  */
 data class PlaybackProgress(
     val positionMs: Long = 0L,
@@ -21,8 +21,8 @@ data class PlaybackProgress(
 /**
  * 播放状态快照。
  *
- * 界面只读这份快照，不直接接触播放器实例；后台服务重启后状态仍然连续。
- * 不包含实时进度，进度走 [PlayerController.progress]。
+ * 界面只读这份快照，不直接访问播放器实例；后台服务重启后状态仍保持连续。
+ * 不包含实时进度，进度由 [PlayerController.progress] 提供。
  */
 data class PlaybackState(
     val trackId: String? = null,
@@ -31,10 +31,10 @@ data class PlaybackState(
     val coverUrl: String? = null,
     val isPlaying: Boolean = false,
     /**
-     * 播放器是否处在「应当播放」状态。
+     * 播放器是否处于应当播放的状态。
      *
-     * 暂停时为 false，缓冲期间仍为 true。两者一起用才能区分「用户按了暂停」与「还在缓冲」，
-     * 而用户主动暂停是唯一值得记录续播位置的时机。
+     * 暂停时为 false，缓冲期间仍为 true。结合 [isBuffering] 可以区分用户暂停与正在缓冲，
+     * 用户主动暂停是记录续播位置的时机。
      */
     val playWhenReady: Boolean = false,
     val isBuffering: Boolean = false,
@@ -51,24 +51,24 @@ data class PlaybackState(
 /**
  * 播放控制的统一入口。
  *
- * 平台实现各自持有真正的播放器（Android 侧是 MediaSessionService 里的 ExoPlayer），
- * 共享层只通过这个接口下发指令、订阅状态。
+ * 各平台实现持有实际的播放器（Android 侧是 MediaSessionService 中的 ExoPlayer），
+ * 共享层只通过此接口下发指令并订阅状态。
  */
 interface PlayerController {
     val state: StateFlow<PlaybackState>
 
-    /** 实时进度，独立于状态流发布，由界面按需深读。 */
+    /** 实时进度，与状态流分开更新，供界面按需读取。 */
     val progress: StateFlow<PlaybackProgress>
 
     fun playQueue(tracks: List<PlayableTrack>, startIndex: Int, startPositionMs: Long = 0L)
 
-    /** 在队尾追加，用于后台补解析下一首。 */
+    /** 在队尾追加曲目，用于后台解析完成后补充下一首。 */
     fun appendQueue(tracks: List<PlayableTrack>)
 
-    /** 清除当前曲目之后的媒体项；队列被编辑后由状态中枢重新补排。 */
+    /** 清除当前曲目之后的媒体项；队列被编辑后重新补充后续曲目。 */
     fun clearUpcoming()
 
-    /** 把曲目元数据推回播放器，通知栏与锁屏才会跟着刷新。 */
+    /** 把曲目元数据写回播放器，使通知栏与锁屏同步刷新。 */
     fun updateMetadata(track: Track)
 
     fun togglePlayPause()

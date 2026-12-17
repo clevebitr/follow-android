@@ -80,12 +80,12 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
- * 歌单页：自建歌单列表。
+ * 歌单页，展示自建歌单列表。
  *
- * 它是曲库分区里的一页，与曲目页通过顶部分类徽章和左右滑动切换，
- * 因此不再自带顶栏；新建与导入导出入口由曲库页的顶栏给出。
- * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护；
- * 分享导入的歌单先以「预处理」形式存在，获取元数据后才转为普通歌单。
+ * 该页是曲库分区中的一页，与曲目页通过顶部分类徽章和左右滑动切换，
+ * 因此不自带顶栏；新建与导入导出入口位于曲库页顶栏。
+ * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护。
+ * 分享导入的歌单先以 `pendingMetadata` 状态存在，获取元数据后才转为普通歌单。
  */
 @Composable
 fun PlaylistsPage(
@@ -94,7 +94,7 @@ fun PlaylistsPage(
 ) {
     val playlists = state.playlists()
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
-    // 封面与预览行提前算好，避免在列表项里反复线性查找曲目。
+    // 预先计算封面与预览文字，避免在每个列表项中重复线性查找曲目。
     val covers = remember(playlists, tracksById) {
         playlists.associate { playlist -> playlist.id to playlistCoverOf(playlist, tracksById) }
     }
@@ -142,7 +142,7 @@ fun PlaylistsPage(
     }
 }
 
-/** 歌单页顶栏的更多菜单：导入与导出分享文件。 */
+/** 歌单页顶栏的更多菜单，提供导入与导出分享文件操作。 */
 @Composable
 fun PlaylistsMoreMenu(
     hasPlaylists: Boolean,
@@ -309,10 +309,10 @@ private fun EmptyPlaylists(
 }
 
 /**
- * 导出选择面板：勾选要分享的歌单后合成一份 JSON。
+ * 导出选择面板，勾选要分享的歌单后合成一份 JSON 文件。
  *
- * 分享文件里只有歌单名、简介与每首歌的标题、作者、专辑，界面在此明示，
- * 避免用户误以为会带音频或收听统计。
+ * 导出文件只包含歌单名、简介及每首歌的标题、作者、专辑；
+ * 界面在此说明这一点，避免用户误以为会包含音频或收听统计。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -421,11 +421,11 @@ fun PlaylistExportSheet(state: FollowAppState) {
 }
 
 /**
- * 歌单详情：头部是封面与信息区，下面是曲目列表。
+ * 歌单详情页，顶部为封面与信息区，下方为曲目列表。
  *
- * 封面默认取歌单里第一首带封面的曲目，点封面可从歌单内曲目的封面里另选一张；
- * 没有音频源的占位曲目（分享导入留下的空站位）只显示标题、作者与专辑，
- * 点开走通用操作面板提示自行准备音频，不在应用内提供来源。
+ * 封面默认取歌单中第一首带封面的曲目，点击封面可从歌单内曲目的封面中另选一张。
+ * 没有音频源的占位曲目（分享导入遗留）只显示标题、作者与专辑，
+ * 点击后打开通用操作面板，提示用户自行准备音频；应用内不提供音频来源。
  */
 @Composable
 fun PlaylistDetailScreen(
@@ -461,7 +461,7 @@ fun PlaylistDetailScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶栏只放返回与更多：返回箭头显式跟主题，避免落在默认的纯黑上。
+        // 顶栏只放返回与更多按钮；返回箭头显式使用主题色，避免显示为默认的纯黑色。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -617,7 +617,7 @@ fun PlaylistDetailScreen(
     }
 }
 
-/** 歌单详情头部：封面、名称、简介、指标与操作按钮。 */
+/** 歌单详情头部，展示封面、名称、简介、指标与操作按钮。 */
 @Composable
 private fun PlaylistHeader(
     playlist: Playlist,
@@ -750,7 +750,7 @@ private fun PlaylistHeader(
     }
 }
 
-/** 封面选择面板：从歌单内已有曲目的封面里挑一张，或改回自动。 */
+/** 封面选择面板，从歌单内已有曲目的封面中选择一张，或改回自动选择。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaylistCoverSheet(
@@ -877,7 +877,7 @@ private fun CoverOptionRow(
     }
 }
 
-/** 歌单详情里的一行，与曲库行同形但不带菜单。 */
+/** 歌单详情中的曲目行，布局与曲库曲目行相同，但不带菜单。 */
 @Composable
 private fun PlaylistTrackRow(
     track: Track,
@@ -928,7 +928,7 @@ private fun PlaylistTrackRow(
     }
 }
 
-/** 占位曲目的一行：只显示标题、作者与专辑，并按歌单阶段提示下一步做什么。 */
+/** 占位曲目行，只显示标题、作者与专辑，并按歌单状态提示下一步操作。 */
 @Composable
 private fun PlaceholderTrackRow(
     track: Track,
@@ -947,7 +947,7 @@ private fun PlaceholderTrackRow(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 占位用空封面位，与正式行保持同样的左边界。
+            // 占位行使用空封面，以与正式曲目行保持相同的左边界。
             CoverArt(
                 url = null,
                 modifier = Modifier.size(52.dp),
@@ -990,7 +990,7 @@ private fun PlaceholderTrackRow(
     }
 }
 
-/** 新建 / 编辑歌单对话框；编辑既有歌单时一并改简介。 */
+/** 新建或编辑歌单的对话框，编辑既有歌单时可以同时修改简介。 */
 @Composable
 fun PlaylistNameDialog(
     dialog: PlaylistDialogState,

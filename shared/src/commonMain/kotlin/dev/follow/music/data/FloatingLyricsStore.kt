@@ -7,7 +7,7 @@ import dev.follow.music.net.FollowJson
 /**
  * 悬浮歌词设置的持久化。
  *
- * 单独存一个文件：浮层服务与设置页都读它，换曲、改样式都不该惊动曲库保存到文件。
+ * 单独保存为一个文件：浮层服务与设置页都读取它，修改样式时不需要触发曲库保存。
  */
 private const val FLOATING_LYRICS_FILE = "floating-lyrics.json"
 
@@ -17,7 +17,7 @@ object FloatingLyricsStore {
         val text = LocalFiles.read(FLOATING_LYRICS_FILE) ?: return FloatingLyricsSettings()
         val settings = runCatching { FollowJson.decodeFromString<FloatingLyricsSettings>(text) }
             .getOrDefault(FloatingLyricsSettings())
-        // 老版本写过系统字体没有的 600 档字重：读盘时收拢到真实存在的档位。
+        // 旧数据可能包含系统字体不支持的 600 等字重，读取时归到最近的可用档位。
         val weight = FloatingLyricsStyleSpec.normalizedWeight(settings.style.fontWeight)
         return if (weight == settings.style.fontWeight) {
             settings

@@ -43,7 +43,7 @@ internal fun lyricBackingStyle(style: LyricStyle) = TextStyle(
     textAlign = TextAlign.End,
 )
 
-/** 右对齐行必须把布宽约束死，否则文本布局宽度只包内容，TextAlign.End 看不出效果。 */
+/** 右对齐行需要同时固定 minWidth 与 maxWidth，否则文本框只包住内容，TextAlign.End 不生效。 */
 internal fun lyricLineConstraints(widthPx: Int, alignRight: Boolean): Constraints {
     val width = widthPx.coerceAtLeast(1)
     return if (alignRight) {
@@ -54,10 +54,11 @@ internal fun lyricLineConstraints(widthPx: Int, alignRight: Boolean): Constraint
 }
 
 /**
- * 单行歌词测量器：完整歌词布局与胶囊预览都通过它测量当前行，
- * 保证折行宽度、字重回退、标签与副行间距只有一套规则。
+ * 单行歌词测量器，供完整歌词布局与胶囊预览共用。
+ *
+ * 两处都通过它测量当前行，保证折行宽度、字重回退与标签间距只有一套规则。
  */
-// 视口与胶囊预览共用单行排版规则，禁止按缩放字号重排
+// 不得按缩放后的字号重新测量
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
 internal class LyricRowMeasurer(
     private val measurer: TextMeasurer,
@@ -178,10 +179,9 @@ internal class LyricRowMeasurer(
 /**
  * 歌词的静态排版结果。
  *
- * 和声/对唱副行不单独成行：它们排在主行下方，副行展开时才占高度；
- * 前奏与间奏的圆点行同样静态不占高度，成为当前行时才由绘制层动画开辟空间。
- * 宽度与歌词内容不变时只测量一次；滚动、缩放、透明度都由绘制阶段处理，
- * 因此播放过程中不会触发重新排版。
+ * 和声与对唱副行排在主行下方，圆点行与副行在静态布局中不占高度，
+ * 只在成为当前行时由绘制层动画展开。宽度与歌词内容不变时只测量一次，
+ * 滚动、缩放与透明度都在绘制阶段处理，播放过程中不会触发重新排版。
  */
 class LyricLayout private constructor(
     val lines: List<LyricLine>,
@@ -193,10 +193,10 @@ class LyricLayout private constructor(
 ) {
 
     /**
-     * 一行显示内容：主歌词行（可带一条和声副行或圆点行）。
+     * 一行显示内容：主歌词行，可附带一条和声副行或一个圆点行。
      *
-     * 圆点行没有文字排版，[lineIndex] 为 -1；[gap] 非空即圆点行。
-     * [backingLayout] 非空表示主行下方挂着一条和声/对唱副行。
+     * 圆点行没有文字排版，[lineIndex] 为 -1，可通过 [isGap] 判断。
+     * [backingLayout] 非空表示主行下方带有和声或对唱副行。
      */
     class RowSpec(
         val lineIndex: Int,
@@ -206,7 +206,7 @@ class LyricLayout private constructor(
         /** 副行在原歌词列表里的下标；没有时为 -1。 */
         val backingLineIndex: Int,
         val backingLayout: TextLayoutResult?,
-        /** 副行左边界：按缩进比例右对齐排版，右侧贴齐主行行尾。 */
+        /** 副行左边界，按缩进比例计算；副行在剩余宽度内右对齐。 */
         val backingLeftPx: Float,
         /** 副行展开时额外占用的高度：主副行间距加副行高度。 */
         val backingOpenHeightPx: Float,
@@ -216,9 +216,9 @@ class LyricLayout private constructor(
         val speakerLayout: TextLayoutResult?,
         /** 主行文字相对行顶的纵偏移：有歌手标签时为标签高度加间距。 */
         val textTopPx: Float,
-        /** 对唱右声部行：主行与译文右对齐，小标签也靠右。 */
+        /** 对唱右声部行：主行与译文右对齐，歌手标签也靠右。 */
         val alignRight: Boolean,
-        /** 该行静态占用高度，含行后间距；圆点行静态不占位。 */
+        /** 该行静态占用高度，含行后间距；圆点行为 0。 */
         val heightPx: Float,
         /** 圆点行完全展开时开辟的高度；歌词行等于 [heightPx]。 */
         val openHeightPx: Float,
@@ -232,7 +232,7 @@ class LyricLayout private constructor(
         val hasBacking: Boolean get() = backingLayout != null
     }
 
-    /** 当前时间落在哪一行；圆点行在间隔内优先于前一行，早于首行时停在第一行。 */
+    /** 当前时间所在的行下标；间隙内返回圆点行，早于首行时返回 0。 */
     fun rowAtTime(timeMs: Long): Int {
         if (rows.isEmpty()) return 0
 
@@ -251,7 +251,7 @@ class LyricLayout private constructor(
         return result
     }
 
-    /** 画布纵坐标（已含滚动偏移）落在哪一行。 */
+    /** 画布纵坐标（含滚动偏移）所在的行下标，不在任何行内时返回 null。 */
     fun rowAtY(yPx: Float): Int? {
         if (rows.isEmpty()) return null
 
@@ -272,8 +272,8 @@ class LyricLayout private constructor(
     /**
      * 当前行的加粗变体。
      *
-     * 加粗后字形变宽，折行数可能与基线不同；一旦不同就放弃加粗，
-     * 以保证行高与位置不因高亮状态而跳动。圆点行没有文字，直接返回 null。
+     * 加粗后字形变宽，折行数可能与基线不同；不同时返回 null，
+     * 避免行高与位置随高亮状态变化。圆点行没有文字，同样返回 null。
      */
     fun activeVariant(
         measurer: TextMeasurer,
@@ -297,7 +297,7 @@ class LyricLayout private constructor(
         return bold.takeIf { it.lineCount == spec.lineCount }
     }
 
-    /** 让指定行停在视口内 [alignFraction] 位置所需的滚动量。 */
+    /** 让指定行的内容中心位于视口高度 [alignFraction] 比例处所需的滚动量。 */
     fun targetScrollPx(rowIndex: Int, viewportPx: Float, alignFraction: Float): Float {
         val row = rows.getOrNull(rowIndex) ?: return 0f
         val anchor = viewportPx * alignFraction
@@ -340,8 +340,8 @@ class LyricLayout private constructor(
             for ((entryIndex, entry) in entries.withIndex()) {
                 while (gapCursor < gaps.size && gaps[gapCursor].beforeLine == entryIndex) {
                     val gap = gaps[gapCursor]
-                    // 圆点行平时不占高度，否则没有间奏的歌也会在行间留出空档；
-                    // 展开高度交给绘制层在当前行落在间隔里时动画开辟。
+                    // 圆点行静态高度为 0，否则没有间奏的歌曲在行间也会出现空隙；
+                    // 展开高度由绘制层在该行成为当前行时动画补上。
                     rows += RowSpec(
                         lineIndex = -1,
                         gap = gap,
@@ -411,8 +411,8 @@ class LyricLayout private constructor(
 /**
  * 在后台线程完成整份歌词的排版。
  *
- * TextMeasurer 自带缓存并非线程安全，这里用独立的测量器在后台线程算出只读结果，
- * 主线程复用时不再触碰字体解析与逐行排版；首次使用内置可变字体的解包与解析也在后台完成。
+ * TextMeasurer 的缓存不是线程安全的，这里用独立的 TextMeasurer 在后台计算只读结果，
+ * 主线程复用时不再进行字体解析与逐行排版，首次使用字体的加载也在后台完成。
  */
 internal fun measureLyricLayoutOffMain(
     fontFamilyResolver: FontFamily.Resolver,
@@ -440,11 +440,11 @@ internal fun measureLyricLayoutOffMain(
 }
 
 /**
- * 按对唱声部分配右对齐歌手。
+ * 按对唱声部分配右对齐的歌手。
  *
- * 主唱永远居左：显式带「主唱」的角色名、没有前缀的行（隐式主唱）都算主唱；
- * 两者都没有时，第一位出现的歌手当主唱。其余歌手按首次出现顺序交替，
- * 第一位居右、第二位居左，依次类推——突然出现的「歌曲家：」不会占用主唱的左位。
+ * 主唱固定居左：角色名含「主唱」的行与没有歌手前缀的行都算主唱，
+ * 都没有时取第一位出现的歌手。其余歌手按首次出现顺序交替分配，
+ * 第一位居右、第二位居左，依次类推。
  */
 internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
     val leadKeys = mutableSetOf<String>()
@@ -474,10 +474,10 @@ internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
 }
 
 /**
- * 把歌词行按主行分组：紧跟主行的和声行排在主行下方，不单独成行。
+ * 把歌词行按主行分组，每组记录主行下标与其下方的和声行下标。
  *
- * 首行就是和声行时没有可挂的主行，按普通行处理；
- * 连续多条和声行只保留最后一条（与 AMLL 的分组行为一致）。
+ * 首行就是和声行时没有可归属的主行，按普通行处理。
+ * 连续多条和声行只保留最后一条，与 AMLL 的分组行为一致。
  */
 internal fun groupLyricEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
     val entries = mutableListOf<Pair<Int, Int>>()
@@ -494,9 +494,8 @@ internal fun groupLyricEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
 /**
  * 胶囊歌词预览的当前主行下标。
  *
- * 选行规则与歌词页的 RowSpec.rowAtTime 一致：和声行归到所挂主行，
- * 组内时间按主副行合并后的最早起点计算；首行之前停在第 0 行，
- * 与 currentLineIndex 的默认规则一致。
+ * 选行规则与 [LyricLayout.rowAtTime] 一致：和声行归入所属主行，组内时间取主副行中最早的起点；
+ * 早于首行时返回 0，列表为空时返回 -1。
  */
 internal fun currentLyricMainLineIndex(lines: List<LyricLine>, timeMs: Long): Int {
     if (lines.isEmpty()) return -1

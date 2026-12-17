@@ -28,8 +28,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 设计令牌的预览。
  *
- * 类型标度与配色各自一屏：改字号、字距或取色方案时先看这两张图，
- * 比在真实页面里逐屏比对更快发现层级失衡。
+ * 类型标度与配色、圆角各占一屏；修改字号、字距、颜色或圆角时先查看这两个预览，
+ * 便于检查层级与比例是否合适。
  */
 @Preview(name = "令牌 · 类型标度", widthDp = 400, heightDp = 900)
 @Composable

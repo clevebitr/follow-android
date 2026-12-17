@@ -27,9 +27,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Android 播放实现：界面侧只持有 MediaController，真正的 ExoPlayer 在后台服务里。
+ * Android 播放实现：界面侧只持有 MediaController，实际播放由后台服务中的 ExoPlayer 完成。
  *
- * 这样做的好处是播放不依赖界面存活，通知栏、锁屏与耳机按键共用同一个媒体会话。
+ * 这样播放不依赖界面存活，通知栏、锁屏与耳机按键共用同一个媒体会话。
  */
 actual fun createPlayerController(): PlayerController =
     AndroidPlayerController(AppContextHolder.context)
@@ -68,7 +68,7 @@ private class AndroidPlayerController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            // 换曲后旧的待确认跳转目标不再适用，否则会盖住新曲位置。
+            // 换曲后旧的待确认跳转目标不再适用，否则会覆盖新曲的位置。
             pendingSeekMs = null
         }
     }
@@ -89,7 +89,7 @@ private class AndroidPlayerController(
                     return@addListener
                 }
                 val mediaController = runCatching { future.get() }.getOrElse { error ->
-                    // 连不上后台服务时界面不会自己好起来，必须把原因写进状态里，并隔一会儿再试。
+                    // 连接后台服务失败时界面无法自行恢复，需要把原因写入状态并延迟重试。
                     mutableState.value = mutableState.value.copy(
                         error = "无法连接后台播放服务：${error.message ?: error::class.simpleName}",
                     )
@@ -113,7 +113,7 @@ private class AndroidPlayerController(
         )
     }
 
-    /** 连接失败后隔一小段时间重试，次数有上限，避免无限重连。 */
+    /** 连接失败后延迟重试，次数有上限，避免无限重连。 */
     private fun scheduleReconnect() {
         if (released || connectAttempt >= MAX_CONNECT_RETRIES) return
         connectAttempt += 1
@@ -168,14 +168,14 @@ private class AndroidPlayerController(
         publish()
     }
 
-    // 元数据是媒体项的一部分，改完标题后必须替换媒体项，通知栏才会跟着变。
+    // 元数据属于媒体项，修改标题后必须替换媒体项，通知栏才会更新。
     // agents see: .agents/memories/codes/player-AndroidPlayerController.md#元数据回写
     override fun updateMetadata(track: Track) {
         val mediaController = controller ?: return
         val index = currentIndexOf(mediaController, track.id) ?: return
         val existing = mediaController.getMediaItemAt(index)
 
-        // 只换元数据，不换音轨地址：媒体源可原地更新，播放不中断。
+        // 只替换元数据，不替换音轨地址：媒体源可原地更新，播放不中断。
         val updated = existing.buildUpon()
             .setMediaMetadata(track.toMediaMetadata())
             .build()
@@ -189,8 +189,8 @@ private class AndroidPlayerController(
 
     override fun togglePlayPause() {
         val mediaController = controller ?: return
-        // 用「是否应当播放」判断而不是 isPlaying：缓冲期间 isPlaying 也是 false，
-        // 拿它当依据会把暂停点成再播一次。播放结束后再按则从头重播。
+        // 用「是否应当播放」判断而不是 isPlaying：缓冲期间 isPlaying 也为 false，
+        // 依据它会把暂停操作变成重新播放。播放结束后再按则从头重播。
         val shouldPause = mediaController.playWhenReady &&
             mediaController.playbackState != Player.STATE_ENDED
         if (shouldPause) mediaController.pause() else mediaController.play()
@@ -206,7 +206,7 @@ private class AndroidPlayerController(
         controller?.seekToPreviousMediaItem()
     }
 
-    // 跳转后先乐观上报目标位置，屏蔽旧进度
+    // 跳转后先上报目标位置，屏蔽旧进度
     // agents see: .agents/memories/codes/player-AndroidPlayerController.md#跳转后的进度回写
     override fun seekTo(positionMs: Long) {
         val mediaController = controller ?: return
@@ -215,8 +215,8 @@ private class AndroidPlayerController(
             durationMs > 0L -> positionMs.coerceIn(0L, durationMs)
             else -> positionMs.coerceAtLeast(0L)
         }
-        // MediaController 的跳转是异步命令，立刻读 currentPosition 仍是旧值；
-        // 先乐观上报目标位置，并在播放器追上之前屏蔽旧位置，否则歌词会先闪回旧位置。
+        // MediaController 的跳转是异步命令，立即读取 currentPosition 仍是旧值；
+        // 因此先上报目标位置，并在播放器追上之前屏蔽旧位置，否则歌词会先显示旧位置。
         pendingSeekMs = target
         pendingSeekAtUptimeMs = SystemClock.uptimeMillis()
         mediaController.seekTo(target)
@@ -244,7 +244,7 @@ private class AndroidPlayerController(
     override fun stop() {
         val mediaController = controller ?: return
         pendingSeekMs = null
-        // 只 stop 不清队列的话，currentMediaItem 仍在，界面会继续显示上一首。
+        // 只调用 stop 而不清空队列时，currentMediaItem 仍然存在，界面会继续显示上一首。
         mediaController.stop()
         runCatching { mediaController.clearMediaItems() }
         publish()
@@ -292,7 +292,7 @@ private class AndroidPlayerController(
         )
     }
 
-    /** 播放器上报位置还没跟上跳转目标时，继续使用目标位置，最多等一个短超时。 */
+    /** 播放器上报位置尚未跟上跳转目标时，继续使用目标位置，最多等待一个短超时。 */
     private fun isSeekStillPending(targetMs: Long, reportedMs: Long): Boolean {
         if (abs(reportedMs - targetMs) <= SEEK_SETTLE_TOLERANCE_MS) return false
         return SystemClock.uptimeMillis() - pendingSeekAtUptimeMs <= SEEK_SETTLE_TIMEOUT_MS

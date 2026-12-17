@@ -13,11 +13,11 @@ import kotlinx.serialization.Serializable
 /**
  * 网易云排行榜。
  *
- * 走网页端的歌单详情接口：榜单在网易云内部就是一个歌单，因此用同一个接口取。
- * 返回结构在旧接口（`result`）与新接口（`playlist`）之间摇摆，两种都要认；
- * 艺人栏位也有 `ar` 与 `artists` 两种写法，同样按存在哪个取哪个。
+ * 使用网页端歌单详情接口：榜单在网易云内部表示为歌单，因此复用该接口获取。
+ * 返回结构可能是旧接口的 `result` 或新接口的 `playlist`，艺人字段也有 `ar` 与 `artists` 写法，
+ * 均按实际存在的字段读取。
  *
- * 榜单只用于浏览：条目里没有可播放的地址，点播放时必须落回本地曲库。
+ * 榜单仅用于浏览：条目没有可播放地址，播放时必须使用本地曲库。
  */
 object NeteaseCharts {
 
@@ -54,7 +54,7 @@ object NeteaseCharts {
         val picUrl: String = "",
     )
 
-    /** 抓取指定榜单，按接口返回顺序编名次。 */
+    /** 抓取指定榜单，按接口返回顺序生成名次。 */
     suspend fun fetch(chart: MusicChart, limit: Int = CHART_LIMIT): Result<List<ChartEntry>> = runCatching {
         val body = FollowHttp.get("https://music.163.com/api/playlist/detail") {
             header("Referer", REFERER)

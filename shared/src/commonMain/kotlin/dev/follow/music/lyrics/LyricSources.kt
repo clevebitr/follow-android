@@ -43,12 +43,12 @@ data class LyricCandidate(
 /**
  * 歌词源。
  *
- * 两家都是网页端私有接口，只用来读取用户本来就能看到的歌词文本，不涉及音频流。
- * 接口随时可能调整，因此每个源都独立失败、互不影响，取不到时由上层换源。
+ * 网易云与 QQ 音乐都只提供网页端私有接口，这里仅读取用户本来就能看到的歌词文本，
+ * 不涉及音频流。接口随时可能调整，因此各源独立失败、互不影响，取不到时由上层换源。
  */
-// QQ 搜索的两套字段名都要认
+// QQ 搜索需兼容两套字段名
 // agents see: .agents/memories/codes/lyrics-LyricSources.md#QQ 搜索的两套字段名
-// 两家歌词源须各自独立失败
+// 各歌词源须独立失败
 // agents see: .agents/memories/codes/lyrics-LyricSources.md#两家歌词源的实际差异
 interface LyricProvider {
     val id: String
@@ -58,11 +58,11 @@ interface LyricProvider {
 
     suspend fun fetch(candidate: LyricCandidate): LyricDocument?
 
-    /** 这条候选是否含逐字歌词；默认没有，只有支持逐字的源覆盖。 */
+    /** 判断候选是否含逐字歌词；默认返回 false，只有支持逐字的源会覆盖。 */
     suspend fun hasWordSync(candidate: LyricCandidate): Boolean = false
 }
 
-/** 网易云：优先取逐字歌词 yrc，退化为整行 LRC，并合并翻译。 */
+/** 网易云：优先使用逐字歌词 yrc，没有时退回整行 LRC，并合并翻译。 */
 object NeteaseProvider : LyricProvider {
     override val id: String = "netease"
     override val displayName: String = "网易云音乐"
@@ -140,12 +140,12 @@ object NeteaseProvider : LyricProvider {
         val album: Album? = null,
     )
 
-    // 网易云搜索封面走详情批量补，逐字标记探测 yrc
+    // 网易云封面由详情接口批量补齐
     // agents see: .agents/memories/codes/lyrics-LyricSources.md#搜索封面与逐字探测
     /**
-     * 搜索接口只给 picId，封面要再查一次详情接口。
+     * 按歌曲 id 批量查询封面地址。
      *
-     * 一次批量查回当前页全部歌曲的封面，避免每条候选各发一次请求。
+     * 搜索接口只返回 picId，封面需要再查一次详情接口；批量查询可避免每条候选各发一次请求。
      */
     private suspend fun fetchCovers(songIds: List<Long>): Map<String, String> {
         val valid = songIds.filter { it > 0L }
@@ -215,10 +215,10 @@ object NeteaseProvider : LyricProvider {
 }
 
 /**
- * QQ 音乐：优先取 QRC 逐字歌词，退化到整行 LRC，作为网易云缺词或时长不匹配时的备选。
+ * QQ 音乐：优先取 QRC 逐字歌词，没有时退回整行 LRC，作为网易云缺少歌词或时长不匹配时的备选。
  *
- * 搜索接口带 `new_json=1` 时字段名与老接口不同（`mid` / `name` / `album.*`），
- * 两种都要认，否则候选条目会带着空 id 与空标题进列表，获取歌词时一律变成「没有歌词」。
+ * 搜索接口带 `new_json=1` 时字段名与旧接口不同（`mid` / `name` / `album.*`），
+ * 两种字段都要读取，否则候选条目会带空 id 与空标题进入列表，获取歌词时一律返回没有歌词。
  */
 object QqMusicProvider : LyricProvider {
     override val id: String = "qq"
@@ -286,7 +286,7 @@ object QqMusicProvider : LyricProvider {
         return parseSearch(body)
     }
 
-    /** 拆出来便于离线测试：两种字段名、缺 id 或缺标题的条目都在这里处理掉。 */
+    /** 解析搜索响应：兼容两种字段名，并丢弃缺 id 或缺标题的条目。独立出来便于离线测试。 */
     internal fun parseSearch(body: String): List<LyricCandidate> {
         val root = runCatching { FollowJson.decodeFromString<SearchRoot>(stripWrapper(body)) }.getOrNull()
             ?: return emptyList()
@@ -294,7 +294,7 @@ object QqMusicProvider : LyricProvider {
         return root.data?.song?.list.orEmpty().mapNotNull { song ->
             val songMid = song.mid.ifBlank { song.songmid }
             val title = song.name.ifBlank { song.songname }
-            // 没有 mid 就没法获取歌词，没有歌名就没法参与匹配，直接丢弃。
+            // 缺少 mid 无法获取歌词，缺少歌名无法参与匹配，因此丢弃该条目。
             if (songMid.isBlank() || title.isBlank()) return@mapNotNull null
 
             val albumMid = song.album?.mid?.takeIf { it.isNotBlank() } ?: song.albummid
@@ -340,11 +340,13 @@ object QqMusicProvider : LyricProvider {
         return payload
     }
 
-    // QQ 逐字走 QRC 密文，占位密文与缓存规则见文档
+    // QQ 逐字歌词以 QRC 密文返回
     // agents see: .agents/memories/codes/lyrics-LyricSources.md#QQ 逐字与 QRC 解密
     /**
-     * 取 QRC 逐字歌词：接口给十六进制密文，解密解压后从 XML 属性里取出 LyricContent。
-     * 无逐字歌词的歌会返回占位密文或空内容，解不出来一律按没有处理，交由调用方退回整行 LRC。
+     * 获取 QRC 逐字歌词。
+     *
+     * 接口返回十六进制密文，解密解压后从 XML 属性中取出 LyricContent。
+     * 没有逐字歌词的歌曲会返回占位密文或空内容，解密失败时返回 null，由调用方退回整行 LRC。
      */
     private suspend fun requestQrcPayload(songMid: String): QrcPayload? {
         val payload = """
@@ -387,7 +389,7 @@ object QqMusicProvider : LyricProvider {
     override suspend fun fetch(candidate: LyricCandidate): LyricDocument? {
         if (candidate.id.isBlank()) return null
 
-        // 优先取逐字 QRC，再退回整行 LRC；整行接口顺带取翻译，QRC 命中时也用它补译文。
+        // 优先取逐字 QRC，取不到时再退回整行 LRC；整行接口同时返回翻译，QRC 可用时也用它补充译文。
         val qrc = loadQrcPayload(candidate.id)
         if (qrc != null) {
             val parsed = LrcParser.parse(qrc.content, "QQ 音乐 · 逐字")
@@ -460,14 +462,14 @@ object QqMusicProvider : LyricProvider {
         return lyric to decodeIfBase64(data.trans)
     }
 
-    /** 接口偶尔会套一层 JSONP 回调，把首尾的包裹剥掉再交给序列化。 */
+    /** 接口偶尔会包一层 JSONP 回调，先截取首尾大括号之间的内容再交给序列化。 */
     private fun stripWrapper(body: String): String {
         val start = body.indexOf('{')
         val end = body.lastIndexOf('}')
         return if (start >= 0 && end > start) body.substring(start, end + 1) else body
     }
 
-    /** 明文 LRC 以 `[` 开头；不是的话按 base64 再解一次，解不出来就原样返回。 */
+    /** 明文 LRC 以 `[` 开头；否则按 base64 解码一次，解码失败时原样返回。 */
     private fun decodeIfBase64(text: String): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("[")) return trimmed

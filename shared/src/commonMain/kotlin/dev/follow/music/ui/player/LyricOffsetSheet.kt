@@ -45,14 +45,13 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
-// 偏移面板提供粗调、细调与手填三种粒度，手填值同步回曲目
+// 偏移面板三档粒度，手填值同步回曲目
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#偏移面板的三档粒度
 /**
  * 歌词偏移面板。
  *
- * 三档粒度解决不同场景：粗调追赶整段错位，细调对齐换气口，手填直接指定毫秒。
- * 偏移量直接写进曲目并随曲库保存到文件，换曲、重启、重新获取歌词都会沿用，
- * 因此不设「保存」按钮：每按一次就生效，关掉面板即视为改好了。
+ * 提供粗调、细调与手填毫秒三种调整方式。偏移量直接写入曲目并随曲库保存，
+ * 换曲与重启后仍然有效，因此不设保存按钮，每次调整立即生效。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +65,7 @@ fun LyricOffsetSheet(state: FollowAppState) {
     var draft by remember(track.id) { mutableStateOf(track.lyricOffsetMs.toString()) }
     var inputError by remember(track.id) { mutableStateOf(false) }
 
-    // 按钮改动后把手填框同步到最新值，避免两处显示不一致。
+    // 按钮调整后同步手填框，避免输入框显示旧值。
     LaunchedEffect(track.lyricOffsetMs) {
         draft = track.lyricOffsetMs.toString()
         inputError = false
@@ -82,7 +81,7 @@ fun LyricOffsetSheet(state: FollowAppState) {
         state.setLyricOffset(track.id, parsed)
     }
 
-    // 面板本身仍铺到底，内容限宽居中
+    // 面板仍占满宽度，内容限制最大宽度并居中。
     val window = LocalWindowSize.current
 
     ModalBottomSheet(
@@ -226,13 +225,13 @@ fun LyricOffsetSheet(state: FollowAppState) {
     }
 }
 
-/** 一档步进：显示文案与毫秒增量。 */
+/** 单档步进按钮的数据：显示文案与毫秒增量。 */
 private data class OffsetStep(val label: String, val deltaMs: Long)
 
 /**
- * 一行步进按钮：左边是档位说明，右边四个等宽按钮。
+ * 一行步进按钮，左侧为档位说明，右侧为四个等宽按钮。
  *
- * 说明文字占固定宽度，四颗按钮平分剩余宽度，两行粗细调的按钮才能上下对齐。
+ * 说明文字使用固定宽度，按钮平分剩余宽度，使粗调行与细调行的按钮上下对齐。
  */
 @Composable
 private fun OffsetRow(
@@ -268,7 +267,7 @@ private fun OffsetRow(
     }
 }
 
-/** 偏移量只显示数字与符号，单位单独排版，避免小数位把数字挤小。 */
+/** 返回带符号的偏移数值，单位由调用方单独显示。 */
 private fun offsetValueText(offsetMs: Long): String = when {
     offsetMs > 0L -> "+$offsetMs"
     else -> offsetMs.toString()

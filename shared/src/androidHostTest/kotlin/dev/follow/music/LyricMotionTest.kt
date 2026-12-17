@@ -47,11 +47,11 @@ class LyricMotionTest {
         val tops = listOf(0f, 100f, 200f, 300f)
         val heights = listOf(100f, 100f, 100f, 100f)
 
-        // 第 0 行立即启动
+        // 第 0 行不累积延迟。
         assertEquals(0L, staggerDelayMs(0, 1, tops, heights, 0f, 0f))
-        // 第一行累加一个 0.05s 步长
+        // 第一行增加一个 0.05s 的步长。
         assertEquals(50L, staggerDelayMs(1, 1, tops, heights, 0f, 0f))
-        // 焦点行之后步长按 1/1.05 衰减
+        // 焦点行之后的步长按 1/1.05 逐步减小。
         val row2 = staggerDelayMs(2, 1, tops, heights, 0f, 0f)
         val row3 = staggerDelayMs(3, 1, tops, heights, 0f, 0f)
         assertEquals(100L, row2)
@@ -64,12 +64,12 @@ class LyricMotionTest {
         val tops = listOf(0f, 100f, 200f)
         val heights = listOf(100f, 100f, 100f)
 
-        // 滚动到 250px 时，前两行已经完全滚出视口上沿
+        // 滚动到 250px 时，前两行已完全移出视口顶部。
         assertEquals(0L, staggerDelayMs(2, 2, tops, heights, scrollTargetPx = 250f, topSpacerPx = 0f))
     }
 }
 
-/** 逐行位置弹簧：保留速度、延迟入队与收敛。 */
+/** 逐行位置弹簧，覆盖速度保留、延迟切换目标与收敛行为。 */
 class LyricSpringTest {
 
     private val spec = lyricScrollSpringSpec(isSeek = false, isInterlude = false, intervalMs = 200)

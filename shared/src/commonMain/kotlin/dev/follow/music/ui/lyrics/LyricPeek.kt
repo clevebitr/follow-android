@@ -50,22 +50,22 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** 歌词页退出时等比缩小的下限，胶囊预览也以这一比例与视口交接。 */
+/** 歌词页收起时缩小的最小比例，胶囊预览也以该比例与视口交接。 */
 internal const val LyricsMinScale = 0.55f
 
-/** 对唱歌手小标签左右留白。 */
+/** 对唱歌手标签的左右内边距。 */
 internal val LyricSpeakerChipPadding = 8.dp
 
-/** 当前行超出胶囊高度时的适配收缩时长；起点与视口 0.55 倍对齐。 */
+/** 当前行超出胶囊高度时缩小适配的动画时长；起始比例与视口 0.55 倍对齐。 */
 private const val PeekFitScaleMs = 220
 
-/** 胶囊预览当前行完整内容：与视口共用排版规则。 */
+/** 胶囊预览中当前行的完整内容，排版规则与视口一致。 */
 internal class LyricPeekRowContent(
     val mainIndex: Int,
     val startMs: Long,
     /** 基线字重布局，用于确认加粗不会改变折行数。 */
     val layout: TextLayoutResult,
-    /** 当前句点亮布局：加粗后折行数不变时用加粗，否则回退基线。 */
+    /** 点亮状态下的布局：加粗不改变折行数时用加粗，否则沿用基线布局。 */
     val displayLayout: TextLayoutResult,
     val translation: TextLayoutResult?,
     val speakerLayout: TextLayoutResult?,
@@ -77,17 +77,16 @@ internal class LyricPeekRowContent(
     val backingLeftPx: Float,
     /** 主句（含标签与译文）高度，不含副行。 */
     val contentHeightPx: Float,
-    /** 当前行完整块高度，含翻译/副行展开后的空间；不含行后间距。 */
+    /** 当前行完整块高度，包含译文与副行展开后的空间，不含行间距。 */
     val blockHeightPx: Float,
     val lineGapPx: Float,
     val widthPx: Int,
 )
 
 /**
- * 测量当前行完整内容。
+ * 按视口宽度与字号测量当前行的完整内容。
  *
- * 宽度与样式必须保持视口原始规则，不能再以缩放后的字号重排：
- * 折行位置、像素取整与字体度量任何一项不同都会在连续动画中露出跳变。
+ * 不能改用缩放后的字号重新排版，否则折行位置、像素取整与字体度量会与视口不同，动画交接时出现跳变。
  */
 internal fun measureLyricPeekRow(
     measurer: TextMeasurer,
@@ -130,7 +129,7 @@ internal fun measureLyricPeekRow(
     )
 }
 
-/** 胶囊单行换句的纵向行程：既要拉开相邻行，也要让旧行完全越过裁剪上沿。 */
+/** 胶囊内换句时的纵向移动距离，使相邻两行分开，并让旧行完全移出裁剪区域。 */
 internal fun lyricPeekSwitchDistance(
     availableHeightPx: Float,
     oldHeightPx: Float,
@@ -142,7 +141,7 @@ internal fun lyricPeekSwitchDistance(
     return maxOf(lineSpacing, exitSpacing).coerceAtLeast(0f)
 }
 
-/** 先按视口排版，再等比缩到胶囊可用区域内；横向与高度同时约束。 */
+/** 计算等比缩放比例，使按视口排版的内容同时满足胶囊的宽度与高度限制。 */
 internal fun lyricPeekFitScale(
     availableWidthPx: Float,
     availableHeightPx: Float,
@@ -176,8 +175,8 @@ private class PeekEntry(
 /**
  * 胶囊预览的纵向轨道。
  *
- * 每行保留自己的绝对轨道位置与弹簧；换句只改目标，保留旧行当前速度，
- * 与歌词页逐行位置弹簧的规则一致。弹簧到位后只留下当前行，避免静止时露出相邻句。
+ * 每行保留自己的轨道位置与弹簧，换句只修改目标位置并保留旧行当前速度，规则与歌词页一致。
+ * 弹簧到位后只保留当前行，避免静止时露出相邻句。
  */
 private class PeekTrack {
     val entries = mutableStateListOf<PeekEntry>()
@@ -216,13 +215,12 @@ private class PeekTrack {
         if (old.content.mainIndex == content.mainIndex) return old
         val forward = content.mainIndex > old.content.mainIndex
         val direction = if (forward) 1f else -1f
-        // 落地收缩仍在进行时旧行仍按当前较大的缩放绘制，行程要按它计算才能退干净。
+        // 落地后的缩小动画尚未结束时，旧行按当前较大的比例绘制，移动距离需按该比例计算才能完全移出。
         val oldScale = maxOf(old.fitScale, old.scale.value)
         val oldHeightScaled = old.content.blockHeightPx * oldScale
         val newHeightScaled = content.blockHeightPx * fitScale
         val gapScaled = old.content.lineGapPx * ((oldScale + fitScale) / 2f)
-        // 胶囊同时只显示当前行：旧行必须完全越过裁剪上/下沿，不能只按视口相邻行中心距移动，
-        // 否则旧句会停在胶囊上沿仍露出一截，等弹簧到位被裁掉时显得突然消失。
+        // 胶囊同时只显示当前行，旧行必须完全移出裁剪上沿或下沿；只按视口相邻行中心距移动会残留一截。
         val spacing = lyricPeekSwitchDistance(
             availableHeightPx = availableHeightPx,
             oldHeightPx = oldHeightScaled,
@@ -230,7 +228,7 @@ private class PeekTrack {
             gapPx = gapScaled,
         )
         val newBase = old.baseCenterY + direction * spacing
-        // 连续快速换句后，若目标行在此前轨道里还保留旧副本，先移除避免同一句出现两次。
+        // 连续快速换句时目标行可能已有旧副本，先移除，避免同一句出现两次。
         entries.removeAll { it !== old && it.content.mainIndex == content.mainIndex }
         val newEntry = PeekEntry(
             id = nextId++,
@@ -253,7 +251,7 @@ private class PeekTrack {
                 maxVelocity = maxVelocity,
             )
         }
-        // 早期换句遗留在裁剪范围之外的旧行不必继续参与弹簧推进。
+        // 已被移出裁剪范围的旧行不再参与弹簧计算。
         entries.removeAll { entry ->
             if (entry === old || entry === newEntry) {
                 false
@@ -339,16 +337,14 @@ internal fun DrawScope.drawLyricPeekRow(
     }
 }
 
-// 胶囊歌词预览复用视口排版与滚动弹簧，不启用视口蒙版
+// 胶囊歌词预览复用视口排版与滚动弹簧
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
 /**
- * 收起后直接叠在现有胶囊上的歌词展示：隐藏正常控件与元素，展示当前行完整内容，
- * 1 秒后随正常胶囊元素交叉淡入淡出。触摸由这层处理，点按或上滑立刻重开播放页。
+ * 收起后叠在迷你胶囊上的歌词预览，显示当前行的完整内容，1 秒后与胶囊的正常元素交叉淡变。
  *
- * 当前行先在视口原始宽度与字号下完成折行、对齐、加粗回退和标签/译文/副行排版，
- * 再整体等比缩放居中；横向始终以视口内容框为坐标，右对齐行不会被按文字宽度重新居中。
- * 换句不用整块滑入滑出，而在裁剪区域内用视口同款纵向位置弹簧滚动；
- * 换句目标中途更新时保留当前位置与速度，弹簧到位后只留下当前行。
+ * 触摸由该层处理，点按或上滑立即重新打开播放页。
+ * 内容按视口原始宽度与字号排版后整体等比缩放居中，横向以视口内容框为坐标。
+ * 换句时在裁剪区域内按纵向位置弹簧滚动，目标中途更新时保留当前位置与速度。
  */
 @Composable
 internal fun CapsuleLyricPeek(

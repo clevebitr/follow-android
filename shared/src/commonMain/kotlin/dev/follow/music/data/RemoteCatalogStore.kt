@@ -8,19 +8,19 @@ import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
-// 目录缓存按 id 保存到文件、七天过期
+// 目录缓存按 id 存文件，七天过期
 // agents see: .agents/memories/codes/data-RemoteCatalogStore.md#缓存布局与过期
 /**
- * 远端目录（歌手、专辑、歌曲列表）的磁盘缓存。
+ * 远端目录（歌手、专辑、歌曲列表）的本地文件缓存。
  *
- * 文件统一放在 `follow/remote/` 下，按网易云 id 命名；名字到 id 的解析结果单独
- * 放在 `artist-names/` 与 `album-names/`，键的归一化文本写在记录里，读出时校验，
- * 避免哈希碰撞拿到别人的条目。
- * 过期只代表「该刷新」，旧数据仍可用：界面上先展示旧数据，网络失败也不清空。
+ * 文件统一放在 `follow/remote/` 下，按网易云 id 命名。`artist-names/` 与
+ * `album-names/` 子目录保存按名字查找的结果，文件名取归一化文本的哈希值，
+ * 读出时校验归一化文本，避免哈希冲突时返回其他条目。
+ * 缓存过期只表示需要刷新，旧数据仍可展示，网络请求失败时也不清空。
  */
 object RemoteCatalogStore {
 
-    /** 目录缓存的有效期：七天内的数据直接使用，不发请求。 */
+    /** 目录缓存的有效期；有效期内直接使用缓存，不发起网络请求。 */
     const val TTL_MS = 7L * 24 * 60 * 60 * 1000
 
     @Serializable
@@ -49,7 +49,7 @@ object RemoteCatalogStore {
     @Serializable
     data class CachedNameId(val key: String, val id: Long, val fetchedAtMs: Long)
 
-    /** 当前时刻是否仍在有效期内；写入时间比现在还晚按有效处理，容忍系统调时。 */
+    /** 判断给定时间是否仍在有效期内；写入时间晚于当前时间也视为有效，以容忍系统时间调整。 */
     fun isFresh(fetchedAtMs: Long, nowMs: Long = now()): Boolean =
         fetchedAtMs > 0L && nowMs - fetchedAtMs <= TTL_MS
 
@@ -120,7 +120,7 @@ object RemoteCatalogStore {
         )
     }
 
-    /** 专辑名解析出的 id，键是「艺人 + 专辑名」的归一化文本。 */
+    /** 专辑名解析出的 id；键由艺人名与专辑名的归一化文本拼接而成。 */
     fun loadAlbumId(artistName: String, albumName: String): CachedNameId? {
         val key = albumKey(artistName, albumName)
         val record = read(CachedNameId.serializer(), "remote/album-names/${key.hashCode()}.json")

@@ -5,15 +5,15 @@ import dev.follow.music.core.LyricLine
 import dev.follow.music.core.LyricWord
 
 /**
- * 歌词解析。
+ * 歌词解析器，支持标准 LRC、增强 LRC、网易云 yrc 与 QQ 音乐 QRC 四种格式。
  *
- * 需要同时支持四种格式：
- *  - 标准 LRC：`[mm:ss.xx]`，可一行多时间戳，可带 `[offset:]`；
- *  - 增强 LRC：行内 `<mm:ss.xx>` 词级时间戳；
- *  - 网易云 yrc：`[行起始,行时长](词起始,词时长,0)文字…`，个别行是 JSON 格式的版权信息；
- *  - QQ 音乐 QRC：`[行起始,行时长]文字(词起始,词时长)…`。
+ * 各格式写法：
+ * - 标准 LRC：`[mm:ss.xx]`，一行可有多个时间戳，可带 `[offset:]`；
+ * - 增强 LRC：行内用 `<mm:ss.xx>` 标记词级时间戳；
+ * - 网易云 yrc：`[行起始,行时长](词起始,词时长,0)文字…`，个别行是 JSON 格式的版权信息；
+ * - QQ 音乐 QRC：`[行起始,行时长]文字(词起始,词时长)…`。
  *
- * 统一输出行级时间轴与可选的词级时间轴，供渲染层按演唱进度做逐字点亮。
+ * 解析结果统一为行级时间轴与可选的词级时间轴，供渲染层按演唱进度逐字高亮。
  */
 // yrc 词时间是绝对毫秒，不可当偏移
 // agents see: .agents/memories/codes/lyrics-LrcParser.md#LRC 与 yrc 的格式差异
@@ -49,7 +49,7 @@ object LrcParser {
         return LyricDocument(lines = lines, sourceLabel = sourceLabel)
     }
 
-    /** 解析翻译歌词：返回「起始时间 → 译文」的映射。 */
+    /** 解析翻译歌词，返回起始时间到译文的映射。 */
     fun parseTranslation(raw: String): Map<Long, String> {
         val result = LinkedHashMap<Long, String>()
         for (line in raw.replace("\r\n", "\n").lines()) {
@@ -66,7 +66,7 @@ object LrcParser {
         return result
     }
 
-    /** 把译文并入主歌词：起始时间相差不超过 800ms 视为同一行。 */
+    /** 把译文并入主歌词，起始时间相差不超过 800ms 时视为同一行。 */
     fun attachTranslation(lines: List<LyricLine>, translation: Map<Long, String>): List<LyricLine> {
         if (translation.isEmpty()) return lines
 
@@ -100,10 +100,7 @@ object LrcParser {
         return if (target - previous < candidate - target) previous else candidate
     }
 
-    /**
-     * QRC 与 yrc 的区分：QRC 的每个词是「文字(起始,时长)」，
-     * yrc 则是「(起始,时长,0)文字」，时间戳里多一个固定的 0。
-     */
+    /** 区分 QRC 与 yrc：QRC 的词写作「文字(起始,时长)」，yrc 写作「(起始,时长,0)文字」。 */
     private fun looksLikeQrc(text: String): Boolean = text.lineSequence().any { raw ->
         val matched = QRC_LINE.find(raw.trim()) ?: return@any false
         QRC_WORD.containsMatchIn(matched.groupValues[3])
@@ -129,7 +126,7 @@ object LrcParser {
                 words += LyricWord(text = wordText, startMs = wordStart, endMs = wordStart + wordDuration)
             }
             if (words.isEmpty()) {
-                // QRC 行没有词级时间戳时（如单独的「艺术家：」标记行）仍保留行文本。
+                // QRC 行没有词级时间戳时仍保留行文本，如单独的「艺术家：」标记行。
                 val plain = body.trim()
                 if (plain.isNotBlank()) {
                     lines += LyricLine(
@@ -162,8 +159,9 @@ object LrcParser {
     }
 
     /**
-     * yrc 与普通 LRC 的区分依据：出现带词级时间戳的行，且整份文本没有标准 `[mm:ss]` 时间轴。
-     * 网易云的 yrc 里夹着 JSON 格式的版权行，这些行不含时间轴，不参与判定。
+     * 区分 yrc 与普通 LRC：至少有一行带词级时间戳，且全文没有标准 `[mm:ss]` 时间轴。
+     *
+     * 网易云 yrc 中夹杂的 JSON 版权行不含时间轴，不参与判定。
      */
     private fun looksLikeYrc(text: String): Boolean {
         var yrcLines = 0
@@ -203,7 +201,7 @@ object LrcParser {
 
             val joined = words.joinToString(separator = "") { it.text }
             if (joined.isBlank()) {
-                // yrc 行没有词级时间戳时（如单独的「艺术家：」标记行）仍保留行文本。
+                // yrc 行没有词级时间戳时仍保留行文本，如单独的「艺术家：」标记行。
                 val plain = body.trim()
                 if (plain.isNotBlank() && !plain.startsWith("{")) {
                     lines += LyricLine(
@@ -239,7 +237,7 @@ object LrcParser {
         for (raw in text.lines()) {
             val matches = TIMESTAMP.findAll(raw).toList()
             if (matches.isEmpty()) {
-                // 没有时间轴的「艺术家：」标签行作用到下一句带时间轴的歌词。
+                // 没有时间轴的「艺术家：」标签行会作用到下一句带时间轴的歌词。
                 val marker = splitDuetPrefix(raw.trim())
                 if (marker != null && marker.content.isBlank()) {
                     pendingUntimedSpeaker = marker.name
@@ -260,7 +258,7 @@ object LrcParser {
             for (match in matches) {
                 val start = match.toMillis()
                 if (pending != null) {
-                    // 先插一行同时间戳的标记，交给 applyDuetSpeakers 删行并把标签落到下句。
+                    // 先插入一行同时间戳的标记，由 applyDuetSpeakers 删除该行并把歌手标签应用到下一句。
                     lines += LyricLine(startMs = start, endMs = start, text = "$pending：")
                     pending = null
                     pendingUntimedSpeaker = null
@@ -278,9 +276,7 @@ object LrcParser {
         return lines
     }
 
-    /**
-     * 增强 LRC 的行内时间戳只标出切分点，正文需要按时间戳数量重新切段。
-     */
+    /** 增强 LRC 的行内时间戳只标记切分点，正文需按时间戳数量重新分段。 */
     private fun splitWords(content: String, stamps: List<Long>): List<LyricWord> {
         val cuts = stamps.distinct().sorted()
         if (cuts.size < 2) return emptyList()
@@ -306,10 +302,9 @@ object LrcParser {
     }
 
     /**
-     * 整行被圆括号包裹时按和声/对唱副行处理。
+     * 判断整行是否被圆括号包裹，是则按和声副行处理。
      *
-     * 网易云 yrc 与 QQ QRC 都用这种写法标记背景人声；括号内为空时不当作副行，
-     * 避免把纯符号行误判。
+     * 网易云 yrc 与 QQ 音乐 QRC 用这种写法标记背景人声；括号内为空时不视为副行，避免误判纯符号行。
      */
     private fun isWrappedByParens(text: String): Boolean {
         val trimmed = text.trim()
@@ -323,7 +318,7 @@ object LrcParser {
         }
         if (last != matchingClose) return false
 
-        // 首字符必须一直配到末字符：像「(A) 间奏 (B)」这种首尾刚好是括号的行不能当成副行。
+        // 首字符的括号必须匹配到末字符，因此「(A) 间奏 (B)」这类首尾都是括号的行不会被当作副行。
         var depth = 0
         for ((index, char) in trimmed.withIndex()) {
             if (char == '(' || char == '（') {
@@ -342,10 +337,10 @@ object LrcParser {
     }
 
     /**
-     * 去掉词级词表首尾的两个括号字符，其余词与空白原样保留。
+     * 去掉词表首尾的两个括号字符，其余词与空白保持不变。
      *
-     * 与整行同时去括号：行文本由词表重新拼接，保证词文本与整行文本仍然一致，
-     * 逐字擦色的字符时间表才不会因为文本对不上而失效。
+     * 行文本由去括号后的词表重新拼接，保证词文本与整行文本一致，
+     * 逐字高亮使用的字符时间表才不会因文本不一致而失效。
      */
     private fun stripOuterParensFromWords(words: List<LyricWord>): List<LyricWord> {
         val result = mutableListOf<LyricWord>()
@@ -396,12 +391,12 @@ object LrcParser {
     )
 
     /**
-     * 解析行首「名字：」对唱歌手前缀，并从正文与词表中同步去掉。
+     * 解析行首「名字：」形式的对唱歌手前缀，并从正文与词表中同步去掉。
      *
-     * 只认 1~12 字的短名字/角色（中英文、数字、空格、斜杠与常见人名符号），
-     * 排除作词/作曲/编曲等制作信息；斜杠可写双人名如「A/B：」。
-     * 冒号后没有正文的单独标签行（如「艺术家：」换行后再写歌词）只更新当前歌手，
-     * 该行本身丢弃，小标签落到下一句主行上。
+     * 只识别 1~12 字的短名字或角色（中英文、数字、空格、斜杠与常见人名符号），
+     * 排除作词、作曲、编曲等制作信息，斜杠可写双人名如「A/B：」。
+     * 冒号后没有正文的标签行（如「艺术家：」单独一行）只更新当前歌手并丢弃该行，
+     * 标签会标到下一句主行上。
      */
     private fun applyDuetSpeakers(lines: List<LyricLine>): List<LyricLine> {
         var currentSpeaker: String? = null
@@ -444,7 +439,7 @@ object LrcParser {
 
     private val DUET_NAME_CHARS = Regex("""^[\p{L}\p{N}\p{M}·•・.\-_/／&＆\s]+$""")
 
-    /** 单字与短缩写要整词排除，避免误伤名字里带「曲」「词」的歌手。 */
+    /** 单字与短缩写只按整词排除，避免名字中含「词」「曲」等字的歌手被误判。 */
     private val CREDIT_EXACT = setOf(
         "词", "曲", "词曲", "词作者", "曲作者", "op", "sp", "p", "a&r", "http", "https",
     )
@@ -465,7 +460,7 @@ object LrcParser {
         if (isCreditName(rawName)) return null
         val rest = text.substring(colon + 1).trimStart()
         if (rest.startsWith("//")) return null
-        // 只有查找冒号与剩余文本：rest 为空时是单独标签行，dropChars 取整行长度。
+        // rest 为空时是单独标签行，此时 dropChars 取整行长度。
         return DuetPrefix(name = rawName, content = rest, dropChars = text.length - rest.length)
     }
 
@@ -475,7 +470,7 @@ object LrcParser {
         return CREDIT_KEYWORDS.any { keyword -> normalized.contains(keyword) }
     }
 
-    /** 从词表头部删掉指定字符数，余下词保留各自时间。 */
+    /** 从词表开头移除指定数量的字符，其余词保留各自时间。 */
     private fun dropLeadingChars(words: List<LyricWord>, count: Int): List<LyricWord> {
         if (count <= 0) return words
         var remaining = count
@@ -497,7 +492,7 @@ object LrcParser {
         return result
     }
 
-    /** 行结束时间取下一行起点；末行与零长度行补一个可读的驻留时长。 */
+    /** 行没有有效结束时间时取下一行起点；末行或下一行起点不晚于本行时补 4 秒时长。 */
     private fun List<LyricLine>.withTailDuration(): List<LyricLine> = mapIndexed { index, line ->
         val nextStart = getOrNull(index + 1)?.startMs ?: (line.startMs + TAIL_DURATION_MS)
         val end = when {

@@ -33,10 +33,10 @@ data class RecentPlay(
 )
 
 /**
- * 统计墙的一次性聚合结果。
+ * 统计页的一次性聚合结果。
  *
- * 只在曲库或播放记录变化时重算，界面不做二次遍历；
- * 时长一律取本地时区切日，跨时区旅行时按新时区重新划分。
+ * 仅在曲库或播放记录变化时重新计算，界面不做二次遍历；
+ * 时长按本地时区的日期划分，切换时区后按新时区重新划分。
  */
 data class ListeningStats(
     val trackCount: Int = 0,
@@ -51,7 +51,7 @@ data class ListeningStats(
     val recent: List<RecentPlay> = emptyList(),
     /** 截至今天连续有收听记录的天数。 */
     val streakDays: Int = 0,
-    /** 热力图：按周对齐的最近十二周，每列七天，周一在首位，未来日期补零。 */
+    /** 最近十二周的热力图，每列七天，周一在首位，未来日期补零。 */
     val heatmap: List<List<DailyListening>> = emptyList(),
     /** 热力图窗口内的单日峰值，用于决定色阶。 */
     val heatmapPeakMs: Long = 0L,
@@ -105,7 +105,7 @@ fun listeningStats(
         dailyTotals[dateStartMs(date, zone)] ?: 0L
     }
 
-    // 合作曲按每一位作者分别计入：整串「A/B/C」当一个人会让常听榜失真。
+    // 合作曲按每位作者分别统计，把整串「A/B/C」当作一个艺人会使常听榜结果失真。
     val topArtists = visibleTracks
         .flatMap { track ->
             val names = track.artists.ifEmpty { listOf("未知艺人") }
@@ -152,8 +152,8 @@ fun listeningStats(
 /**
  * 生成按周对齐的热力图。
  *
- * 最后一列是今天所在的自然周，周一位于首位；
- * 本周尚未到来的日期留零值，保证每列都是七天，格子不会错位。
+ * 最后一列是今天所在的自然周，每列以周一开头；
+ * 本周尚未到来的日期填零，使每列固定为七天。
  */
 private fun heatmapWeeks(
     today: LocalDate,
@@ -170,7 +170,7 @@ private fun heatmapWeeks(
     }
 }
 
-/** 连续天数：从今天往回数，遇到没有收听记录的日期即停。 */
+/** 计算连续收听天数：从今天向前回溯，遇到没有收听记录的日期即停止。 */
 private fun streakOf(history: List<PlayRecord>, today: LocalDate, zone: TimeZone): Int {
     if (history.isEmpty()) return 0
 
@@ -182,7 +182,7 @@ private fun streakOf(history: List<PlayRecord>, today: LocalDate, zone: TimeZone
     var streak = 0
     var cursor = today
     if (!days.contains(cursor)) {
-        // 今日尚无收听记录时从昨日起算，否则清晨会误判为中断。
+        // 今天还没有收听记录时从昨天开始计算，避免清晨被判定为中断。
         cursor = cursor.minusDays(1)
     }
     while (days.contains(cursor)) {

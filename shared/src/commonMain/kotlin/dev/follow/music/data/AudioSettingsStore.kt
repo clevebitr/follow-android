@@ -4,9 +4,9 @@ import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.net.FollowJson
 
 /**
- * 音频处理设置持久化。
+ * 音频处理设置的持久化。
  *
- * 独立于曲库与外观：调目标响度或淡入淡出时长只写这一个文件。
+ * 独立于曲库与外观设置：修改目标响度或淡入淡出时长只写入该文件。
  */
 private const val AUDIO_SETTINGS_FILE = "audio.json"
 

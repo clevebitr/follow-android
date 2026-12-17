@@ -13,17 +13,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** 解析失败时抛出，message 直接面向界面。 */
+/** 解析失败时抛出，message 会直接展示给用户。 */
 class ResolveException(message: String) : Exception(message)
 
 /**
  * 哔哩哔哩页面与音轨解析。
  *
- * 只做在线播放所需的三步：取视频元数据、取播放地址、取字幕列表。
- * 音频地址由接口临时签发并绑定 Referer，播放时必须在请求头里带上来源页。
- * 接口属于网页端私有实现，随时可能变更，解析失败不应影响应用其他部分。
+ * 只做在线播放所需的三步：取视频信息、取播放地址、取字幕列表。
+ * 音频地址由接口临时签发并与 Referer 绑定，播放时必须在请求头中携带来源页。
+ * 接口是网页端私有实现，可能随时变更，解析失败不应影响应用其他部分。
  */
-// 短链必须绕开 Ktor 的自动跟随才能拿到 Location
+// 短链需绕过 Ktor 自动跟随取得跳转地址
 // agents see: .agents/memories/codes/net-BilibiliApi.md#短链跳转与错误提示
 object BilibiliApi {
 
@@ -233,7 +233,7 @@ object BilibiliApi {
         is BilibiliLinks.VideoId.ByAid -> null
     }
 
-    /** 跟随短链跳转，把 b23.tv 还原成带 BV 号的页面链接。 */
+    /** 跟随短链跳转，把 b23.tv 短链还原为带 BV 号的页面链接。 */
     private suspend fun followShortLink(rawInput: String): String {
         val url = BilibiliLinks.findUrl(rawInput) ?: return rawInput
         if (!BilibiliLinks.isShortLink(url)) return rawInput
@@ -246,7 +246,7 @@ object BilibiliApi {
      * 解析不到视频号时的说明。
      *
      * 分享文案里常见的是动态、专栏或已失效的短链，它们本身就取不到音轨；
-     * 这里按输入形态给出可执行的提示，而不是笼统地说「找不到 BV 号」。
+     * 这里根据输入形态给出具体提示，而不是统一提示「找不到 BV 号」。
      */
     private fun noVideoMessage(rawInput: String): String {
         val url = BilibiliLinks.findUrl(rawInput)

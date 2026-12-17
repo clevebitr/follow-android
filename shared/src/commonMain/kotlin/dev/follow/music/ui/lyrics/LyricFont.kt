@@ -10,13 +10,13 @@ import followmusic.shared.generated.resources.noto_sans_sc_variable
 import org.jetbrains.compose.resources.Font
 
 /**
- * 歌词页自带的可变字族。
+ * 歌词页内置的可变字族。
  *
- * 系统字体在部分机型上对中文 Medium / Bold 的支持不一致，歌词页因此内置 Noto Sans SC 可变字体，
- * 按 wght 轴取档：只声明实际用到的 400 / 500 / 600 / 700，避免字体合成出不受控的假粗体。
- * 资源仅由歌词页使用，应用其余界面继续沿用系统字体。
+ * 部分机型对系统字体的中文 Medium / Bold 支持不一致，歌词页因此内置 Noto Sans SC 可变字体，
+ * 按 wght 轴设定字重：只声明实际用到的 400 / 500 / 600 / 700，避免出现合成粗体。
+ * 该资源仅由歌词页使用，其余界面继续使用系统字体。
  */
-// 歌词页字重由内置可变字体的 wght 轴控制，不再重复绘制仿粗体
+// 字重由内置可变字体 wght 轴控制
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
 @Composable
 internal fun rememberLyricFontFamily(): FontFamily {

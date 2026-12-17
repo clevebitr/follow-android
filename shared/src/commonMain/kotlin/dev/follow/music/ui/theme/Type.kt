@@ -7,10 +7,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * M3 Expressive 类型标度：display / headline / title / body / label 各三档，共 15 个基线样式。
+ * Material 3 Expressive 排版标度：display / headline / title / body / label 各三档，共 15 个基线样式。
  *
- * emphasized 变体只改字重与字距，字号与行高与基线完全一致（Material 2025-05 规范）。
- * Google Sans Flex 不对外开源，字族沿用系统 Roboto Flex；中文回落到系统 Noto Sans CJK。
+ * emphasized 变体只调整字重与字距，字号和行高与基线样式一致（Material 2025-05 规范）。
+ * Google Sans Flex 未开源，字族使用 [FontFamily.Default]，由系统提供；中文回落到系统的 Noto Sans CJK 字体。
  */
 val FollowFontFamily: FontFamily = FontFamily.Default
 
@@ -36,7 +36,7 @@ private fun style(
     fontWeight = weight,
 )
 
-/** 基线标度，供 MaterialTheme 的 Typography 使用。 */
+/** 基线排版样式，供 [FollowTypography] 提供给 MaterialTheme。 */
 object FollowTypeBaseline {
     val displayLarge = style(57, 64, TRACK_DISPLAY_LARGE, FontWeight.Normal)
     val displayMedium = style(45, 52, 0f, FontWeight.Normal)
@@ -60,8 +60,8 @@ object FollowTypeBaseline {
 }
 
 /**
- * emphasized 标度：display / headline / title-large / body 由 Regular 升到 Medium，
- * title-medium / title-small 与全部 label 由 Medium 升到 Bold。
+ * emphasized 排版样式：display、headline、title-large 与 body 的字重从 Regular 提高到 Medium，
+ * title-medium、title-small 与所有 label 的字重从 Medium 提高到 Bold。
  */
 object FollowTypeEmphasized {
     val displayLarge = style(57, 64, 0f, FontWeight.Medium)

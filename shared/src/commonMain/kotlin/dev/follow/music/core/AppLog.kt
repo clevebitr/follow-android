@@ -9,19 +9,19 @@ import kotlin.time.Clock
  * 轻量运行日志。
  *
  * 只记录导入、解析、获取歌词、播放这几条主链路的失败与关键节点，
- * 用于用户反馈问题后定位；超过上限时丢弃最早的四成，避免无限增长。
+ * 用于用户反馈问题后定位。日志超过上限时丢弃最早的约四成，防止文件无限增长。
  */
 object AppLog {
 
     private const val FILE = "logs/follow.log"
     private const val MAX_BYTES = 256 * 1024
 
-    /** 单条堆栈的上限：极端递归会把日志刷爆。 */
+    /** 单条堆栈的长度上限，防止异常递归写满日志文件。 */
     private const val MAX_STACK_CHARS = 8_000
 
     /**
-     * 当前日志文件的近似字节数，避免每写一行都把整份日志读回来判断长度。
-     * 首次写入时用文件长度初始化（老日志可能已经接近上限）。
+     * 日志文件的近似字节数，避免每次写入都读取整份文件判断长度。
+     * 首次写入时按文件实际长度初始化，已有日志可能接近上限。
      */
     private var approxBytes: Long = -1L
 
@@ -38,7 +38,7 @@ object AppLog {
         write("E", tag, detail)
     }
 
-    /** 完整堆栈：崩溃现场需要行号，只记类名与消息不够定位。 */
+    /** 写入完整堆栈；定位崩溃需要行号，只记录类名与消息不足以定位。 */
     fun stack(tag: String, message: String, throwable: Throwable) {
         write("E", tag, "$message\n${throwable.stackTraceToString().take(MAX_STACK_CHARS)}")
     }
@@ -64,7 +64,7 @@ object AppLog {
 
         val line = "$stamp $level/$tag: ${message.replace('\n', ' ')}\n"
         if (approxBytes < 0L) approxBytes = LocalFiles.byteSize(FILE)
-        // 只累加长度，超限才回读裁剪；每写一行都读整份日志会拖住主线程
+        // 累计长度判断超限，避免逐行读取日志
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         LocalFiles.append(FILE, line)
         approxBytes += line.encodeToByteArray().size
@@ -86,8 +86,8 @@ object AppLog {
         val newline = text.indexOf('\n', keepFrom)
         val kept = if (newline >= 0) text.substring(newline + 1) else text.substring(keepFrom)
         LocalFiles.write(FILE, kept)
-        // 裁剪以真实文件长度收尾：中文日志的字符数与字节数差三倍，
-        // 用字符数回填近似值会让下一次超限判断延迟很多。
+        // 按写入后的实际文件长度更新；中文日志的字节数约为字符数的三倍，
+        // 按字符数估算会延后下一次裁剪判断。
         approxBytes = LocalFiles.byteSize(FILE)
     }
 }

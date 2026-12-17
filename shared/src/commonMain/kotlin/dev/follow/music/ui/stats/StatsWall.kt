@@ -79,9 +79,9 @@ import kotlin.math.roundToInt
 /**
  * 统计组件墙。
  *
- * 取代原来的封面墙：一屏由若干张尺寸不一的卡片拼成，卡片只描述数据本身
+ * 由若干尺寸不同的卡片组成，卡片只展示统计数据本身
  * （今日收听、累计时长、近七日走势、常听艺人、常听曲目、最近播放），
- * 不承担浏览曲库的职责，因此不需要拖动与缩放。
+ * 不负责浏览曲库，因此不支持拖动与缩放。
  */
 @Composable
 fun StatsWall(
@@ -89,9 +89,9 @@ fun StatsWall(
     onPlay: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 统计在状态中枢里后台算好，这里只读快照，切页首帧不做聚合。
-    // 被播放页盖住或停在别的分区时不订阅 stats：每次开始播放都会刷新统计，
-    // 离屏的整面统计墙若跟着重组，会把播放页展开动画的渲染时间占用。
+    // 统计在状态中枢中后台计算，这里只读取快照，切换页面首帧不做聚合。
+    // 被播放页遮挡或停留在其他分区时不订阅 stats：每次开始播放都会刷新统计，
+    // 离屏的统计墙随之重组会占用播放页展开动画的渲染时间。
     // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
     val visible = LocalTabContentVisible.current
     val cachedStats = remember { arrayOfNulls<ListeningStats>(1) }
@@ -189,10 +189,10 @@ fun StatsWall(
     }
 }
 
-/** 离屏且尚未打开过统计页时用于占位的空快照，不读取状态中枢的实时统计。 */
+/** 离屏且尚未打开过统计页时的占位空快照，不读取状态中枢的实时统计。 */
 private val EmptyListeningStats = ListeningStats()
 
-/** 今日收听作为头牌卡片，附带连续天数。 */
+/** 今日收听主卡片，同时显示连续收听天数。 */
 @Composable
 private fun TodayHero(stats: ListeningStats) {
     val entrance = rememberEntrance()
@@ -237,7 +237,7 @@ private fun TodayHero(stats: ListeningStats) {
                     .height(6.dp)
                     .clip(CapsuleShape)
                     .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f))
-                    // 进度条只在绘制阶段读动画值，生长过程不触发测量与布局。
+                    // 进度条只在绘制阶段读取动画值，展开过程不触发测量与布局。
                     .drawBehind {
                         val width = size.width * stats.todayPeakRatio * entrance.value
                         if (width <= 0f) return@drawBehind
@@ -264,7 +264,7 @@ private fun TodayHero(stats: ListeningStats) {
     }
 }
 
-/** 小尺寸指标卡：一个数字加一行说明。 */
+/** 小尺寸指标卡，显示一个数值和说明文字。 */
 @Composable
 private fun MetricCard(
     icon: ImageVector,
@@ -309,7 +309,7 @@ private fun MetricCard(
     }
 }
 
-/** 近七日柱状图，柱高按窗口内峰值归一。 */
+/** 近七日柱状图，柱高按窗口内最大值归一化。 */
 @Composable
 private fun WeeklyCard(daily: List<DailyListening>) {
     val entrance = rememberEntrance()
@@ -613,8 +613,8 @@ private fun EmptyStats() {
 /**
  * 收听热力图：十二周 × 七天，格子按当日收听时长分五档着色。
  *
- * 色阶取绝对分钟数而不是相对峰值，否则刚用两天时满屏都是最亮格。
- * 网格用一次绘制完成，八十四格不产生八十四次布局。
+ * 分档使用绝对分钟数而非相对峰值，否则数据较少时大多数格子都会是最亮档。
+ * 网格一次绘制完成，八十四个格子不产生多次布局。
  */
 @Composable
 private fun HeatmapCard(heatmap: List<List<DailyListening>>) {
@@ -711,7 +711,7 @@ private fun HeatmapCard(heatmap: List<List<DailyListening>>) {
     }
 }
 
-/** 五档色阶：零值用容器色，其余逐档加深，最高档用主色。 */
+/** 五档色阶：零值使用容器色，其余逐档加深，最高档使用主色。 */
 @Composable
 private fun heatmapColors(): List<Color> {
     val primary = MaterialTheme.colorScheme.primary
@@ -724,7 +724,7 @@ private fun heatmapColors(): List<Color> {
     )
 }
 
-/** 按当日收听分钟数分档，十分钟以下都算最浅一档。 */
+/** 按当日收听分钟数分档；0 分钟为第 0 档，10 分钟以下为第 1 档。 */
 private fun heatLevel(listenedMs: Long): Int {
     val minutes = listenedMs / 60_000L
     return when {
@@ -736,7 +736,7 @@ private fun heatLevel(listenedMs: Long): Int {
     }
 }
 
-/** 入场时把条形与柱状图从零长到目标值；只在首次进入统计页时播放，来回切页不重放。 */
+/** 入场时将进度条和柱状图从零动画到目标值；仅在首次进入统计页时播放，切换页面不重放。 */
 @Composable
 private fun rememberEntrance(): State<Float> {
     var started by remember { mutableStateOf(entrancePlayed) }
@@ -754,7 +754,7 @@ private fun rememberEntrance(): State<Float> {
     )
 }
 
-/** 入场动效是否播放过；进程内只播一次，切页回来不再重放。 */
+/** 入场动效是否已播放；进程内只播放一次，切换页面后不重放。 */
 private var entrancePlayed = false
 
 private fun dayLabel(index: Int, lastIndex: Int): String = when (lastIndex - index) {
@@ -771,5 +771,5 @@ private fun averagePlays(stats: ListeningStats): String {
 
 private const val MAX_BAR_HEIGHT_DP = 84
 
-/** 热力图区高宽比：十二列七行加间隙后的近似值，留白由绘制时居中处理。 */
+/** 热力图区宽高比：十二列七行加间隙后的近似值，留白由绘制时居中处理。 */
 private const val HEATMAP_ASPECT_RATIO = 1.9f

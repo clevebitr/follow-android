@@ -99,7 +99,7 @@ import dev.follow.music.ui.state.SyncState
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** 设置页的帮助内容：原先散在页面上的说明都收在这里。 */
+/** 设置页的帮助内容，在顶栏问号面板中展示。 */
 private val SettingsHelp = HelpContent(
     title = "关于这些设置",
     paragraphs = listOf(
@@ -115,12 +115,10 @@ private val SettingsHelp = HelpContent(
 )
 
 /**
- * 设置页：外观、播放与数据、存储、同步、文件与日志。
+ * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、文件与日志等分组。
  *
- * 版面按「分组卡片 + 标准条目」组织：每组一张卡片，组内条目同构，
- * 条目之间用缩进分隔线切开，不再是一堆各自带背景的小卡片。
- * 解释性文字不占版面，统一收进顶栏问号按钮弹出的帮助面板；
- * 路径直接给出绝对地址并可一键复制，方便用文件管理器核对。
+ * 每组使用一张卡片，组内条目结构一致并用分隔线区分。
+ * 说明文字集中在顶栏问号按钮打开的帮助面板中；路径显示绝对地址并可复制。
  */
 @Composable
 fun SettingsScreen(
@@ -128,7 +126,7 @@ fun SettingsScreen(
     storage: StorageState,
     modifier: Modifier = Modifier,
 ) {
-    // 存储统计由根部在切到设置页时统一刷新（App 的 LaunchedEffect(state.screen)），这里不重复触发。
+    // 存储统计在切到设置页时由 `App` 统一刷新，这里不再重复触发。
 
     val clipboard = LocalClipboardManager.current
     var confirmClearLibrary by remember { mutableStateOf(false) }
@@ -160,7 +158,7 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // 顺序按「常用 → 破坏性 → 同步 → 诊断 → 说明」排。
+            // 分组顺序按常用设置、播放与数据、存储、同步、文件日志与说明排列。
             item {
                 AppearanceGroup(
                     appearance = state.appearance,
@@ -329,7 +327,7 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        // 日志要能拿出来：反馈问题时光靠肉眼看屏不方便。
+                        // 支持复制日志，便于反馈问题时提供内容。
                         clipboard.setText(AnnotatedString(state.readLog().ifBlank { "暂无日志" }))
                     },
                 ) { Text("复制") }
@@ -395,16 +393,15 @@ fun SettingsScreen(
 }
 
 /**
- * 悬浮歌词分组。
+ * 悬浮歌词设置分组。
  *
- * 开与不开只做一个开关；没有授权时先去系统授权页，
- * 回来再点一次开关即可生效。细节参数放在「样式与位置」里。
+ * 未获得悬浮窗权限时先打开系统授权页，授权后需要再次打开开关才会生效。
+ * 样式细节放在「样式与位置」条目中。
  */
 @Composable
 private fun FloatingLyricsGroup(state: FollowAppState) {
-    // 浮层上点的小锁、通知栏里的开关与解锁都会改写磁盘上的设置，这里必须重读。
-    // 分区页面常驻组合，`LaunchedEffect(Unit)` 只会在首次进页时跑一次，
-    // 因此键要用当前屏幕：回到设置页才算「重新进入」。
+    // 浮层上的小锁与通知栏开关都会改写磁盘上的设置，回到设置页时需重新读取。
+    // 分区页面常驻组合，`LaunchedEffect(Unit)` 只在首次进入时执行，因此以当前屏幕为键。
     LaunchedEffect(state.screen) {
         if (state.screen is Screen.Settings) state.refreshFloatingLyrics()
     }
@@ -412,7 +409,7 @@ private fun FloatingLyricsGroup(state: FollowAppState) {
     val enabled = state.floatingLyrics.enabled
     val granted = FloatingLyricsHost.overlayPermissionGranted()
 
-    // 开关与服务的状态不是同步的：点完开关后短暂轮询，把「没起来」的原因显示出来。
+    // 开关状态与服务运行状态不同步，切换后短暂轮询，以便显示启动失败的原因。
     var running by remember { mutableStateOf(FloatingLyricsHost.isRunning()) }
     var failure by remember { mutableStateOf(FloatingLyricsHost.lastError()) }
     LaunchedEffect(enabled) {
@@ -489,8 +486,8 @@ private fun FloatingLyricsGroup(state: FollowAppState) {
 /**
  * 音频处理分组。
  *
- * 响度均衡与交叉淡化各有一个开关和一条参数滑杆；
- * 滑杆拖动只改内存与运行时，松手才保存到文件，避免逐帧写文件。
+ * 音量均衡与歌曲交叉淡化各有一个开关和一条参数滑杆。
+ * 滑杆拖动只更新内存与运行时，松手后才保存到文件，避免逐帧写文件。
  */
 @Composable
 private fun AudioProcessingGroup(state: FollowAppState) {
@@ -563,7 +560,7 @@ private fun AudioProcessingGroup(state: FollowAppState) {
     }
 }
 
-/** 音频处理参数滑杆：左边标签、右边当前值，下面一条滑杆。 */
+/** 参数滑杆条目，上方显示标签与当前值，下方为滑杆。 */
 @Composable
 private fun AudioSliderRow(
     label: String,
@@ -601,7 +598,7 @@ private fun AudioSliderRow(
     }
 }
 
-/** 存储占用分组：四条数字 + 一行清理动作。 */
+/** 存储占用分组，列出各缓存占用与清理操作。 */
 @Composable
 private fun StorageGroup(
     storage: StorageState,
@@ -609,7 +606,7 @@ private fun StorageGroup(
     onClearImages: () -> Unit,
 ) {
     ListSection("存储占用") {
-        // 每行的分隔线跟着行自己画：这一组没有图标，线头对齐内边距而不是图标缩进。
+        // 本组条目没有图标，分隔线由每行绘制，使其起点与内边距对齐。
         storage.usages.forEach { usage ->
             UsageItem(usage = usage, divider = true)
         }
@@ -650,7 +647,7 @@ private fun UsageItem(usage: StorageUsage, divider: Boolean) {
     )
 }
 
-/** 路径条目：路径本身用等宽字体，右侧给一个复制入口。 */
+/** 路径条目，路径文本用等宽字体，右侧提供复制按钮。 */
 @Composable
 private fun PathItem(
     title: String,
@@ -687,8 +684,8 @@ private fun formatBytes(bytes: Long): String = when {
 /**
  * 外观分组。
  *
- * 明暗模式三选一；配色来源三选一，预制方案各占一条标准条目、色点放图标位；
- * 背景样式两档互斥；最后是控制面板星尘律动背景的开关与强度。
+ * 明暗模式与配色来源各自从三个选项中选一个，预制方案各占一条条目，色点放在图标位置；
+ * 背景样式二选一，最后是控制面板律动背景的开关与强度。
  */
 @Composable
 private fun AppearanceGroup(
@@ -792,7 +789,7 @@ private fun AppearanceGroup(
     }
 }
 
-/** 选中标记：单选组里统一的勾。 */
+/** 单选组使用的选中勾标记。 */
 @Composable
 private fun SelectedMark(selected: Boolean) {
     Icon(
@@ -807,7 +804,7 @@ private fun SelectedMark(selected: Boolean) {
     )
 }
 
-/** 预制方案的色点：占条目的图标位，尺寸与图标一致。 */
+/** 预制方案的颜色圆点，放在条目的图标位置。 */
 @Composable
 private fun PaletteDot(color: Color) {
     Box(
@@ -819,7 +816,7 @@ private fun PaletteDot(color: Color) {
     )
 }
 
-/** WebDAV 配置里可以就地编辑的字段。 */
+/** 可在设置页直接编辑的 WebDAV 配置字段。 */
 private enum class WebDavField(val title: String, val placeholder: String) {
     Server("服务器地址", "https://dav.example.com/dav"),
     User("用户名", "留空表示匿名访问"),
@@ -840,10 +837,9 @@ private enum class WebDavField(val title: String, val placeholder: String) {
 }
 
 /**
- * WebDAV 同步分组。
+ * WebDAV 同步分组，提供地址与凭据编辑、HTTP 开关、连接测试、上传与恢复。
  *
- * 只暴露六件事：改地址、改凭据、HTTP 开关、测连接、上传、恢复；
- * 上传与恢复各自单向、互不自动触发：上传只写远端，恢复只写本机。
+ * 上传与恢复互不自动触发：上传只写远端，恢复只写本机。
  */
 @Composable
 private fun WebDavGroup(

@@ -61,7 +61,7 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 import kotlinx.coroutines.launch
 
-/** 引导页的一页内容：静态图示 + 文案。 */
+/** 引导页每一页的内容：静态图示与文案。 */
 private class GuidePage(
     val eyebrow: String,
     val title: String,
@@ -72,10 +72,10 @@ private class GuidePage(
 /**
  * 新手引导页。
  *
- * 首次启动自动盖在主界面上方出现，设置页「关于」里可以随时重看。
+ * 首次启动时自动显示在主界面上方，设置页「关于」中可重新查看。
  * 四页分别介绍导入、播放页与歌词、胶囊与队列、悬浮歌词与设置；
- * 左右滑动或底部按钮翻页，右上角可跳过，最后一页「开始使用」与跳过都回到曲库。
- * 权限只做文字说明，不在引导里弹系统授权，避免首次打开就连续弹窗。
+ * 支持左右滑动或底部按钮翻页，右上角可跳过，最后一页的「开始使用」与跳过都返回曲库。
+ * 权限只做文字说明，不在引导中弹出系统授权，避免首次打开时连续弹窗。
  */
 @Composable
 fun OnboardingScreen(
@@ -97,13 +97,13 @@ fun OnboardingScreen(
         }
     }
 
-    // 根容器不能用 pointerInput 消费指针事件来挡穿透，会打断子按钮的点击判定
+    // 阻挡点击穿透时不能使用 pointerInput
     // agents see: .agents/memories/codes/ui-OnboardingScreen.md#遮罩与点击穿透
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            // 用无涟漪的 clickable 占据最上层：既拦住穿透到底层界面，又不影响子按钮与分页。
+            // 用无涟漪的 clickable 覆盖最上层，既能阻止点击穿透到底层界面，也不影响子按钮与分页。
             .clickable(
                 interactionSource = blockerInteraction,
                 indication = null,
@@ -220,7 +220,7 @@ fun OnboardingScreen(
     }
 }
 
-/** 顶部背景：主题色的两团柔和渐变，无硬边，仅在组合时绘制一次。 */
+/** 顶部背景：主题色的两处径向渐变，没有硬边，只在组合时绘制。 */
 @Composable
 private fun OnboardingBackdrop(modifier: Modifier = Modifier) {
     val primary = MaterialTheme.colorScheme.primary
@@ -323,7 +323,7 @@ private fun OnboardingPageContent(
     }
 }
 
-/** 四页内容的集中定义；图示均为轻量 Compose 形状，不引位图资源。 */
+/** 四页内容的定义；图示均由轻量 Compose 形状绘制，不引入位图资源。 */
 private fun onboardingPages(): List<GuidePage> = listOf(
     GuidePage(
         eyebrow = "第一步 · 导入",

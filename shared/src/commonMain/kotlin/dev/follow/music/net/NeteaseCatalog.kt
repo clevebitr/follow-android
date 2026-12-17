@@ -11,20 +11,20 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.Serializable
 
-// 歌手目录接口新旧字段都要认
+// 解析歌手目录需同时识别新旧字段
 // agents see: .agents/memories/codes/net-NeteaseCatalog.md#接口字段与专辑解析
 /**
  * 网易云的艺人目录：专辑列表、歌曲列表与专辑详情。
  *
  * 与榜单、歌词同属网页端私有接口，只取展示用元数据，不涉及音频地址。
- * 接口在旧字段（`artists` / `album` / `duration`）与新字段（`ar` / `al` / `dt`）
- * 之间摇摆，解析时两种字段都识别，取实际存在的那个。
+ * 接口会在旧字段（`artists` / `album` / `duration`）与新字段（`ar` / `al` / `dt`）
+ * 之间切换，解析时同时识别两种字段，取实际存在的那个。
  */
 object NeteaseCatalog {
 
     private const val REFERER = "https://music.163.com/"
 
-    /** 一页专辑张数与一页歌曲条数：分别对应横向卡片与列表，避免一次拉几百条。 */
+    /** 一页专辑张数与一页歌曲条数，分别对应横向卡片与列表，避免一次请求过多条目。 */
     const val ALBUM_PAGE_SIZE = 30
     const val SONG_PAGE_SIZE = 50
 
@@ -100,7 +100,7 @@ object NeteaseCatalog {
     @Serializable
     private data class AlbumSearchResult(val albums: List<AlbumItem> = emptyList())
 
-    /** 分页结果：条目与是否还有下一页。 */
+    /** 分页结果：当前页条目以及是否还有下一页。 */
     data class AlbumPage(val items: List<ArtistAlbum>, val hasMore: Boolean)
 
     data class SongPage(val items: List<RemoteSong>, val total: Int, val hasMore: Boolean)
@@ -170,10 +170,10 @@ object NeteaseCatalog {
     }
 
     /**
-     * 按「艺人 + 专辑名」解析网易云的专辑 id。
+     * 按艺人名与专辑名查找网易云的专辑 id。
      *
-     * 本地曲目只存了专辑名；专辑名归一后相等优先，其次要求艺人名匹配，
-     * 都没有命中就放弃，宁可跳不到也不跳到同名的翻唱专辑。
+     * 本地曲目只保存了专辑名；优先选专辑名规范化后相等的候选，其次要求艺人名匹配。
+     * 没有命中时返回 null，避免打开同名的翻唱专辑。
      */
     suspend fun resolveAlbumId(artistName: String, albumName: String): Long? {
         val query = "$artistName $albumName".trim()
@@ -195,7 +195,7 @@ object NeteaseCatalog {
         }, artistName, albumName)
     }
 
-    /** 专辑搜索的择优规则，单独抽出来便于单测。 */
+    /** 专辑搜索的选择规则，单独抽出便于单测。 */
     internal fun pickAlbumId(
         candidates: List<Triple<Long, String, List<String>>>,
         artistName: String,
@@ -223,7 +223,7 @@ object NeteaseCatalog {
                 }
             }
             if (artistMatch != null) return artistMatch.first
-            // 名称只部分匹配时，艺人也要对得上；否则可能跳到同名翻唱专辑。
+            // 名称只部分匹配时，要求艺人名也匹配，避免打开同名的翻唱专辑。
             if (exactName.isEmpty()) return null
         }
         return pool.first().first

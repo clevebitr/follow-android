@@ -12,13 +12,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-// 本地音频用持久化 URI 引用，封面写私有目录并转 file://
+// 本地音频用持久化 URI，封面存私有目录
 // agents see: .agents/memories/codes/platform-LocalAudio.md#本地音频导入与播放
 /**
- * 本地音频文件选择器的结果桥。
+ * 本地音频文件选择器的注册与结果回调入口。
  *
- * 系统文件选择器必须在 Activity 进入 STARTED 前注册，由 MainActivity 注册到启动器上；
- * 选择结果回到这里时立刻申请持久化读权限，再把 URI 字符串交给共享层。
+ * 系统文件选择器必须在 Activity 进入 STARTED 状态前注册，由 MainActivity 将启动器绑定到这里；
+ * 选择结果返回时立即申请持久化读权限，再把 URI 字符串交给共享层。
  */
 object LocalAudioPicker {
     private var launcher: ActivityResultLauncher<Array<String>>? = null
@@ -42,7 +42,7 @@ object LocalAudioPicker {
             }
     }
 
-    /** 选择器返回：空列表表示用户取消；每个文件都尝试拿持久化读权限。 */
+    /** 处理选择器返回结果：空列表表示用户取消，对每个文件尝试申请持久化读权限。 */
     fun deliver(uris: List<Uri>) {
         val callback = pending ?: return
         pending = null
@@ -63,7 +63,7 @@ object LocalAudioPicker {
             uri.toString()
         }
         if (persistFailed) {
-            // 拿不到长期读权限的文件重启后会打不开，当场提醒用户自行确认。
+            // 未取得持久化读权限的文件在应用重启后无法读取，因此立即提示用户可能需要重新导入。
             runCatching {
                 Toast.makeText(
                     AppContextHolder.context,
@@ -108,7 +108,7 @@ private fun readMetadata(uri: String, coverName: String): LocalAudioMetadata? {
         val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull()
             ?: 0L
-        // 个别文件的封面标签损坏时不让整首导入失败，只丢封面。
+        // 封面标签损坏时只忽略封面，不影响整首曲目导入。
         val coverUrl = runCatching { retriever.embeddedPicture }.getOrNull()
             ?.takeIf { it.isNotEmpty() }
             ?.let { bytes -> saveLocalCover(context, coverName, bytes) }

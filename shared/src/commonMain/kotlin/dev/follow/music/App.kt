@@ -206,9 +206,9 @@ import kotlin.math.abs
 /**
  * 应用根组合。
  *
- * 主题种子色跟随当前封面变化，因此主题包在状态之内；
- * 播放页是全屏页，其余四个分区共用底部导航与迷你播放条。
- * 播放进度不再进入这里：位置每 120 毫秒变一次，读它会让整棵树跟着重组。
+ * 主题种子色跟随当前封面变化，因此主题宿主放在本组合内部。
+ * 播放页是全屏页面，其余四个分区共用底部导航与迷你播放条。
+ * 播放进度不在此层读取：位置每 120 毫秒更新一次，会导致整棵组合树重组。
  */
 @Composable
 fun App(
@@ -219,10 +219,10 @@ fun App(
     openPlayerRequest: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
-    // 状态保存在进程级单例中：分享进入与桌面进入共用同一份曲库，不会各自保存一份。
+    // 状态取自进程级单例，分享入口与桌面入口共用同一份曲库，不分别保存。
     val state = remember { AppState.get() }
-    // 根组合只订阅展示字段：缓冲、时长、播放/暂停这些事件由迷你条与播放页各自读取，
-    // 否则冷启动开始播放时连续几次播放快照变化会重组整棵根组合并打断胶囊入场动画。
+    // 根组合只订阅展示字段；缓冲、时长、播放/暂停由迷你条与播放页各自读取。
+    // 否则冷启动播放时连续几次快照变化会重组根组合，打断胶囊入场动画。
     val displayFlow = remember(state) {
         state.playback
             .map { PlaybackDisplay(it.trackId, it.title, it.artist, it.coverUrl) }
@@ -237,10 +237,10 @@ fun App(
         ),
     )
 
-    // 底部两条控件的实测高度：迷你播放条收起时提示条与列表留白都要跟着收。
+    // 底部两条控件的实测高度；迷你播放条收起后，提示条与列表留白按该高度调整。
     var bottomBarsHeight by remember { mutableStateOf(NavBarOnlyHeight) }
 
-    // 应用内提示：与胶囊控件同一套语言，自动消失，不占页面布局。
+    // 应用内提示，外观与胶囊控件一致，自动消失且不占用页面布局。
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state) {
         state.notices.collect { message -> notice = message }
@@ -251,10 +251,9 @@ fun App(
         notice = null
     }
 
-    // 曲库里的记录是元数据的最终依据，播放快照只作为备用：
-    // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
-    // 只订阅展示字段：开始播放时的播放次数与收听统计保存到文件会替换整份曲库，
-    // 若直接以曲库引用为键，根组合会在展开动画中途跟着重组。
+    // 曲库记录是元数据的最终依据，播放快照只作后备：用户改过标题后，
+    // 即使播放器元数据尚未回写，界面也显示新标题。只订阅展示字段，
+    // 避免保存播放统计替换整份曲库时，根组合在展开动画中途重组。
     val trackDisplay by remember(state, displayPlayback.trackId) {
         derivedStateOf {
             val current = state.displayedTrack(displayPlayback.trackId)
@@ -271,27 +270,27 @@ fun App(
         }
     }
 
-    // 取色只跑一次：种子色交给主题，色相通过 CompositionLocal 交给流体背景。
-    // 取色与主题状态放在 AppThemeHost 内部，换封面取色时不把整棵根组合重走一遍。
+    // 每个封面只取色一次：种子色交给主题，色相通过 CompositionLocal 交给流体背景。
+    // 取色与主题状态放在 AppThemeHost 内部，换封面取色时不会重组整个根组合。
 
-    // 断点在根处读一次窗口信息：各页面读 CompositionLocal，不必逐页套 BoxWithConstraints，
-    // 也不靠本层测量后回填，因此首帧就是正确档位，不会先按手机宽度排一次再重排。
+    // 断点在根处读取一次窗口信息，各页面通过 CompositionLocal 获取。
+    // 不依赖测量后回填，首帧即使用正确档位，避免先按手机宽度排版再重排。
     val container = LocalWindowInfo.current.containerDpSize
     val window = remember(container) { windowSizeOf(container) }
 
-    // 歌词页内置的可变字体体积较大，启动后先在后台解包并解析，
-    // 播放页展开前预热歌词排版时可以直接命中字体缓存，不再在动画帧上等字体加载。
+    // 歌词页内置的可变字体体积较大，启动后在后台解包并解析。
+    // 播放页展开前预热歌词排版时可直接命中字体缓存，避免在动画帧上等待字体加载。
     val lyricFontFamily = rememberLyricFontFamily()
     val lyricFontResolver = LocalFontFamilyResolver.current
     LaunchedEffect(Unit) {
-        // 先完成首帧绘制，再在后台解包字体，避免在冷启动首屏时同时占用主线程与磁盘。
+        // 先完成首帧绘制，再在后台解包字体，避免冷启动首屏同时占用主线程与磁盘。
         withFrameNanos { }
         withContext(Dispatchers.Default) {
             runCatching { lyricFontResolver.preload(lyricFontFamily) }
         }
     }
 
-    // 分享文本、歌单文件与通知入口都要等曲库读入后再消费，否则导入结果会被随后读回的旧曲库覆盖。
+    // 分享文本、歌单文件与通知入口要等曲库读入后再处理，否则导入结果会被随后读回的旧曲库覆盖。
     LaunchedEffect(sharedText, state.bootLoaded) {
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (!state.bootLoaded) return@LaunchedEffect
@@ -299,7 +298,7 @@ fun App(
         onSharedTextConsumed()
     }
 
-    // 「打开方式」送来歌单 JSON 时直接按歌单分享导入，不经链接解析。
+    // 由「打开方式」传入的歌单 JSON 直接按歌单分享导入，不走链接解析。
     LaunchedEffect(sharedPlaylistText, state.bootLoaded) {
         val text = sharedPlaylistText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (!state.bootLoaded) return@LaunchedEffect
@@ -313,8 +312,8 @@ fun App(
         onOpenPlayerConsumed()
     }
 
-    // 歌词归属与当前曲目不一致时补取：从后台恢复、自动切歌都走这条补充路径。
-    // 曲库异步读入后展示曲目才会出现，键里要带上展示曲目 id，否则启动时正在播放的歌不会补取歌词。
+    // 歌词归属与当前曲目不一致时补取，从后台恢复与自动切歌都依赖这条路径。
+    // 曲库异步读入后展示曲目才出现，键中要带上展示曲目 id，否则启动时正在播放的歌不会补取歌词。
     val displayedTrackId = trackDisplay?.id
     LaunchedEffect(displayPlayback.trackId, displayedTrackId) {
         val currentId = displayedTrackId ?: return@LaunchedEffect
@@ -327,8 +326,8 @@ fun App(
         if (state.screen is Screen.Settings) state.refreshStorage()
     }
 
-    // 上次开着悬浮歌词、权限还在，就随应用启动恢复；等启动数据读入后再判断，
-    // 否则读盘完成前开关总是默认关闭，浮层不会被自动拉起。
+    // 上次开启悬浮歌词且权限仍有效时，随应用启动恢复。
+    // 等启动数据读入后再判断，否则读取完成前开关默认为关闭，浮层不会自动启动。
     LaunchedEffect(state.bootLoaded) {
         if (!state.bootLoaded) return@LaunchedEffect
         if (state.floatingLyrics.enabled && FloatingLyricsHost.overlayPermissionGranted()) {
@@ -341,7 +340,7 @@ fun App(
         state.importSession.visible || state.queuePanel != QueuePanel.Hidden
 
     val detailTop = state.detailStack.lastOrNull()
-    // 退出动画期间仍要画上一页，否则滑出过程会变成空白页。
+    // 退出动画期间保留上一页，否则滑出过程会显示空白。
     val lastDetail = remember { mutableStateOf<DetailPage?>(null) }
     LaunchedEffect(detailTop) { if (detailTop != null) lastDetail.value = detailTop }
     val detailToShow = detailTop ?: lastDetail.value
@@ -349,11 +348,11 @@ fun App(
     // 播放页从胶囊展开并共享封面变形
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊展开与封面共享变形
     val playerVisible = state.screen is Screen.Player
-    // 冷启动先让播放页在暗处完成首次组合与测量，再让胶囊入场并展开：
-    // 首次布局的一次性开销不落在任何一段动画的帧上，总耗时不变。
+    // 冷启动先让播放页在隐藏状态下完成首次组合与测量，再让胶囊入场并展开。
+    // 首次布局开销不落在动画帧上
     // agents see: .agents/memories/codes/ui-App.md#冷启动先准备播放页再放胶囊入场
     var playerPreparing by remember { mutableStateOf(false) }
-    // 胶囊入场由单独的动画驱动：先隐藏组合好迷你条，播放页准备好后再滑入，
+    // 胶囊入场由单独动画驱动：先隐藏并组合好迷你条，播放页准备好后再滑入，
     // 避免首次组合与测量落在入场动画的帧上。
     var capsulePresent by remember { mutableStateOf(trackDisplay != null) }
     val capsuleEnter = remember { Animatable(if (trackDisplay != null) 1f else 0f) }
@@ -388,16 +387,16 @@ fun App(
     val transitionScope = rememberCoroutineScope()
     val openingJob = remember { mutableStateOf<Job?>(null) }
 
-    // 从歌词页收起后，先在现有胶囊上只显示 1 秒当前歌词，再把控件与元素渐显回来。
-    // 预览须在收起开始就备好并跟随播放位置，交接给真实胶囊时才不会露馅。
+    // 从歌词页收起后，先在现有胶囊上只显示 1 秒当前歌词，再渐显控件与元素。
+    // 预览在收起开始时跟随播放位置
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
     var capsuleLyricPeekActive by remember { mutableStateOf(false) }
     val capsuleLyricPeekAmount = remember { Animatable(0f) }
     val capsuleLyricPeekJob = remember { mutableStateOf<Job?>(null) }
 
-    // 胶囊落地时再播进度擦入与控件渐显
+    // 胶囊到位后播放进度擦入与控件渐显
     // agents see: .agents/memories/codes/ui-App.md#胶囊落地显影与进度交接
-    // 封面收起落地后才开始显影；歌词预览则在 1 秒后随进度条一起显影。
+    // 封面收起到位后才开始渐显；歌词预览则在 1 秒后随进度条一起渐显。
     val capsuleElementReveal = remember { Animatable(1f) }
     val capsuleProgressReveal = remember { Animatable(1f) }
     val capsuleLandingJob = remember { mutableStateOf<Job?>(null) }
@@ -444,7 +443,7 @@ fun App(
         (rootSize.height * OpenDragRangeFraction).coerceAtLeast(1f)
     }
 
-    // 顶栏与面板动画都到位后才启动星尘律动：展开第一帧不必为它做粒子初始化与画布绘制。
+    // 顶栏与面板动画都到位后才启动星尘律动，避免展开第一帧进行粒子初始化与画布绘制。
     val playerChromeSettledState = remember {
         derivedStateOf { !playerTransitionActive && chromeProgress.value >= 0.999f }
     }
@@ -459,33 +458,33 @@ fun App(
         }
     }
 
-    // 下滑拖动时所有元素同时跟手：面板、顶部 UI、歌词居中直接由拖动进度推出，
-    // 松手时再把这些值交给 Animatable 收尾，避免从旧值跳一下。
+    // 下滑拖动时面板、顶部 UI 与歌词居中直接由拖动进度计算，所有元素同时跟随。
+    // 松手后再把这些值交给 Animatable 收尾，避免从旧值突然跳变。
     val effectivePanelProgress: () -> Float = {
         if (dismissDragActive) progressProvider() else panelProgress.value
     }
     val effectiveChromeProgress: () -> Float = {
         if (dismissDragActive) progressProvider() else chromeProgress.value
     }
-    // 封面页文字在收起一开始就退场，不给缩小中的封面留下无关元素；
-    // 回弹时再与顶栏一起渐显，因此不能只跟随 chromeProgress。
+    // 封面页文字在收起开始时立即隐藏，避免缩小中的封面残留无关元素。
+    // 回弹时与顶栏一起渐显，因此不能只跟随 chromeProgress。
     val coverDetailsAlpha: () -> Float = {
         minOf(effectiveChromeProgress().coerceIn(0f, 1f), coverContentProgress.value.coerceIn(0f, 1f))
     }
     val effectiveLyricsCenterProgress: () -> Float = {
-        // 封面页不参与歌词页的缩放居中，否则 pager 变换会同时改变已隐藏的封面坐标，
-        // 封面变形的目标矩形跟着漂移，快速下滑时图片会被带到胶囊下方。
+        // 封面页不参与歌词页的缩放居中，否则 pager 变换会改变已隐藏封面的坐标，
+        // 使封面变形的目标矩形偏移，快速下滑时图片会被带到胶囊下方。
         if (playerPage != PlayerPageLyrics) {
             0f
         } else if (dismissDragActive) {
-            // 下滑开头就把歌词视口高度居中，后续行程再持续等比缩放。
+            // 下滑开始时先将歌词视口高度居中，后续行程再持续等比缩放。
             ((1f - progressProvider()) * LyricsCenterLeadFactor).coerceIn(0f, 1f)
         } else {
             lyricsCenterProgress.value
         }
     }
 
-    // 拖拽中的进度直接写状态保证跟手；松手时把当前值交给 Animatable，再用弹簧补完或回弹。
+    // 拖拽中的进度直接写入状态以保证跟随；松手时把当前值交给 Animatable，再由弹簧补完或回弹。
     val settleProgress: suspend (Float, FiniteAnimationSpec<Float>) -> Unit = { target, spec ->
         val dragged = dragProgress.floatValue
         val start = if (dragged >= 0f) dragged else playerProgress.value
@@ -585,7 +584,7 @@ fun App(
                         targetValue = 0f,
                         animationSpec = tween(durationMillis = CapsuleLyricFadeMs, easing = EmphasizedEasing),
                     )
-                    // 歌词淡完就卸掉预览层，别让透明覆盖层继续挡住胶囊点击等进度擦入结束。
+                    // 歌词淡出后卸载预览层，避免透明覆盖层继续拦截胶囊点击。
                     capsuleLyricPeekActive = false
                 }
             }
@@ -619,7 +618,7 @@ fun App(
         val initialPage = playerPage
         val lyricMode = initialPage == PlayerPageLyrics || initialPage == PlayerPageStats
 
-        // 统计页先切到歌词页，再开始退出过渡。
+        // 统计页先切换到歌词页，再开始退出过渡。
         if (initialPage == PlayerPageStats) {
             requestedPlayerPage = PlayerPageLyrics
             coroutineScope {
@@ -629,17 +628,17 @@ fun App(
                     withFrameNanos { }
                     frames++
                 }
-                // 切页是瞬跳，再等两帧让歌词页定到当前句并上报锚点，
-                // 否则把歌词入场的位移带进收起动画，页面上会残留无关歌词。
+                // 切页为瞬间切换，再等两帧让歌词页定位到当前句并上报锚点，
+                // 避免收起动画沿用歌词入场的位移，导致页面残留无关歌词。
                 repeat(2) { withFrameNanos { } }
             }
             requestedPlayerPage = null
         }
 
-        // 歌词预览必须在容器落地前就位，交接给真实胶囊的第一帧直接是歌词而不是普通元素。
+        // 歌词预览必须在容器到位前准备好，交接给真实胶囊的第一帧直接显示歌词而非普通元素。
         val lyricPreview = lyricMode && beginCapsuleLyricPeek()
         prepareCapsuleLanding(lyricPreview)
-        // 点击收起立即响应：顶部 UI 隐藏、面板滑出、歌词居中与容器缩小同时开始。
+        // 点击收起后立即响应：顶部 UI 隐藏、面板滑出、歌词居中与容器缩小同时开始。
         playerTransitionActive = true
         coroutineScope {
             launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
@@ -649,8 +648,8 @@ fun App(
             }
             launch { settleProgress(0f, CloseViewportSpec) }
         }
-        // 容器缩到胶囊即结束收起：立刻交回真实迷你胶囊与分区列表，
-        // 后续的列表滑动、导航栏与胶囊点击不再被播放页覆盖层拦着。
+        // 容器缩小到胶囊即结束收起，立刻交回真实迷你胶囊与分区列表，
+        // 后续列表滑动、导航栏与胶囊点击不再被播放页覆盖层拦截。
         if (lyricPreview) scheduleCapsuleLyricPeekFade() else startCapsuleCoverLandingReveal()
         cleanupAfterExit()
         state.back()
@@ -658,7 +657,7 @@ fun App(
 
     suspend fun finishDismissFromDrag(lyricMode: Boolean) {
         if (closingPlayer) return
-        // 先把歌词预览备好再置 closingPlayer：拖到末端的同一帧会提前放行真实胶囊。
+        // 先准备歌词预览再设置 closingPlayer，否则拖到末端的同一帧会提前显示真实胶囊。
         val lyricPreview = lyricMode && beginCapsuleLyricPeek()
         prepareCapsuleLanding(lyricPreview)
         closingPlayer = true
@@ -692,24 +691,24 @@ fun App(
 
     val requestCollapse: () -> Unit = {
         if (playerPreparing) {
-            // 播放页还在暗中准备时按返回：取消准备并直接退回原分区。
+            // 播放页仍在隐藏准备阶段时按下返回：取消准备并直接返回原分区。
             openingJob.value?.cancel()
             openingJob.value = null
             transitionScope.launch {
-                // 取消准备时把胶囊送回落定位置，回到分区后仍能看到正在播放的曲目。
+                // 取消准备时把胶囊恢复到完全显示的位置，返回分区后仍能看到正在播放的曲目。
                 capsuleEnter.snapTo(1f)
                 cleanupAfterExit()
                 state.back()
             }
         } else if (!closingPlayer && keepPlayer) {
-            // 打开动画还在播时取消它，避免两套动画同时修改同一批状态。
+            // 打开动画正在播放时取消它，避免两套动画同时修改同一批状态。
             openingJob.value?.cancel()
             openingJob.value = null
             transitionScope.launch { runCloseSequence() }
         }
     }
 
-    // 等播放页封面测量并稳定一帧，避免 inset/字体到位把目标位置定偏。
+    // 等待播放页封面测量并稳定一帧，避免 inset 与字体尚未到位使目标位置偏移。
     suspend fun waitForPlayerCoverBounds() {
         var guardFrames = 0
         var lastBounds: Rect? = null
@@ -737,8 +736,8 @@ fun App(
             try {
                 val coldStartReveal = trackDisplay != null && capsuleEnter.value < 0.999f
                 if (coldStartReveal) {
-                    // 先把播放页以 preparing 状态组合并测好：覆盖层不绘制，
-                    // 真实胶囊也先不进场，等首帧布局稳定后再放胶囊滑入。
+                    // 先以 preparing 状态组合并测量播放页：此时覆盖层不绘制，
+                    // 真实胶囊也不入场，等首帧布局稳定后再让胶囊滑入。
                     playerPreparing = true
                     keepPlayer = true
                     playerPage = PlayerPageCover
@@ -751,12 +750,12 @@ fun App(
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
                     waitForPlayerCoverBounds()
-                    // 首帧组合与测量完成后再让胶囊滑入，入场帧只剩位移与淡变。
+                    // 首帧组合与测量完成后再让胶囊滑入，入场帧只包含位移与淡变。
                     capsuleEnter.animateTo(1f, tween(durationMillis = CapsuleEnterMs, easing = EmphasizedEasing))
                     withFrameNanos { }
                 }
                 keepPlayer = true
-                // 手势拖拽已把过渡层拉起来时，只需收尾；点击/通知打开则从胶囊开始新编排。
+                // 手势拖拽已建立过渡层时只需收尾；点击或通知打开则从胶囊开始完整过渡。
                 if (!playerTransitionActive) {
                     playerPage = PlayerPageCover
                     if (!coldStartReveal) playerCoverBounds = null
@@ -769,17 +768,17 @@ fun App(
                     closingPlayer = false
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
-                    // 等一帧让封面完成布局并回报目标矩形。
+                    // 等待一帧，让封面完成布局并回报目标矩形。
                     withFrameNanos { }
-                    // 冷启动已在暗处测好封面矩形，这里只等过渡层与封面变形就位。
+                    // 冷启动已在隐藏状态下测得封面矩形，这里只等过渡层与封面变形就位。
                     if (!coldStartReveal) {
                         waitForPlayerCoverBounds()
                     } else {
                         withFrameNanos { }
                     }
                 }
-                // 容器展开与面板、顶部 UI、封面页文字同时入场，不再等容器到位后分批出现。
-                // 封面变形保留到这些元素全部就位后再交接，元素出现引起的位置重算不会让图片跳一下。
+                // 容器展开与面板、顶部 UI、封面页文字同时入场，不在容器到位后才分批出现。
+                // 封面变形保留到这些元素全部到位后再交接，避免元素出现引起位置重算时图片跳变。
                 coroutineScope {
                     launch { settleProgress(1f, FollowMotion.slowSpatial) }
                     launch { panelProgress.animateTo(1f, FollowMotion.defaultSpatial) }
@@ -809,7 +808,7 @@ fun App(
             state.edit.visible -> state.closeEditTrack()
             state.playlistDialog.visible -> state.closePlaylistDialog()
             state.importSession.visible -> state.dismissImportSheet()
-            // 详情层盖在播放页之上时，系统返回只收详情，不收起整个播放页。
+            // 详情层盖在播放页之上时，系统返回只关闭详情，不收起整个播放页。
             state.detailStack.isNotEmpty() -> state.back()
             state.queuePanel != QueuePanel.Hidden -> state.closeQueuePanel()
             state.screen is Screen.Player -> requestCollapse()
@@ -877,12 +876,12 @@ fun App(
                 openingJob.value = null
                 transitionScope.launch { runCloseSequence() }
             } else {
-                // 打开动画还在跑时就开始下滑：先停下打开续集，免得它反过来改过渡开关与进度。
+                // 打开动画仍在播放时开始下滑：先取消打开动画，避免它修改过渡开关与进度。
                 openingJob.value?.cancel()
                 openingJob.value = null
                 dismissDragActive = true
                 playerTransitionActive = true
-                // 从当前实际进度接着拖，不能直接跳到 1f，否则展开中途下滑会先弹回全屏。
+                // 从当前实际进度接着拖，不能直接设为 1f，否则展开中途下滑会先跳回全屏。
                 dragProgress.floatValue = progressProvider().coerceIn(0f, 1f)
                 transitionScope.launch { coverContentProgress.snapTo(0f) }
             }
@@ -902,8 +901,8 @@ fun App(
             val complete = current <= DismissCompleteProgress ||
                 velocityDownPxPerSec >= DragCompleteVelocityPxPerSec
             transitionScope.launch {
-                // 先把拖动值交给 playerProgress 再切数据源，否则中间一帧会跳回旧进度，
-                // 快速下滑收起时封面会先弹回全屏位置再往回缩，看起来像过冲。
+                // 先把拖动值交给 playerProgress 再切换数据源，否则中间一帧会跳回旧进度，
+                // 快速下滑收起时封面会先跳回全屏位置再缩小，看起来像过冲。
                 playerProgress.snapTo(current)
                 dragProgress.floatValue = -1f
                 panelProgress.snapTo(current)
@@ -938,10 +937,10 @@ fun App(
         appearance = state.appearance,
         coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
         settled = {
-            // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判停；
-            // 否则停在列表换歌时配色永远不更新。
-            // 正在打开但覆盖层还没建起来（冷启动准备胶囊入场）不算稳定：
-            // 此时 keepPlayer 仍为 false，若判成稳定，取色会在入场动画中途套用。
+            // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判断稳定，
+            // 否则停在列表换歌时配色一直不更新。
+            // 正在打开但覆盖层尚未建立（冷启动准备胶囊入场）不算稳定：
+            // 此时 keepPlayer 仍为 false，若判为稳定，取色会在入场动画中途生效。
             !playerTransitionActive && (
                 state.screen !is Screen.Player ||
                     (keepPlayer && chromeProgress.value >= 0.999f)
@@ -959,7 +958,7 @@ fun App(
                         if (position != rootOrigin) rootOrigin = position
                     },
             ) {
-                // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
+                // 分区壳常驻，播放页叠在它上面：收起时下方页面保持原状，
                 // 动画不会被整屏内容的重新组合打断。
                 MainShell(
                     state = state,
@@ -994,7 +993,7 @@ fun App(
                     onOpenDragCancel = onOpenDragCancel,
                 ) { screen -> TabContent(state = state, screen = screen) }
 
-                // 播放页从胶囊的圆角矩形弹簧展开到全屏，收起时反向缩回胶囊。
+                // 播放页从胶囊的圆角矩形以弹簧动画展开到全屏，收起时反向缩回胶囊。
                 if (keepPlayer) {
                     PreparedPlayerLayer(preparing = { playerPreparing }) {
                         CompositionLocalProvider(LocalTabContentVisible provides state.detailStack.isEmpty()) {
@@ -1053,7 +1052,7 @@ fun App(
                     }
                 }
 
-                // 详情层（艺术家 / 专辑）盖在播放页之上：返回只收详情，不打断播放。
+                // 详情层盖在播放页之上，返回只关闭详情
                 // agents see: .agents/memories/codes/ui-App.md#详情层盖在播放页之上
                 AnimatedVisibility(
                     visible = detailTop != null,
@@ -1110,7 +1109,7 @@ fun App(
                     )
                 }
     
-                // 提示条叠在底部浮动栏之上，不能遮住迷你播放条与导航。
+                // 提示条放在底部浮动栏上方，避免遮住迷你播放条与导航。
                 NoticeBar(
                     message = notice,
                     modifier = Modifier
@@ -1119,7 +1118,7 @@ fun App(
                         .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
                 )
 
-                // 新手引导盖在最上层：首次启动自动出现，设置里可以重看。
+                // 新手引导位于最上层，首次启动自动显示，也可在设置中重新查看。
                 AnimatedVisibility(
                     visible = state.onboardingVisible,
                     enter = fadeIn(tween(durationMillis = 240)),
@@ -1136,7 +1135,7 @@ fun App(
 }
 
 /**
- * 取色与主题宿主：取色结果更新时只重组这一层以及依赖主题/色相的内容。
+ * 取色与主题宿主：取色结果更新时只重组这一层及依赖主题与色相的内容。
  */
 @Composable
 private fun AppThemeHost(
@@ -1146,17 +1145,17 @@ private fun AppThemeHost(
     window: WindowSize,
     content: @Composable () -> Unit,
 ) {
-    // 换曲时配色需要重算整套 Material 颜色并触发全树重组：
-    // 若正好落在播放页展开动画里会直接导致掉帧，因此过渡结束后再换主题取色。
+    // 换曲时需要重新计算整套 Material 颜色并触发全局重组，若发生在播放页展开动画中会掉帧。
+    // 过渡结束后再更新主题取色
     // agents see: .agents/memories/codes/ui-Theme.md#静态模糊背景与换曲换色时机
     var appliedUrl by remember { mutableStateOf(coverUrl) }
     val latestSettled = rememberUpdatedState(settled)
     LaunchedEffect(coverUrl) {
         if (coverUrl == appliedUrl) return@LaunchedEffect
-        // 启动时的首张封面（此前没有已应用的地址）立即应用；已有配色后再换封面才等待过渡稳定。
+        // 启动时的首张封面没有已应用地址，立即应用；已有配色后再换封面才等待过渡稳定。
         if (appliedUrl != null) {
             snapshotFlow { latestSettled.value() }.first { it }
-            // 再等一小段稳定时间，让主题换色作用在没有动画的帧上，不占用入场收尾的渲染时间。
+            // 再等待一小段稳定时间，让主题换色发生在没有动画的帧上，不占用入场收尾的渲染时间。
             delay(ThemeApplyIdleDelayMs)
         }
         appliedUrl = coverUrl
@@ -1173,9 +1172,9 @@ private fun AppThemeHost(
 }
 
 /**
- * 播放页准备阶段的隔离层：覆盖层还在暗处组合时放在分区壳下方并清空语义，
- * 既不会拦截胶囊与分区的触摸事件，也不会把隐藏控件暴露给无障碍服务；
- * 准备完成翻转标记只重组这一层，不带着播放页整棵树重走。
+ * 播放页准备阶段的隔离层：覆盖层在隐藏状态下组合时置于分区壳下方并清空语义，
+ * 既不会拦截胶囊与分区的触摸事件，也不会把隐藏控件暴露给无障碍服务。
+ * 准备完成后标记翻转只重组这一层，不带动播放页整棵组合树。
  */
 @Composable
 private fun PreparedPlayerLayer(
@@ -1194,7 +1193,7 @@ private fun PreparedPlayerLayer(
 }
 
 /**
- * 封面共享变形层的可见性隔离：页面切换只重组这一小块，不再带着根组合重走一遍。
+ * 封面共享变形层的可见性隔离：页面切换只重组这一小块，不带动根组合重组。
  */
 @Composable
 private fun PlayerCoverMorphHost(
@@ -1220,7 +1219,7 @@ private fun PlayerCoverMorphHost(
 /**
  * 播放队列面板。
  *
- * 与胶囊上方的迷你面板编辑同一份队列，只是这里铺满高度、可以滚。
+ * 与胶囊上方的迷你面板操作同一份队列，此处铺满高度并支持滚动。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1237,7 +1236,7 @@ private fun QueueSheet(state: FollowAppState) {
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
     ) {
-        // 面板本身仍铺到底，内容限宽居中
+        // 面板本身铺满底部，内容限制宽度并居中
         Column(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
@@ -1279,18 +1278,18 @@ private fun QueueSheet(state: FollowAppState) {
     }
 }
 
-/** 提示条要避开的底部高度：分区页让开实测的浮动栏，播放页让开控制条。 */
+/** 提示条需要避开的底部高度：分区页取实测的浮动栏高度，播放页取控制条高度。 */
 @Composable
 private fun snackbarBottomInset(screen: Screen, barsHeight: Dp): Dp {
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     return if (screen is Screen.Player) navBarInset + PlayerControlsReserve else barsHeight
 }
 
-/** 分页页面的稳定键：页面保留在组合里，键必须能区分四个分区。 */
+/** 分页页面的稳定键：页面保留在组合中，键必须能区分四个分区。 */
 private fun tabScreenKey(screen: Screen): String = "tab-${screen::class.simpleName}"
 
 
-/** 根组合与迷你条各自只订阅自己用到的播放字段，避免无关快照变化带动整树重组。 */
+/** 根组合与迷你条各自只订阅用到的播放字段，避免无关快照变化带动整棵组合树重组。 */
 @Immutable
 private data class TrackDisplay(
     val id: String,
@@ -1299,7 +1298,7 @@ private data class TrackDisplay(
     val coverUrl: String?,
 )
 
-/** 胶囊切歌过渡的展示快照：只跟展示字段变化，统计保存到文件不触发。 */
+/** 胶囊切歌过渡的展示快照：只随展示字段变化，保存统计数据时不触发更新。 */
 @Immutable
 private data class MiniTrackInfo(
     val id: String?,
@@ -1313,7 +1312,7 @@ private data class MiniCoverKey(
     val coverUrl: String?,
 )
 
-/** 胶囊切歌过渡与播放页保持同一套淡入淡出节奏，封面带轻微放大入场。 */
+/** 胶囊切歌过渡与播放页使用相同的淡入淡出节奏，封面以轻微放大入场。 */
 private fun miniCoverTransition(): ContentTransform {
     val enter = fadeIn(
         animationSpec = tween(durationMillis = 280, delayMillis = 40, easing = FastOutSlowInEasing),
@@ -1382,7 +1381,7 @@ private fun MiniQueueContent(state: FollowAppState) {
 
 /** 底部导航可切换的四个分区。 */
 private fun tabIndexOf(screen: Screen): Int = when (screen) {
-    // 歌单是曲库的下级页面，导航高亮跟着曲库走。
+    // 歌单是曲库的下级页面，导航高亮跟随曲库分区。
     is Screen.Library, is Screen.PlaylistDetail -> 0
     is Screen.Trends -> 1
     is Screen.Stats -> 2
@@ -1408,17 +1407,16 @@ private fun TabContent(
 
         Screen.FloatingLyrics -> FloatingLyricsStyleScreen(state = state)
 
-        // 播放页是全屏页，不会走分区容器，这里只为穷举分支占位。
+        // 播放页是全屏页面，不经过分区容器，此分支仅用于穷举所有情况。
         Screen.Player -> Unit
     }
 }
 
 /**
- * 底部导航 + 迷你播放条的容器。
+ * 底部导航与迷你播放条的容器。
  *
- * 两条控件是叠在内容之上的，不是占位的实体底栏：
- * 内容一直画到屏幕底部，控件自身不着色的地方就能透出后面的列表，
- * 这样才有「浮起来」的层次。列表的滚动余量由 [LocalBottomBarsInset] 给出。
+ * 两条控件叠加在内容之上，不占用布局空间：内容绘制到屏幕底部，
+ * 控件未着色区域能透出后面的列表。列表的滚动余量由 [LocalBottomBarsInset] 给出。
  */
 @Composable
 private fun MainShell(
@@ -1444,26 +1442,26 @@ private fun MainShell(
     onOpenDragCancel: () -> Unit,
     content: @Composable (Screen) -> Unit,
 ) {
-    // 播放页是全屏页：过渡期间旧内容要停在原分区，导航高亮也不能跟着跳到播放页。
+    // 播放页是全屏页面：过渡期间旧内容仍停在原分区，导航高亮也不能跳到播放页。
     val activeScreen = if (state.screen is Screen.Player) state.lastTabScreen else state.screen
-    // 限宽顺序不能反：widthIn 必须在 fillMaxWidth 之前
+    // 限宽约束写在填充尺寸之前
     // agents see: .agents/memories/codes/ui-App.md#平板限宽与断点
     val window = LocalWindowSize.current
 
-    // 留白按底部两条控件的实测高度给：迷你播放条收起时不应继续占着它的位置。
+    // 留白按底部两条控件的实测高度设置，迷你播放条收起后不再占用其高度。
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
     var barsHeight by remember { mutableStateOf(navBarInset + NavBarOnlyHeight) }
 
-    // 实测值要回传给根组合：提示条与列表留白用的是同一份数字。
+    // 实测高度需要回传给根组合，提示条与列表留白使用同一个值。
     LaunchedEffect(barsHeight) { onBarsHeightChanged(barsHeight) }
 
     CompositionLocalProvider(
         LocalBottomBarsInset provides barsHeight,
         LocalTabContentVisible provides (state.screen !is Screen.Player && state.detailStack.isEmpty()),
     ) {
-        // 滚动期间暂停环境色场的相位推进：把滚动帧的预算让给内容，停手一小段后再恢复漂移。
-        // 滚动信号走容量为 1 的合并流，不在滚动帧上写 Compose 状态，免得宿主逐帧重组。
+        // 滚动期间暂停环境色场的相位推进，把渲染时间留给内容，停止滚动一小段后再恢复。
+        // 滚动信号通过容量为 1 的合并流传递，不在滚动帧上写 Compose 状态，避免宿主逐帧重组。
         val scrollActive = remember { mutableStateOf(false) }
         val scrollSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         LaunchedEffect(Unit) {
@@ -1489,8 +1487,8 @@ private fun MainShell(
                 .nestedScroll(scrollWatcher),
             contentAlignment = Alignment.TopCenter,
         ) {
-            // 全局环境色场：四个分区共用同一层，切分区不重放；播放页、下级页面与
-            // 详情页有自己的整屏内容或背景，此时停掉 80ms 的相位推进，不在后台持续运行。
+            // 全局环境色场由四个分区共用同一层，切换分区时不会重建。
+            // 播放页、下级页面与详情页有自己的整屏内容或背景，此时停止相位推进，不在后台持续运行。
             AmbientBackdrop(
                 paused = {
                     scrollActive.value ||
@@ -1505,27 +1503,27 @@ private fun MainShell(
                     .fillMaxHeight(AmbientHeightFraction),
             )
 
-            // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
-            // 反过来写时最小约束已被占满，宽度无法收窄。
+            // 内容限宽居中：widthIn 必须放在 fillMaxSize 之前，
+            // 否则最小约束已被占满，宽度无法收窄。
             Box(
                 modifier = Modifier
                     .widthIn(max = window.contentMaxWidth)
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
-                // 四个分区放在禁用滑动的分页里：访问过的页面保持组合，切页只平移图层，
-                // 不再销毁重建整棵子树。禁止手势滑动是因为曲库页内部已有横向分页（曲目 / 歌单）。
+                // 四个分区放在禁用滑动的分页中：访问过的页面保持组合，切换时只平移图层，禁止手势滑动是因为曲库页内部已有横向分页。
+                // 访问过的分区保持组合不重建
                 // agents see: .agents/memories/codes/ui-App.md#分区切页保留页面
                 val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
                 val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
                 val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
-                // 分区第一次被访问前只占位不组合：冷启动只建当前分区，
-                // 否则统计墙与设置列表会一起参与首帧组合与换色重组。
+                // 分区首次访问前只占位不组合，冷启动只构建当前分区，
+                // 避免统计墙与设置列表参与首帧组合与换色重组。
                 val visitedTabs = remember {
                     List(tabs.size) { index -> mutableStateOf(index == targetIndex) }
                 }
 
-                // 页面已经在组合里，滑动的成本只是平移与缩放，不会重新组合整屏。
+                // 页面已在组合中，切换时只需平移与缩放，不会重新组合整屏。
                 LaunchedEffect(targetIndex) {
                     if (targetIndex in visitedTabs.indices) {
                         visitedTabs[targetIndex].value = true
@@ -1546,9 +1544,9 @@ private fun MainShell(
                     key = { index -> tabScreenKey(tabs[index]) },
                 ) { index ->
                     if (!visitedTabs[index].value) return@HorizontalPager
-                    // 只让分页做平移：整屏的 alpha 与缩放都会强制离屏合成，
-                    // 每帧多一次 1440×3216 的纹理拷贝，动画反而掉帧。
-                    // 被播放页盖住或不在当前分区的页面停掉可见性驱动的动画与进度重绘。
+                    // 分页只做平移：整屏的 alpha 与缩放会强制离屏合成，
+                    // 每帧多一次 1440×3216 的纹理拷贝，反而导致动画掉帧。
+                    // 被播放页盖住或不在当前分区的页面停止由可见性驱动的动画与进度重绘。
                     CompositionLocalProvider(
                         LocalTabContentVisible provides (
                             state.screen !is Screen.Player &&
@@ -1560,14 +1558,14 @@ private fun MainShell(
                     }
                 }
 
-                // 歌单详情这类非分区页面盖在分页之上，返回后仍停在被盖住的那一页。
+                // 歌单详情等非分区页面盖在分页之上，返回后仍停在原来的分区页。
                 if (activeScreen !in tabs) {
                     content(activeScreen)
                 }
             }
 
-            // 播放队列长开后，点胶囊与队列之外的区域就收起队列；
-            // 这一层压在内容之上、底部胶囊与导航之下，胶囊自身交互不受影响。
+            // 播放队列展开后，点击胶囊与队列之外的区域会收起队列。
+            // 该层位于内容之上、底部胶囊与导航之下，不影响胶囊自身的交互。
             val queueExpanded = state.queuePanel == QueuePanel.Mini &&
                 state.screen !is Screen.Player &&
                 state.detailStack.isEmpty()
@@ -1588,17 +1586,15 @@ private fun MainShell(
                     .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
-                // 不再等播放器切歌回调追上：用户点歌后 pending 曲目就是胶囊的展示来源，
-                // 冷启动时胶囊也因此先到位，播放页才能从它展开并做封面共享变形。
-                // 冷启动入场从底部上滑并淡入；播放页展开会等它落定后再开始，
-                // 滑动期间的矩形变化不会带偏展开起点。
+                // 曲目必须能在曲库中找到，否则整条收起；用户点歌后 pending 曲目直接作为胶囊展示来源，
+                // 冷启动入场从底部上滑并淡入，播放页展开等它稳定后再开始。
+                // 播放页展开等胶囊入场稳定后开始
                 // agents see: .agents/memories/codes/ui-App.md#冷启动展开动画的载体与帧预算
                 if (capsulePresent) {
                     val enterHeightPx = with(density) { MiniPlayerCollapsedHeight.roundToPx() }
                     Box(
                         modifier = Modifier
-                            // 位置动画用布局偏移，让胶囊矩形随入场更新，展开时源矩形就是落定位置。
+                            // 位置动画使用布局偏移，使胶囊矩形随入场更新，展开时源矩形就是最终位置。
                             .offset {
                                 val p = capsuleEnterProgress().coerceIn(0f, 1f)
                                 IntOffset(0, ((1f - p) * enterHeightPx).roundToInt())
@@ -1659,7 +1655,7 @@ private fun MainShell(
     }
 }
 
-/** 把根坐标系的矩形换算到根布局的本地坐标。 */
+/** 把根坐标系中的矩形换算为根布局的本地坐标。 */
 private fun Rect.offsetBy(origin: Offset): Rect = Rect(
     left = left - origin.x,
     top = top - origin.y,
@@ -1667,32 +1663,32 @@ private fun Rect.offsetBy(origin: Offset): Rect = Rect(
     bottom = bottom - origin.y,
 )
 
-/** 换曲后等过渡结束再多等一小段，主题换色避开入场动画收尾。 */
+/** 换曲后等过渡结束再多等一小段时间，避免主题换色落在入场动画收尾阶段。 */
 private const val ThemeApplyIdleDelayMs = 400L
 
-/** 过渡收尾后再启动控制面板星尘律动，随后由粒子画布自己做长渐显。 */
+/** 过渡收尾后延迟启动控制面板的星尘律动，随后由粒子画布自行完成渐显。 */
 private const val AmbientStartDelayMs = 120L
 
 /**
- * 收起时容器视口与面板的收敛曲线：固定 240ms 走完，保证缩到胶囊后播放页覆盖层
- * 立刻彻底消失，不再拖着一长段弹簧尾巴挡住列表、导航栏与胶囊点击。
+ * 收起时容器视口与面板的动画规格：固定 240ms 完成，
+ * 保证缩到胶囊后播放页覆盖层立即完全消失，不长时间阻挡列表、导航栏与胶囊点击。
  */
 private val CloseViewportSpec: FiniteAnimationSpec<Float> =
     tween(durationMillis = 240, easing = EmphasizedEasing)
 
-/** 收起进度低于此值时已与胶囊几乎重合：覆盖层让位、真实迷你胶囊提前显露，交接无跳变。 */
+/** 收起进度低于此值时已与胶囊几乎重合，覆盖层隐藏并提前显示真实迷你胶囊，避免交接跳变。 */
 private const val CloseHandoffProgress = 0.005f
 
-/** 歌词页收成胶囊后先只显示当前歌词的时长，随后淡入正常胶囊元素。 */
+/** 歌词页收成胶囊后只显示当前歌词的时长，随后淡入正常的胶囊元素。 */
 private const val CapsuleLyricHoldMs = 1000L
 
 /** 歌词与胶囊元素交叉淡变的时长。 */
 private const val CapsuleLyricFadeMs = 320
 
-/** 胶囊落地后控件渐显时长；与进度底色擦入分开，进度更慢一拍。 */
+/** 胶囊到位后控件渐显的时长，与进度底色的擦入动画分开设置，进度更慢。 */
 private const val CapsuleElementRevealMs = 420
 
-/** 胶囊进度底色慢速自左向右擦入的规格，与播放页进度条共用同一套曲线。 */
+/** 胶囊进度底色自左向右缓慢擦入的动画规格，与播放页进度条使用同一曲线。 */
 private val CapsuleProgressRevealSpec: FiniteAnimationSpec<Float> = tween(
     durationMillis = ProgressRevealMs,
     easing = ProgressRevealEasing,
@@ -1702,14 +1698,14 @@ private val CapsuleProgressRevealSpec: FiniteAnimationSpec<Float> = tween(
 private const val CapsuleEnterMs = 260
 private const val CapsuleEnterFadeMs = 180
 
-/** 把显影总进度切成子阶段；区间外钳到 0/1。 */
+/** 把渐显总进度映射到指定子阶段，区间外取 0 或 1。 */
 private fun revealPhase(reveal: Float, start: Float, end: Float): Float =
     ((reveal.coerceIn(0f, 1f) - start) / (end - start)).coerceIn(0f, 1f)
 
 
 /**
- * 歌词句间切换：时间前进时旧句向上滑出、新句从下方滑入，后退反向。
- * 长按进度气泡与胶囊上的歌词预览共用，两处换句手感一致。
+ * 歌词句间切换：时间前进时旧句向上滑出、新句从下方滑入，后退时方向相反。
+ * 长按进度气泡与胶囊上的歌词预览共用此过渡，两处换句动画一致。
  */
 private fun lyricSwapTransition(forward: Boolean): ContentTransform {
     val enter = slideInVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f)) {
@@ -1721,35 +1717,35 @@ private fun lyricSwapTransition(forward: Boolean): ContentTransform {
     return enter togetherWith exit
 }
 
-/** 与换句滑入滑出同频的尺寸过渡；两处歌词换句共用。 */
+/** 与换句滑入滑出使用同一动画参数的尺寸过渡，两处歌词换句共用。 */
 private fun lyricSwapSizeTransform(): SizeTransform {
     val size = spring<IntSize>(dampingRatio = 0.9f, stiffness = 420f)
     return SizeTransform(clip = false, sizeAnimationSpec = { _, _ -> size })
 }
 
-/** 全局环境色场占屏高的比例：画面上部一段，往下淡出到 surface。 */
+/** 全局环境色场占屏幕高度的比例，只覆盖上部区域并向下淡出到 surface。 */
 private const val AmbientHeightFraction = 0.62f
 
-/** 滚动停手后多久恢复色场漂移；太短会在惯性滑动收尾时反复启停，太长则恢复得迟钝。 */
+/** 停止滚动多久后恢复色场动画；过短会在惯性滑动收尾时反复启停，过长则恢复迟缓。 */
 private const val AmbientScrollIdleMs = 260L
 
-/** 只有导航栏时底部占用的高度，首帧尚未实测前先用它估算。 */
+/** 仅有导航栏时底部占用的高度，首帧实测前用它估算。 */
 private val NavBarOnlyHeight: Dp = 82.dp
 
-/** 应用内提示的驻留时间；够读完一句话，又不至于挡着操作。 */
+/** 应用内提示的显示时长，足够读完一句话且不会长时间遮挡操作。 */
 private const val NOTICE_DURATION_MS = 2_400L
 
-/** 播放页控制区的粗略高度，仅用于把提示条抬到控制条上方。 */
+/** 播放页控制区的近似高度，仅用于把提示条放在控制条上方。 */
 private val PlayerControlsReserve: Dp = 120.dp
 
-// 迷你播放条只呈现当前曲目与播放键
+// 迷你播放条只显示当前曲目与播放键
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
 /**
  * 迷你播放条。
  *
- * 一条与导航栏同宽的悬浮胶囊，自身不铺底色，只描一圈极淡的边：
- * 已播放的部分由压暗的强调色填出来，未播放的部分透出下面的列表，
- * 因此它是「浮在内容上的一层」，而不是把一整行涂满的色带。
+ * 与导航栏同宽的悬浮胶囊，自身不铺底色，只描一圈淡色边框。
+ * 已播放部分用低透明度的强调色填充，未播放部分透出下方的列表，
+ * 因此它叠在内容之上，不使用整行填色的背景。
  */
 @Composable
 private fun MiniPlayer(
@@ -1779,11 +1775,11 @@ private fun MiniPlayer(
     queueContent: @Composable () -> Unit,
 ) {
     val window = LocalWindowSize.current
-    // 胶囊只订阅播放/暂停：缓冲、时长、切歌回调都在手势与进度绘制里实时读取，
-    // 否则冷启动开始播放的几次快照变化会在胶囊入场途中触发重组与语义检查。
+    // 胶囊只订阅播放与暂停状态；缓冲、时长与切歌回调在手势和进度绘制中实时读取，
+    // 否则冷启动播放时的几次快照变化会在入场途中触发重组与语义检查。
     val isPlaying = selectMiniPlaying(state)
 
-    // 折叠时是一条胶囊，展开时同一块矩形长高：圆角不变，形状自然从胶囊变成圆角面板。
+    // 折叠时为胶囊形状，展开时同一块矩形增高，圆角保持不变，从胶囊变为圆角面板。
     val height by animateDpAsState(
         targetValue = if (queueOpen) MiniPlayerExpandedHeight else MiniPlayerCollapsedHeight,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
@@ -1815,12 +1811,12 @@ private fun MiniPlayer(
             .widthIn(max = window.barsMaxWidth)
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)
-            // 过渡动画在覆盖层里画同一只胶囊，真实胶囊先隐起来避免重影。
+            // 过渡动画在覆盖层中绘制同一个胶囊，真实胶囊先隐藏以避免重影。
             .graphicsLayer { alpha = if (hideCapsule()) 0f else 1f },
     ) {
-        // 长按调整进度：拖动期间不暂停播放，松手才提交目标位置
+        // 长按拖动调整进度，松手提交，不暂停播放
         // agents see: .agents/memories/codes/ui-App.md#长按胶囊调整播放进度
-        // 双层胶囊：外壳铺一圈半透明亮色包边，内层再铺底色，中间隔出可见的宽边。
+        // 双层胶囊：外壳使用半透明亮色包边，内层铺底色，中间留出可见的边框宽度。
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = CapsuleBezelAlpha),
             shape = shape,
@@ -1833,19 +1829,19 @@ private fun MiniPlayer(
                     onCapsuleBoundsChanged(coordinates.boundsInRoot())
                 }
                 .pointerInput(trackId, scrubEnabled) {
-                    // 点击与长按拖动合在一个手势里：Surface 的 clickable 在内层，
-                    // 外层手势消费抬手拦不住它，因此不用 onClick 委托点击。
+                    // 点击与长按拖动合并在同一手势中：Surface 的 clickable 位于内层，
+                    // 外层手势消费抬手事件无法阻止它，因此不通过 onClick 委托点击。
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (latestHideCapsule.value()) return@awaitEachGesture
-                        // 播放键、队列键等子按钮已经消费按下，不归胶囊处理。
+                        // 播放键、队列键等子按钮已消费按下事件，不由胶囊处理。
                         if (down.isConsumed) return@awaitEachGesture
                         val press = PressInteraction.Press(down.position - Offset(bezelPx, bezelPx))
                         interactionSource.tryEmit(press)
                         var pressActive = true
 
                         try {
-                            // 等长按超时或抬手：超时返回 null 才进入进度调整。
+                            // 等待长按超时或抬手，超时返回 null 时才进入进度调整。
                             val settled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -1910,7 +1906,7 @@ private fun MiniPlayer(
                                 Playback.controller.seekTo((target * total).toLong().coerceIn(0L, total))
                             }
                         } finally {
-                            // 手势被取消（换曲、切走页面）时也要收尾，气泡不能停留在界面上。
+                            // 手势被取消（换曲或切换页面）时也要收尾，避免气泡残留在界面上。
                             if (pressActive) interactionSource.tryEmit(PressInteraction.Cancel(press))
                             scrubFraction = null
                             scrubCanceled = false
@@ -1930,8 +1926,8 @@ private fun MiniPlayer(
                         .fillMaxSize()
                         .indication(interactionSource, LocalIndication.current),
                 ) {
-                    // 强调色进度铺满整块：折叠时是胶囊的底色，展开后只有露出的边角能看到。
-                    // 过渡期间真实胶囊虽被隐藏，仍要跟上进度，否则交接的第一帧会闪回旧进度。
+                    // 强调色进度铺满整块区域：折叠时作为胶囊底色，展开后只在露出的边角可见。
+                    // 过渡期间真实胶囊虽然隐藏，仍需同步进度，否则交接的第一帧会显示旧进度。
                     CapsuleProgressHost(
                         durationProvider = { state.playback.value.durationMs },
                         scrubFraction = scrubFraction,
@@ -1952,7 +1948,7 @@ private fun MiniPlayer(
                             }
                         },
                     ) {
-                        // 折叠行：高度固定，展开时上半部分保持原样。
+                        // 折叠行高度固定，展开时上半部分保持原样。
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1960,8 +1956,8 @@ private fun MiniPlayer(
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // 封面外框与手势保持在固定容器上，内部封面切歌时才做淡变；
-                            // 过渡状态只跟展示快照，不读库引用或完整曲目对象。
+                            // 封面外框与手势保持在固定容器上，仅内部封面在切歌时做淡变。
+                            // 过渡状态只依赖展示快照
                             // agents see: .agents/memories/codes/ui-App.md#迷你播放条的信息来源
                             Box(
                                 modifier = Modifier
@@ -2001,7 +1997,7 @@ private fun MiniPlayer(
                                                         change.uptimeMillis - down.uptimeMillis >=
                                                         viewConfiguration.longPressTimeoutMillis
                                                     ) {
-                                                        // 长按进入进度调整，不再当作上滑展开。
+                                                        // 长按进入进度调整，不作为上滑展开处理。
                                                         break
                                                     }
                                                 } else {
@@ -2081,7 +2077,7 @@ private fun MiniPlayer(
 
                             Spacer(Modifier.width(4.dp))
 
-                            // 队列入口：点一下把胶囊长开，再点收回。
+                            // 队列入口：点击展开胶囊，再次点击收回。
                             Box(
                                 modifier = Modifier.graphicsLayer {
                                     alpha = revealPhase(capsuleElementReveal(), 0.3f, 1f)
@@ -2131,7 +2127,7 @@ private fun MiniPlayer(
                             }
                         }
 
-                        // 展开区：队列在里面滚动，右下角给出「全部」入口。
+                        // 展开区域：队列在其中滚动，右下角提供「全部」入口。
                         AnimatedVisibility(
                             visible = queueOpen,
                             enter = fadeIn(tween(140, delayMillis = 60)),
@@ -2153,7 +2149,7 @@ private fun MiniPlayer(
                                     TextButton(onClick = onOpenFullQueue) { Text("全部") }
                                 }
 
-                                // 展开区单独给一层实底：胶囊的进度底色会透上来，列表浮在上面会显得脏。
+                                // 展开区单独使用一层实色背景，避免胶囊的进度底色透出，使列表显示发脏。
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     shape = RoundedCornerShape(FollowRadius.large),
@@ -2187,7 +2183,7 @@ private fun MiniPlayer(
             }
         }
 
-        // 气泡必须放在胶囊外：内层 Surface 会把内容裁到形状里。
+        // 气泡必须放在胶囊外部，因为内层 Surface 会把内容裁剪到自身形状内。
         scrubFraction?.let { fraction ->
             val total = state.playback.value.durationMs
             val targetMs = (fraction * total).toLong().coerceIn(0L, total)
@@ -2223,8 +2219,8 @@ private fun MiniPlayer(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
-                    // 气泡画在胶囊上方，但量高按 0 上报：否则父容器会把气泡高度算进去，
-                    // 整条胶囊被顶高；位置在放置阶段直接按自身高度上移，不必回填状态。
+                    // 气泡显示在胶囊上方，但测量高度按 0 上报，避免父容器计入气泡高度而撑高胶囊。
+                    // 位置在放置阶段按自身高度上移，不必回写状态。
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, 0) {
@@ -2237,8 +2233,8 @@ private fun MiniPlayer(
 }
 
 /**
- * 迷你播放条的进度底色宿主：把隐藏状态的读取放进这个小组合，
- * 过渡结束后隐藏标记翻转只重组这一小块，不会让整条胶囊重新组合。
+ * 迷你播放条的进度底色宿主：把隐藏状态的读取放在这个小组合中，
+ * 过渡结束后隐藏标记翻转只重组这一小块，不会让整条胶囊重组。
  */
 @Composable
 private fun CapsuleProgressHost(
@@ -2251,8 +2247,8 @@ private fun CapsuleProgressHost(
     reveal: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    // 收起动画每帧都改进度，隐藏标记只在交接阈值翻转一次；
-    // 用派生状态只在布尔值变化时重组，不把逐帧进度读进组合。
+    // 收起动画每帧都会更新进度，隐藏标记只在交接阈值翻转一次。
+    // 用派生状态只在布尔值变化时重组，避免把逐帧进度读进组合。
     val latestHideCapsule = rememberUpdatedState(hideCapsule)
     val capsuleHidden by remember { derivedStateOf { latestHideCapsule.value() } }
     CompositionLocalProvider(
@@ -2270,7 +2266,7 @@ private fun CapsuleProgressHost(
     }
 }
 
-/** 长按调整进度时，气泡里的一句歌词。 */
+/** 长按调整进度时气泡中的一句歌词。 */
 private data class ScrubLyricLine(
     val index: Int,
     val text: String,
@@ -2279,7 +2275,7 @@ private data class ScrubLyricLine(
     val past: Boolean,
 )
 
-/** 气泡显示的三句歌词窗口；当前句居中，前后各一句作上下文。 */
+/** 气泡显示的三句歌词窗口，当前句居中，前后各一句作为上下文。 */
 private data class ScrubLyricWindow(
     val currentIndex: Int,
     val lines: List<ScrubLyricLine>,
@@ -2288,9 +2284,9 @@ private data class ScrubLyricWindow(
 /**
  * 长按调整进度时的提示气泡。
  *
- * 宽胶囊一行内缩 12dp；歌词沿用歌词页的排版与层次：当前句加粗点亮，
- * 前后句按距离压暗、缩小并轻微模糊，长句自动折行。换句按时间方向滑入滑出，
- * 气泡高度弹簧过渡，底部始终钉在胶囊上方。
+ * 布局与胶囊同宽并在两侧内缩 12dp。歌词沿用歌词页的排版与层次：
+ * 当前句加粗并使用主色，前后句按距离降低透明度、缩小并轻微模糊，长句自动折行。
+ * 换句按时间方向滑入滑出，气泡高度使用弹簧过渡，底部固定在胶囊上方。
  */
 @Composable
 private fun ScrubBubble(
@@ -2360,7 +2356,7 @@ private fun ScrubBubble(
     }
 }
 
-/** 气泡里的歌词窗口：字体、字重、译文与明暗层次都取自 [LyricStyle]。 */
+/** 气泡中的歌词窗口，字体、字重、译文与明暗层次均取自 [LyricStyle]。 */
 @Composable
 private fun ScrubLyricColumn(lines: List<ScrubLyricLine>) {
     val fontFamily = rememberLyricFontFamily()
@@ -2430,10 +2426,10 @@ private fun ScrubLyricColumn(lines: List<ScrubLyricLine>) {
     }
 }
 
-// IconButton 自带 48dp 最小触控区，会超出定制胶囊的留白范围
+// 最小触控区会超出胶囊范围
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的按钮与包边
 /**
- * 胶囊内的圆形按钮：尺寸完全由调用方决定，不受 M3 最小触控区影响。
+ * 胶囊内的圆形按钮，尺寸由调用方决定，不受 Material 3 最小触控区限制。
  */
 @Composable
 private fun CapsuleButton(
@@ -2457,35 +2453,35 @@ private fun CapsuleButton(
     }
 }
 
-/** 双层胶囊的包边宽度，内层圆角相应减去这一圈。 */
+/** 双层胶囊的包边宽度，内层圆角相应减去该宽度。 */
 private val MiniPlayerBezel: Dp = 4.dp
 
-/** 迷你播放条折叠时的外胶囊高度：比导航栏高一档，内部元素才有放大空间。 */
+/** 迷你播放条折叠时的外胶囊高度，比导航栏更高，为内部元素留出放大空间。 */
 private val MiniPlayerCollapsedHeight: Dp = 80.dp
 
-/** 折叠行高度：外胶囊扣掉上下各 2dp 的包边。 */
+/** 折叠行高度：外胶囊高度减去上下两侧的包边宽度。 */
 private val MiniPlayerRowHeight: Dp = MiniPlayerCollapsedHeight - MiniPlayerBezel * 2
 
-/** 展开后的外胶囊高度：队列区仍能露出三首多一点。 */
+/** 展开后的外胶囊高度，队列区可显示三行多一点。 */
 private val MiniPlayerExpandedHeight: Dp = 340.dp
 
-/** 下滑跟手时，用拖动进度的前 1/4 就完成歌词视口高度居中。 */
+/** 下滑拖动时，拖动进度的前 1/4 用于完成歌词视口高度居中。 */
 private const val LyricsCenterLeadFactor = 4f
 
-/** 播放页三页的下标：封面 / 歌词 / 统计。 */
+/** 播放页三个页面的下标：封面、歌词、统计。 */
 private const val PlayerPageCover = 0
 private const val PlayerPageLyrics = 1
 private const val PlayerPageStats = 2
 
-/** 胶囊上滑/播放页下滑的跟手行程：屏高的四成，拖完整个容器收拢或展开到全屏。 */
+/** 胶囊上滑与播放页下滑的拖动行程为屏幕高度的 0.4 倍，拖完可将容器展开到全屏或收拢回胶囊。 */
 private const val OpenDragRangeFraction = 0.4f
 
-/** 松手时判定完成展开/收起的进度阈值与速度阈值。 */
+/** 松手时判断展开或收起是否完成的进度阈值与速度阈值。 */
 private const val OpenDragCompleteProgress = 0.28f
 private const val DismissCompleteProgress = 0.72f
 private const val DragCompleteVelocityPxPerSec = 900f
 
-/** 胶囊圆角：折叠时等于半高，正好是完整胶囊；展开后仍是圆角面板。 */
+/** 胶囊圆角：折叠时等于外胶囊高度的一半，展开后仍保持圆角面板。 */
 private val MiniPlayerCorner: Dp = 40.dp
 
 /** 长按调整进度时上滑取消的阈值。 */
@@ -2494,14 +2490,14 @@ private val ScrubCancelThreshold: Dp = 48.dp
 /** 进度气泡与胶囊之间的间距。 */
 private val ScrubBubbleGap: Dp = 10.dp
 
-/** 气泡里相邻歌词句之间的距离；比歌词页略紧，气泡不至于过高。 */
+/** 气泡中相邻歌词之间的距离，比歌词页略小，避免气泡过高。 */
 private val ScrubLyricGap: Dp = 10.dp
 
 /**
  * 悬浮胶囊导航。
  *
- * 四个入口平分宽度、图标在上文字在下，选中只换颜色与底色；歌单并入曲库，不单列：
- * 不做宽度动画，切换时不会把相邻项挤开，也不会逐帧重排整条导航。
+ * 四个入口平分宽度，图标在上、文字在下，选中时只改变颜色与底色。歌单并入曲库，不单独列出。
+ * 不设置宽度动画，切换时不会挤开相邻项，也不会逐帧重排整条导航。
  */
 @Composable
 private fun FloatingNavBar(

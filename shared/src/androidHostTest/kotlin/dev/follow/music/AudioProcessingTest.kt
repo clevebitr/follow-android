@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 响度均衡与交叉淡化的纯计算：增益上下限、峰值保护、静音门限与等功率曲线。 */
+/** 响度均衡与交叉淡化的纯计算测试：增益上下限、峰值保护、静音门限与等功率曲线。 */
 class AudioProcessingTest {
 
     @Test
@@ -21,15 +21,15 @@ class AudioProcessingTest {
 
     @Test
     fun normalizationGainIsClampedAndPeakSafe() {
-        // 很小的声音最多提升到 MaxGain，不会被无上限放大。
+        // 输入音量很低时，增益上限为 MaxGain，不会无限放大。
         val quiet = LoudnessMath.normalizationGain(0.003f, 0.004f, -16f)
         assertEquals(LoudnessMath.MaxGain, quiet)
 
-        // 很响的声音最多衰减到 MinGain。
+        // 输入音量很高时，衰减上限为 MinGain。
         val loud = LoudnessMath.normalizationGain(0.8f, 0.9f, -16f)
         assertEquals(LoudnessMath.MinGain, loud)
 
-        // 峰值已经接近满幅时，即使目标更高也不能把增益推过峰值上限。
+        // 峰值接近满幅时，即使目标响度更高，增益也不能超过峰值上限。
         val peakLimited = LoudnessMath.normalizationGain(0.2f, 0.79f, -12f)
         assertTrue(peakLimited!! <= LoudnessMath.PeakCeiling / 0.79f + 1e-4f)
     }

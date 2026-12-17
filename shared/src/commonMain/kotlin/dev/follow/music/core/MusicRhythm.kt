@@ -3,9 +3,9 @@ package dev.follow.music.core
 /**
  * 音乐律动的一帧快照。
  *
- * 三个量都归一到 0..1：整体响度、低频能量与起拍脉冲。
- * 由播放链的音频处理器写入，界面按自己的刷新节拍读取；不用 Compose 状态，
- * 避免 50Hz 的音频更新推动任何重组。
+ * 三个量都归一化到 0..1：整体响度、低频能量与起拍脉冲。
+ * 由播放链的音频处理器写入，界面按自己的刷新节拍读取；不使用 Compose 状态，
+ * 避免 50Hz 的音频更新触发重组。
  */
 data class MusicRhythmSnapshot(
     val level: Float = 0f,
@@ -13,10 +13,10 @@ data class MusicRhythmSnapshot(
     val pulse: Float = 0f,
 )
 
-/** 当前音频律动的跨层快照；整个对象只在播放进程内共享。 */
+/** 当前音频律动的快照，仅在播放进程内共享。 */
 object MusicRhythm {
 
-    /** 界面关闭律动背景时置 false，音频处理器据此跳过整段分析。 */
+    /** 界面关闭律动背景时设为 false，音频处理器据此跳过分析。 */
     @Volatile
     var enabled: Boolean = true
 

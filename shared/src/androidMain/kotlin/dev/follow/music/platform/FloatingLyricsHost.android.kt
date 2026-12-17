@@ -8,8 +8,8 @@ import dev.follow.music.overlay.FloatingLyricsService
 /**
  * 悬浮歌词的平台入口（Android）。
  *
- * 只做三件事：查权限、启停服务、通知服务重读设置；
- * 窗口与手势都在 [FloatingLyricsService] 与它持有的宿主里。
+ * 只负责权限查询、服务启停与通知服务重新读取设置；
+ * 窗口与手势由 [FloatingLyricsService] 及其持有的宿主负责。
  */
 actual object FloatingLyricsHost {
 
@@ -26,8 +26,8 @@ actual object FloatingLyricsHost {
     }
 
     actual fun start(): Boolean {
-        // 不拿 canDrawOverlays 当硬门禁：个别 ROM 的授权状态读不准，
-        // 真正的判定交给添加窗口那一步，失败会写入运行日志。
+        // 不以 canDrawOverlays 作为前置条件：部分 ROM 的授权状态读取不准确，
+        // 实际结果由添加窗口时判定，失败会写入运行日志。
         val context = AppContextHolder.context
         return runCatching {
             context.startForegroundService(
@@ -38,7 +38,7 @@ actual object FloatingLyricsHost {
 
     actual fun stop() {
         val context = AppContextHolder.context
-        // 用 stopService 而不是给服务发指令：关闭动作不该依赖后台启动的允许与否。
+        // 直接调用 stopService，而不向服务发送指令：关闭动作不应依赖后台启动是否被允许。
         context.stopService(BASE_INTENT(context))
     }
 

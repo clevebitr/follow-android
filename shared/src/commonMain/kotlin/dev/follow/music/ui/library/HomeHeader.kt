@@ -67,29 +67,29 @@ import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.currentIsDarkTheme
 import dev.follow.music.ui.theme.rememberFluidColors
 
-/** 聚合块入场的总时长；各段错落都落在这一条进度里。 */
+/** 聚合块入场动画的总时长；各段的错落入场都在这一条进度内完成。 */
 private const val HomeEntranceMs = 420
 
-/** 错落入场时每段的位移距离；只挪几像素，不参与布局测量。 */
+/** 错落入场时每段的位移距离；只移动几像素，不参与布局测量。 */
 private val HomeEntranceRise = 6.dp
 
-/** 主卡封面的边长与圆角；圆角取 20dp 档。 */
+/** 主卡封面的边长与播放按钮的边长。 */
 private val HeroCoverSize = 104.dp
 private val HeroPlaySize = 56.dp
 
 /** 小组件方块的高度：两颗并排时等高。 */
 private val WidgetTileHeight = 112.dp
 
-/** 近七日迷你柱状图的柱子尺寸。 */
+/** 近七日迷你柱状图中柱子的尺寸。 */
 private val BarWidth = 3.dp
 private val BarGap = 2.dp
 private val BarMaxHeight = 14.dp
 private val BarMinHeight = 3.dp
 
-/** 最近添加横排里每格的封面边长与格宽。 */
+/** 最近添加横排中每格的宽度与封面边长。 */
 private val RecentTileSize = 96.dp
 
-/** 歌单横排里每格的封面边长与格宽。 */
+/** 歌单横排中每格的宽度与封面边长。 */
 private val PlaylistTileSize = 112.dp
 
 /** 常听艺人圆头像的边长、圆角与格宽。 */
@@ -101,15 +101,15 @@ private val ArtistCellWidth = 72.dp
 private const val HeroTintDark = 0.26f
 private const val HeroTintLight = 0.14f
 
-// 聚合块只消费既有字段，入场只播一次
+// 聚合块只读取既有字段，入场动画只播放一次
 // agents see: .agents/memories/codes/ui-HomeHeader.md#聚合块的入场与高度约束
 /**
- * 曲库页的聚合头部：主卡（继续收听 / 开始收听）、今日收听与随机播放、最近添加、
+ * 曲库页的聚合头部：主卡（继续收听或开始收听）、今日收听与随机播放、最近添加、
  * 歌单与常听艺人。
  *
- * 只消费既有字段（续播点、加入时间、艺人收听统计、统计快照），不新增数据层；
- * 各段在没有数据时整块不渲染，因此空曲库与新建曲库都不会露出空洞。
- * 头部本身不带外边距，横向留白由外层列表的 contentPadding 给出。
+ * 只读取既有字段（续播点、加入时间、艺人收听统计、统计快照），不新增数据层；
+ * 各段在没有数据时不渲染，因此空曲库与新建曲库都不会出现空白区域。
+ * 头部本身不带外边距，横向留白由外层列表的 contentPadding 提供。
  */
 @Composable
 internal fun HomeHeader(
@@ -120,7 +120,7 @@ internal fun HomeHeader(
     modifier: Modifier = Modifier,
 ) {
     val resumeTrack = remember(tracks) { continueListeningTrack(tracks) }
-    // 没有可续播的曲目时主卡不消失，改用最新加入的一首作为「开始收听」。
+    // 没有可续播的曲目时主卡不隐藏，改用最新加入的一首作为「开始收听」。
     val heroTrack = remember(resumeTrack, tracks) {
         resumeTrack ?: tracks.filterNot { it.pendingSource }.maxByOrNull { it.addedAtMs }
     }
@@ -220,7 +220,7 @@ internal fun HomeHeader(
     }
 }
 
-/** 聚合块里的一段：按总进度切片做淡入与上移，只在绘制阶段读进度。 */
+/** 聚合块中的一段：按总进度区间淡入并上移，只在绘制阶段读取进度。 */
 @Composable
 private fun EntranceSection(
     reveal: Animatable<Float, *>,
@@ -251,8 +251,8 @@ private fun HomeSectionTitle(text: String) {
 /**
  * 主卡：大封面、曲名与续播进度。
  *
- * 有续播点时是「继续收听」，整卡点击即续播；没有续播点时换成最新加入的一首，
- * 标题改为「开始收听」，不显示进度。底色叠一层当前封面色调，和整窗环境色场同族。
+ * 有续播点时显示「继续收听」，点击整卡即续播；没有续播点时换成最新加入的一首，
+ * 标题改为「开始收听」，不显示进度。底色叠加一层当前封面的色调，与窗口环境色使用同一来源。
  */
 @Composable
 private fun ContinueHero(
@@ -320,7 +320,7 @@ private fun ContinueHero(
                         }
                     }
                     Spacer(Modifier.width(12.dp))
-                    // 装饰性图标：整卡已经可点，这里不再套第二层可点击容器。
+                    // 装饰性图标：整卡已可点击，这里不再嵌套第二层可点击容器。
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
@@ -341,7 +341,7 @@ private fun ContinueHero(
     }
 }
 
-/** 续播进度：粗一点的轨道加「已听 / 总时长」。 */
+/** 续播进度：进度轨道与「已听 / 总时长」文本。 */
 @Composable
 private fun ResumeProgress(track: Track) {
     val resumeMs = resumePointMs(track)
@@ -388,7 +388,7 @@ private fun HomeWidgetRow(state: FollowAppState) {
     }
 }
 
-/** 今日收听：今日时长、近七日迷你柱状图与连续天数，点击进统计页。 */
+/** 今日收听：今日时长、近七日迷你柱状图与连续天数，点击进入统计页。 */
 @Composable
 private fun TodayListeningTile(
     state: FollowAppState,
@@ -444,7 +444,7 @@ private fun TodayListeningTile(
     }
 }
 
-/** 近七日迷你柱状图：高度按窗口内峰值归一，今日用实色。 */
+/** 近七日迷你柱状图：高度按窗口内峰值归一化，今日使用实色。 */
 @Composable
 private fun WeeklyBars(daily: List<DailyListening>) {
     val peak = remember(daily) { daily.maxOfOrNull { it.listenedMs } ?: 0L }
@@ -472,7 +472,7 @@ private fun WeeklyBars(daily: List<DailyListening>) {
     }
 }
 
-/** 随机播放：曲库随机抽一首开始播放。 */
+/** 随机播放：从曲库随机抽取一首开始播放。 */
 @Composable
 private fun ShuffleTile(
     onShuffle: () -> Unit,
@@ -522,7 +522,7 @@ private fun ShuffleTile(
     }
 }
 
-/** 歌单的一格：封面在上，名称与首数在下面。 */
+/** 歌单的一格：封面在上，名称与歌曲数在下面。 */
 @Composable
 private fun PlaylistTile(
     playlist: Playlist,
@@ -557,7 +557,7 @@ private fun PlaylistTile(
     }
 }
 
-/** 歌单横排末尾的新建位。 */
+/** 歌单横排末尾的新建歌单入口。 */
 @Composable
 private fun NewPlaylistTile(onClick: () -> Unit) {
     Column(modifier = Modifier.width(PlaylistTileSize)) {

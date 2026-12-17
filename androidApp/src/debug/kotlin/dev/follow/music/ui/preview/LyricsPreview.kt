@@ -17,8 +17,8 @@ import dev.follow.music.ui.theme.FollowTheme
  * 歌词页的预览。
  *
  * 逐字、折行、行级、前奏圆点、对唱和声五种样本分别对应渲染逻辑的五个分支，
- * 调整擦色、排版、圆点或副行时看这几张图即可。
- * 位置取一个固定时间点，预览因此是静止的，方便对比改动前后。
+ * 修改擦色、排版、圆点或副行渲染时可参考这几张预览。
+ * 位置取固定时间点，预览保持静止，便于对比改动前后。
  */
 @Preview(name = "歌词 · 逐字", widthDp = 360, heightDp = 640)
 @Composable
@@ -68,7 +68,7 @@ private fun LyricsStage(lines: List<LyricLine>, positionMs: Long) {
             AppleMusicLyrics(
                 lines = lines,
                 position = { positionMs },
-                // 暂停态只跟随位置，不跑逐帧外推，预览因此稳定在一帧上。
+                // 暂停状态下只使用给定位置，不做逐帧外推，预览因此固定在同一帧。
                 isPlaying = false,
                 onSeek = {},
                 emptyContent = {
