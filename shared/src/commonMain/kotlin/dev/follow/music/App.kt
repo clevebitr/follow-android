@@ -291,28 +291,33 @@ fun App(
         }
     }
 
-    LaunchedEffect(sharedText) {
+    // 分享文本、歌单文件与通知入口都要等曲库读入后再消费，否则导入结果会被随后读回的旧曲库覆盖。
+    LaunchedEffect(sharedText, state.bootLoaded) {
         val text = sharedText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!state.bootLoaded) return@LaunchedEffect
         state.submitInput(text)
         onSharedTextConsumed()
     }
 
     // 「打开方式」送来歌单 JSON 时直接按歌单分享导入，不经链接解析。
-    LaunchedEffect(sharedPlaylistText) {
+    LaunchedEffect(sharedPlaylistText, state.bootLoaded) {
         val text = sharedPlaylistText?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!state.bootLoaded) return@LaunchedEffect
         state.importSharedPlaylist(text)
         onSharedPlaylistTextConsumed()
     }
 
-    LaunchedEffect(openPlayerRequest) {
-        if (!openPlayerRequest) return@LaunchedEffect
+    LaunchedEffect(openPlayerRequest, state.bootLoaded) {
+        if (!openPlayerRequest || !state.bootLoaded) return@LaunchedEffect
         state.navigateTo(Screen.Player)
         onOpenPlayerConsumed()
     }
 
     // 歌词归属与当前曲目不一致时补取：从后台恢复、自动切歌都走这条兜底。
-    LaunchedEffect(displayPlayback.trackId) {
-        val currentId = trackDisplay?.id ?: return@LaunchedEffect
+    // 曲库异步读入后展示曲目才会出现，键里要带上展示曲目 id，否则启动时正在播放的歌不会补取歌词。
+    val displayedTrackId = trackDisplay?.id
+    LaunchedEffect(displayPlayback.trackId, displayedTrackId) {
+        val currentId = displayedTrackId ?: return@LaunchedEffect
         if (state.lyricsTrackId != currentId) {
             state.displayedTrack(displayPlayback.trackId)?.let { state.loadLyrics(it) }
         }
@@ -322,8 +327,10 @@ fun App(
         if (state.screen is Screen.Settings) state.refreshStorage()
     }
 
-    // 上次开着悬浮歌词、权限还在，就随应用启动恢复；权限被收回时保持关闭状态。
-    LaunchedEffect(Unit) {
+    // 上次开着悬浮歌词、权限还在，就随应用启动恢复；等启动数据读入后再判断，
+    // 否则读盘完成前开关总是默认关闭，浮层不会被自动拉起。
+    LaunchedEffect(state.bootLoaded) {
+        if (!state.bootLoaded) return@LaunchedEffect
         if (state.floatingLyrics.enabled && FloatingLyricsHost.overlayPermissionGranted()) {
             FloatingLyricsHost.start()
         }
@@ -1154,12 +1161,14 @@ private fun AppThemeHost(
     var appliedUrl by remember { mutableStateOf(coverUrl) }
     val latestSettled = rememberUpdatedState(settled)
     LaunchedEffect(coverUrl) {
-        if (coverUrl != appliedUrl) {
+        if (coverUrl == appliedUrl) return@LaunchedEffect
+        // 启动时的首张封面（此前没有已应用的地址）立即应用；已有配色后再换封面才等待过渡静置。
+        if (appliedUrl != null) {
             snapshotFlow { latestSettled.value() }.first { it }
             // 再等一小段静置时间，让主题换色落在无动画的帧上，不和入场收尾抢帧预算。
             delay(ThemeApplyIdleDelayMs)
-            appliedUrl = coverUrl
         }
+        appliedUrl = coverUrl
     }
     val palette = rememberArtworkPalette(appliedUrl)
     FollowTheme(appearance = appearance, artworkSeed = palette.seed) {

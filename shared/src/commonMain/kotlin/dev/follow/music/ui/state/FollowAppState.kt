@@ -400,7 +400,11 @@ class FollowAppState(
     private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
     val notices: SharedFlow<String> = mutableNotices.asSharedFlow()
 
-    var library by mutableStateOf(LibraryStore.load())
+    var library by mutableStateOf(LibraryState())
+        private set
+
+    /** 启动数据是否已从磁盘读入：界面据此决定何时消费分享意图、恢复浮层与进入播放页。 */
+    var bootLoaded by mutableStateOf(false)
         private set
 
     private var lastTab: Screen = Screen.Library
@@ -496,7 +500,7 @@ class FollowAppState(
     var storage by mutableStateOf(StorageState())
         private set
 
-    var sync by mutableStateOf(SyncState(config = WebDavStore.load()))
+    var sync by mutableStateOf(SyncState())
         private set
 
     var chart by mutableStateOf(ChartState())
@@ -506,20 +510,20 @@ class FollowAppState(
     private var chartJob: Job? = null
     private var chartRequestToken: Long = 0L
 
-    var appearance by mutableStateOf(AppearanceStore.load())
+    var appearance by mutableStateOf(AppearanceSettings())
         private set
 
     /** 音频处理设置：响度均衡与歌曲交叉淡化。 */
-    var audioSettings by mutableStateOf(AudioSettingsStore.load())
+    var audioSettings by mutableStateOf(AudioProcessingSettings())
         private set
 
     /** 新手引导：首次启动自动打开，完成或跳过后落盘；设置里可重看。 */
-    private var onboardingCompleted = OnboardingStore.load().completed
-    var onboardingVisible by mutableStateOf(!onboardingCompleted)
+    private var onboardingCompleted = false
+    var onboardingVisible by mutableStateOf(false)
         private set
 
     /** 悬浮歌词设置：开关、样式与位置；落盘后通知浮层重读。 */
-    var floatingLyrics by mutableStateOf(FloatingLyricsStore.load())
+    var floatingLyrics by mutableStateOf(FloatingLyricsSettings())
         private set
 
     var batch by mutableStateOf(BatchState())
@@ -563,14 +567,25 @@ class FollowAppState(
     val playingUi: State<PlayingUi> get() = playingUiState
 
     init {
-        // 后台播放服务可能先于界面启动，设置要在状态中枢创建时就推给运行时。
-        AudioProcessingRuntime.update(audioSettings)
-        MusicRhythm.enabled = appearance.panelRhythmEnabled
-        refreshStats()
         // 冷启动即预热 HTTP 客户端，避免第一次点歌时把客户端初始化压在主线程上。
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch(Dispatchers.Default) {
             runCatching { FollowHttp }
+        }
+        // 曲库与设置放到后台读盘：主线程只接收一次读好的结果并更新状态。
+        // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+        scope.launch {
+            val boot = withContext(Dispatchers.Default) {
+                StartupSnapshot(
+                    library = LibraryStore.load(),
+                    syncConfig = WebDavStore.load(),
+                    appearance = AppearanceStore.load(),
+                    audioSettings = AudioSettingsStore.load(),
+                    onboardingCompleted = OnboardingStore.load().completed,
+                    floatingLyrics = FloatingLyricsStore.load(),
+                )
+            }
+            applyStartupSnapshot(boot)
         }
         // 单协程按顺序消费曲库快照：合并后的最后一份一定会在本次写入后落盘。
         scope.launch(Dispatchers.Default) {
@@ -582,6 +597,36 @@ class FollowAppState(
                 }
             }
         }
+    }
+
+    /** 后台读盘结果：一次性从后台送回主线程。 */
+    private data class StartupSnapshot(
+        val library: LibraryState,
+        val syncConfig: WebDavConfig,
+        val appearance: AppearanceSettings,
+        val audioSettings: AudioProcessingSettings,
+        val onboardingCompleted: Boolean,
+        val floatingLyrics: FloatingLyricsSettings,
+    )
+
+    private fun applyStartupSnapshot(snapshot: StartupSnapshot) {
+        library = snapshot.library
+        sync = SyncState(config = snapshot.syncConfig)
+        appearance = snapshot.appearance
+        audioSettings = snapshot.audioSettings
+        onboardingCompleted = snapshot.onboardingCompleted
+        onboardingVisible = !snapshot.onboardingCompleted
+        floatingLyrics = snapshot.floatingLyrics
+        // 后台播放服务可能先于界面启动，设置要在读盘完成后推给运行时。
+        AudioProcessingRuntime.update(audioSettings)
+        MusicRhythm.enabled = appearance.panelRhythmEnabled
+        refreshStats()
+        bootLoaded = true
+        startPlaybackCollectors()
+    }
+
+    /** 播放事件与进度的订阅：启动数据就绪后才开始，避免空曲库被当成真实状态落盘。 */
+    private fun startPlaybackCollectors() {
         scope.launch {
             playback.collect { snapshot -> onPlaybackEvent(snapshot) }
         }
@@ -3072,6 +3117,8 @@ class FollowAppState(
     )
 
     private fun persistLibrary() {
+        // 启动数据还没读回来时不得写盘，否则会把空曲库覆盖到旧数据上。
+        if (!bootLoaded) return
         val revision = ++libraryRevision
         persistRequests.trySend(LibraryPersistRequest(revision, librarySnapshot()))
         refreshStats()
