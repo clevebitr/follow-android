@@ -7,7 +7,7 @@ import dev.follow.music.ui.lyrics.lyricPeekSwitchDistance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 胶囊歌词预览的选行：与歌词页主行口径一致。 */
+/** 胶囊歌词预览的选行：与歌词页主行规则一致。 */
 class LyricPeekTest {
 
     private fun line(

@@ -17,7 +17,7 @@ enum class FloatingLyricsAlignment(val label: String) {
  * 渲染时才换算成 sp/dp 与 Color。所有默认值都按「黑底下压得住、白字不刺眼」调过。
  *
  * 只有一种文字色：已唱部分不是另一个颜色，而是同一个颜色提到接近不透明（见
- * `FloatingLyricsTone`），颜色统一才不会抢桌面与封面。
+ * `FloatingLyricsTone`），颜色统一才不会盖过桌面与封面。
  */
 @Serializable
 data class FloatingLyricsStyle(

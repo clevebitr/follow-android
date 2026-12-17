@@ -59,7 +59,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 这里统一给数据源注入请求头，播放器本身无需感知来源差异。
  *
  * 音频处理分两块：
- *  - 响度均衡：每个播放器都挂一个 [LoudnessNormalizerProcessor]，实时调增益并在播完后把测定结果落盘；
+ *  - 响度均衡：每个播放器都创建一个 [LoudnessNormalizerProcessor]，实时调增益并在播完后把测定结果保存到文件；
  *  - 交叉淡化：主播放器临近结尾时再起一个影子 ExoPlayer 预载下一首，
  *    等功率交叉完后把 MediaSession 的播放器切到影子实例，主实例退出（见 [CrossfadePhase]）。
  */
@@ -223,7 +223,7 @@ class FollowPlaybackService : MediaSessionService() {
         MusicRhythm.silence()
         serviceScope.cancel()
         // ioScope 不立刻取消：finishTrack 触发的缓存写入要能跑完，
-        // 限并行度为 1 时排在其后的关闭任务会在写盘完成后才执行。
+        // 限并行度为 1 时排在其后的关闭任务会在写入文件完成后才执行。
         val scopeToClose = ioScope
         scopeToClose.launch { scopeToClose.cancel() }
         // 播放用的网络客户端同样在这里回收连接与线程。
@@ -388,7 +388,7 @@ class FollowPlaybackService : MediaSessionService() {
             return
         }
         if (active.repeatMode == Player.REPEAT_MODE_ONE || active.currentMediaItemIndex != crossfadeSourceIndex) {
-            // 主播放器已经自动切到下一首：交给交接流程接管声音。
+            // 主播放器已经自动切到下一首：交给交接流程继续播放。
             if (active.currentMediaItem?.mediaId == secondaryTrackId) {
                 active.volume = 0f
                 secondary.volume = 1f

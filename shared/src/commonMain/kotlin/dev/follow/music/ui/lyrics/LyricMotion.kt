@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 歌词滚动与行缩放的弹簧参数和错峰延迟，口径对齐 AMLL 的 spring / stagger 实现。
+ * 歌词滚动与行缩放的弹簧参数和错峰延迟，规则对齐 AMLL 的 spring / stagger 实现。
  */
 
 /** 弹簧规格：对应 Compose `spring(stiffness, dampingRatio)`。 */
@@ -111,7 +111,7 @@ internal fun staggerDelaysMs(
 // 逐行弹簧须保留速度并按延迟入队
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐行位置弹簧与入场动效
 /**
- * 单行歌词位置弹簧，口径移植自 AMLL 的 `Spring`。
+ * 单行歌词位置弹簧，规则移植自 AMLL 的 `Spring`。
  *
  * 与 Compose `Animatable` 的关键差异：目标更新时保留当前速度按新目标重建解，
  * 带延迟的目标先入队、延迟到期才切换，期间的旧目标运动不被打断。

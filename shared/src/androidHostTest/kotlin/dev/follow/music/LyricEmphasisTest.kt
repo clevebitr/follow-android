@@ -27,7 +27,7 @@ class LyricEmphasisTest {
 
     @Test
     fun 长词按自己的时长缓慢上浮() {
-        // 2000ms 的词在 1 秒时还没升满，4 秒时才完全落位
+        // 2000ms 的词在 1 秒时还没升满，4 秒时才完全到位
         val mid = wordFloatEm(0, 2_000, 1_000)
         assertTrue(mid > 0f && mid < 0.05f * 0.9f)
         val end = wordFloatEm(0, 2_000, 2_000)

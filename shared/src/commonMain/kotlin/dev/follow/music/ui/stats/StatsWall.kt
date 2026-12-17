@@ -90,8 +90,8 @@ fun StatsWall(
     modifier: Modifier = Modifier,
 ) {
     // 统计在状态中枢里后台算好，这里只读快照，切页首帧不做聚合。
-    // 被播放页盖住或停在别的分区时不订阅 stats：每次起播都会刷新统计，
-    // 离屏的整面统计墙若跟着重组，会把播放页展开动画的帧预算吃掉。
+    // 被播放页盖住或停在别的分区时不订阅 stats：每次开始播放都会刷新统计，
+    // 离屏的整面统计墙若跟着重组，会把播放页展开动画的渲染时间占用。
     // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
     val visible = LocalTabContentVisible.current
     val cachedStats = remember { arrayOfNulls<ListeningStats>(1) }

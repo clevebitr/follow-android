@@ -147,7 +147,7 @@ fun FloatingLyricsCanvas(
         }
 
         // 下一句提前量好：快唱完时先按它的宽度把窗口扩开，
-        // 换行那一帧就不必再临时撑开——临时撑开会把长句裁在面板边缘上，看着像被挤压。
+        // 换行那一帧就不必再临时扩展宽度——临时扩展会把长句裁在面板边缘，看起来像被挤压。
         val nextRow = remember(lines, style, maxWidthPx, currentIndex) {
             lines.getOrNull(currentIndex + 1)?.let { line ->
                 measureFloatingRow(
@@ -414,14 +414,14 @@ internal val PanelOvershootRoom = 12.dp
 /** 进度描边的粗细。 */
 private val RingStrokeDp = 2.dp
 
-/** 未播放那一段描边的透明度：看得见轨迹，又不抢歌词。 */
+/** 未播放那一段描边的透明度：看得见轨迹，又不会盖过歌词。 */
 private const val RingTrackAlpha = 0.22f
 
 /**
  * 宽度的弹簧：偏硬、略欠阻尼，几十毫秒就走完大段，只留一点点回弹。
  *
  * 前段快，所以预扩那些时间（280..700ms）足够它到位；欠阻尼那点是「弹簧感」的来源。
- * 过冲只有行程的百分之一二，而面板两侧还留着内边距，文字不会被它裁到。
+ * 过冲只有行程的百分之一二，而面板两侧还保留内边距，文字不会被它裁到。
  */
 private val PanelWidthSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 650f)
 
@@ -460,7 +460,7 @@ private class FloatingLiftWord(
     val segments: List<FloatingLiftSegment>,
 )
 
-/** 字形矩形与已落位时的上移矩形；后者在排版时算好，逐帧不再平移分配。 */
+/** 字形矩形与已到位时的上移矩形；后者在排版时算好，逐帧不再平移分配。 */
 private class FloatingLiftSegment(val rect: Rect, val liftedRect: Rect)
 
 /** 绘制阶段复用的词级上浮列表、路径与羽化画刷。 */
@@ -473,7 +473,7 @@ private class FloatingDrawScratch {
     val settledPath = Path()
 }
 
-/** 当前帧该抬起的词：字形矩形、抬起高度与是否已落位。 */
+/** 当前帧该抬起的词：字形矩形、抬起高度与是否已到位。 */
 private class FloatingWordLift(
     var rect: Rect,
     var liftedRect: Rect,
@@ -489,7 +489,7 @@ private class DocumentSize(val width: Float, val height: Float)
  *
  * 只有换歌、改样式、改屏宽时才会跑：换来的是「窗口在整个播放期间不动」，
  * 而窗口一旦在播放中改尺寸，系统必然有一帧尺寸与位置对不上（方向性闪跳）。
- * 单行排版结果不留着，占内存没必要，逐句排版时再量一次。
+ * 单行排版结果不保留，占内存没必要，逐句排版时再量一次。
  */
 private fun measureDocumentSize(
     measurer: TextMeasurer,
@@ -716,7 +716,7 @@ private fun DrawScope.drawLyricRow(
             clipped.op(mask, lifted, PathOperation.Difference)
             clipPath(clipped) { drawContent() }
 
-            // 已经落位的词位移相同，并成一次裁剪与一次重画。
+            // 已经到位的词位移相同，并成一次裁剪与一次重画。
             var settledDy = Float.NaN
             for (index in 0 until liftCount) {
                 val lift = scratch.lifts[index]

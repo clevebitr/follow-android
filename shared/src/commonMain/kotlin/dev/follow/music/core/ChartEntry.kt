@@ -31,7 +31,7 @@ enum class MusicChart(val remoteId: Long, val title: String) {
  * 在本地曲库里找榜单条目对应的曲目。
  *
  * 先比「标题 + 艺人」的归一化文本，再退到只比标题：榜单里的艺人栏位常带多位合作者，
- * 而曲库标题来自哔哩哔哩投稿标题，两者很难完全一致，因此用包含关系兜底。
+ * 而曲库标题来自哔哩哔哩投稿标题，两者很难完全一致，因此退回包含关系匹配。
  */
 fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? =
     matchLocalTrack(tracks, entry.title, entry.artist)

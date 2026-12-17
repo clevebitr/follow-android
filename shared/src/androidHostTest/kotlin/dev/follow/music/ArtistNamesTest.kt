@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 多作者识别：分隔符、乐队名保护、展示串与统计口径。 */
+/** 多作者识别：分隔符、乐队名保护、展示串与统计规则。 */
 class ArtistNamesTest {
 
     @Test

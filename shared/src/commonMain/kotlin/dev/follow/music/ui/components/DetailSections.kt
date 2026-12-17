@@ -115,7 +115,7 @@ fun DetailEmptyCaption(text: String, modifier: Modifier = Modifier) {
  * 可展开的长文本（简介、专辑说明）。
  *
  * 超过 [collapsedLines] 行时先折起，点击正文或「展开」都能切换；
- * 文本本身不放进可滚动的点击区，避免与页面滚动抢手势。
+ * 文本本身不放进可滚动的点击区，避免与页面滚动冲突。
  */
 @Composable
 fun ExpandableDescription(

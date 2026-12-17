@@ -7,7 +7,7 @@ import dev.follow.music.core.LyricWord
 /**
  * 歌词解析。
  *
- * 需要同时吃下四种格式：
+ * 需要同时支持四种格式：
  *  - 标准 LRC：`[mm:ss.xx]`，可一行多时间戳，可带 `[offset:]`；
  *  - 增强 LRC：行内 `<mm:ss.xx>` 词级时间戳；
  *  - 网易云 yrc：`[行起始,行时长](词起始,词时长,0)文字…`，个别行是 JSON 格式的版权信息；

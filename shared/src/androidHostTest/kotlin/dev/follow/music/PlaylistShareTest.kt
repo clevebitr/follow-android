@@ -143,7 +143,7 @@ class PlaylistShareTest {
         val real = realTrack("r", title = "曲目甲", artist = "A / B")
 
         assertEquals("p1", findPlaceholderToClaim(listOf(real, byArtist, byTitle), "曲目甲", "A")?.id)
-        // 哔哩哔哩返回的作者是 UP 主名，对不上时退到只比标题（与趋势页同一口径）。
+        // 哔哩哔哩返回的作者是 UP 主名，对不上时退到只比标题（与趋势页同一规则）。
         assertEquals("p2", findPlaceholderToClaim(listOf(byArtist, byTitle), "曲目乙", "某 UP 主")?.id)
         assertNull(findPlaceholderToClaim(listOf(byArtist), "另一首", "A"))
     }

@@ -218,7 +218,7 @@ object NeteaseProvider : LyricProvider {
  * QQ 音乐：优先取 QRC 逐字歌词，退化到整行 LRC，作为网易云缺词或时长不匹配时的备选。
  *
  * 搜索接口带 `new_json=1` 时字段名与老接口不同（`mid` / `name` / `album.*`），
- * 两种都要认，否则候选条目会带着空 id 与空标题进列表，取词时一律变成「没有歌词」。
+ * 两种都要认，否则候选条目会带着空 id 与空标题进列表，获取歌词时一律变成「没有歌词」。
  */
 object QqMusicProvider : LyricProvider {
     override val id: String = "qq"
@@ -294,7 +294,7 @@ object QqMusicProvider : LyricProvider {
         return root.data?.song?.list.orEmpty().mapNotNull { song ->
             val songMid = song.mid.ifBlank { song.songmid }
             val title = song.name.ifBlank { song.songname }
-            // 没有 mid 就没法取词，没有歌名就没法参与匹配，直接丢弃。
+            // 没有 mid 就没法获取歌词，没有歌名就没法参与匹配，直接丢弃。
             if (songMid.isBlank() || title.isBlank()) return@mapNotNull null
 
             val albumMid = song.album?.mid?.takeIf { it.isNotBlank() } ?: song.albummid
@@ -315,7 +315,7 @@ object QqMusicProvider : LyricProvider {
         }
     }
 
-    /** QRC 解密后的结果缓存：逐字探测与选中取词共用一份，避免重复请求与解密。 */
+    /** QRC 解密后的结果缓存：逐字探测与手动选词共用一份，避免重复请求与解密。 */
     private val qrcCache = mutableMapOf<String, QrcPayload?>()
 
     /** 筛选歌词时会并发探测多条候选，缓存访问要互斥。 */
@@ -436,7 +436,7 @@ object QqMusicProvider : LyricProvider {
     }
 
     private suspend fun fetchMusicuLyric(songMid: String): Pair<String, String>? {
-        // u.y.qq.com 只吃 POST + JSON 体，参数名是 songMID 而不是 songmid。
+        // u.y.qq.com 只接受 POST + JSON 体，参数名是 songMID 而不是 songmid。
         val payload = """
             {"comm":{"ct":24,"cv":0},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$songMid","songID":0}}}
         """.trimIndent()

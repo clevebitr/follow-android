@@ -325,7 +325,7 @@ private class AndroidPlayerController(
             index = mediaController.currentMediaItemIndex.coerceAtLeast(0),
             shuffle = mediaController.shuffleModeEnabled,
             repeatMode = repeatMode,
-            // 进入就绪或再次缓冲说明上一次错误已经过去，错误提示随之清掉。
+            // 进入就绪或再次缓冲说明上一次错误已经过去，错误提示随之清除。
             error = when {
                 playerError != null -> playerError.message ?: "播放失败"
                 mediaController.playbackState == Player.STATE_READY -> null

@@ -62,7 +62,7 @@ data class WindowSize(
     val playerMaxWidth: Dp
         get() = width.coerceAtMost(PlayerMaxWidth)
 
-    /** 弹层里可滚动列表的高度上限：矮窗口不撑破，高窗口不空出一大片。 */
+    /** 弹层里可滚动列表的高度上限：矮窗口不超出范围，高窗口不留出大片空白。 */
     val sheetListMaxHeight: Dp
         get() = (height.value * 0.6f).toInt().dp.coerceIn(240.dp, 520.dp)
 
@@ -83,7 +83,7 @@ data class WindowSize(
         }
 }
 
-/** 窗口信息给出的 dp 尺寸转成令牌；尚不可用时按手机档位兜底。 */
+/** 窗口信息给出的 dp 尺寸转成令牌；尚不可用时按手机档位估算。 */
 fun windowSizeOf(container: DpSize): WindowSize =
     if (container.width.isSpecified && container.height.isSpecified) {
         WindowSize(width = container.width, height = container.height)

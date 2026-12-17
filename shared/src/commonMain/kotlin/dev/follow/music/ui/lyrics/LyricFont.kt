@@ -16,7 +16,7 @@ import org.jetbrains.compose.resources.Font
  * 按 wght 轴取档：只声明实际用到的 400 / 500 / 600 / 700，避免字体合成出不受控的假粗体。
  * 资源仅由歌词页使用，应用其余界面继续沿用系统字体。
  */
-// 歌词页字重由内置可变字体的 wght 轴控制，不再叠画仿粗体
+// 歌词页字重由内置可变字体的 wght 轴控制，不再重复绘制仿粗体
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
 @Composable
 internal fun rememberLyricFontFamily(): FontFamily {

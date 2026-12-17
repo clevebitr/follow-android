@@ -490,7 +490,7 @@ private fun FloatingLyricsGroup(state: FollowAppState) {
  * 音频处理分组。
  *
  * 响度均衡与交叉淡化各有一个开关和一条参数滑杆；
- * 滑杆拖动只改内存与运行时，松手才落盘，避免逐帧写文件。
+ * 滑杆拖动只改内存与运行时，松手才保存到文件，避免逐帧写文件。
  */
 @Composable
 private fun AudioProcessingGroup(state: FollowAppState) {

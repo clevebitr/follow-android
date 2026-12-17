@@ -40,7 +40,7 @@ object FloatingLyricsMotion {
     /** 单个词起始时上浮的高度（em）：0.0588em 在 26sp 下约一两像素，看着只是「抬了一下」。 */
     const val WordLiftEm = 0.0588f
 
-    /** 上浮到这个比例就当已经落位：剩下的位移不到十分之一像素，不值得每帧再算一次。 */
+    /** 上浮到这个比例就当已经到位：剩下的位移不到十分之一像素，不值得每帧再算一次。 */
     const val WordLiftSettled = 0.9f
 
     /** 上浮小于这个比例的词不动：省掉一次裁剪与重画。 */
@@ -55,7 +55,7 @@ object FloatingLyricsMotion {
     /** 参考项目用的 cubic-bezier(0.4, 0.1, 0, 1)：先快后慢，收尾不留尾巴。 */
     fun lineEase(t: Float): Float = cubicBezierEase(t.coerceIn(0f, 1f), 0.4f, 0.1f, 0f, 1f)
 
-    /** 词上浮的弹簧：稍微欠阻尼，落位时轻轻回弹一下。 */
+    /** 词上浮的弹簧：稍微欠阻尼，到位时轻轻回弹一下。 */
     private const val LiftOmega = 5f
     private const val LiftDamping = 0.93f
 

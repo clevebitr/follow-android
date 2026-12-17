@@ -64,7 +64,7 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 
-// 导入面板不自动跳页，解析与歌词重试靠世代号守卫
+// 导入面板不自动跳页，解析与歌词重试靠请求编号守卫
 // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#导入面板与加载指示器
 /**
  * 导入音乐面板。

@@ -42,7 +42,7 @@ private val PlainTextInset = 16.dp
 /** 有图标条目的文字左缩进：内边距 + 图标宽 + 图标与文字的间距。 */
 private val IconTextInset = 50.dp
 
-// 分隔线跟着条目走，不要写死缩进
+// 分隔线跟着条目走，不要固定缩进值
 // agents see: .agents/memories/codes/ui-ListSection.md#分组列表的排版约束
 /**
  * 分组列表。

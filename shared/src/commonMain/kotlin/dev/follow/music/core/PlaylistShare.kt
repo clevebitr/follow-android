@@ -164,7 +164,7 @@ fun findLibraryMatchFor(shared: SharedPlaylistTrack, tracks: List<Track>): Track
  * 导入链接解析成功后，在曲库里找可以被它认领的占位曲目。
  *
  * 完全同名且作者对得上优先；但哔哩哔哩返回的作者是 UP 主名，与歌曲作者常不一致，
- * 因此再退一步只比标题（与趋势页的本地匹配同一口径），宁可不认领也不乱认。
+ * 因此再退一步只比标题（与趋势页的本地匹配同一规则），宁可不认领也不乱认。
  */
 fun findPlaceholderToClaim(tracks: List<Track>, title: String, artist: String): Track? {
     val targetTitle = normalizeShareText(title)

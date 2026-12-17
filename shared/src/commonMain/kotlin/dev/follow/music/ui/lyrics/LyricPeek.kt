@@ -59,7 +59,7 @@ internal val LyricSpeakerChipPadding = 8.dp
 /** 当前行超出胶囊高度时的适配收缩时长；起点与视口 0.55 倍对齐。 */
 private const val PeekFitScaleMs = 220
 
-/** 胶囊预览当前行完整内容：与视口共用排版口径。 */
+/** 胶囊预览当前行完整内容：与视口共用排版规则。 */
 internal class LyricPeekRowContent(
     val mainIndex: Int,
     val startMs: Long,
@@ -86,7 +86,7 @@ internal class LyricPeekRowContent(
 /**
  * 测量当前行完整内容。
  *
- * 宽度与样式必须保持视口原始口径，不能再以缩放后的字号重排：
+ * 宽度与样式必须保持视口原始规则，不能再以缩放后的字号重排：
  * 折行位置、像素取整与字体度量任何一项不同都会在连续动画中露出跳变。
  */
 internal fun measureLyricPeekRow(
@@ -177,7 +177,7 @@ private class PeekEntry(
  * 胶囊预览的纵向轨道。
  *
  * 每行保留自己的绝对轨道位置与弹簧；换句只改目标，保留旧行当前速度，
- * 与歌词页逐行位置弹簧的口径一致。弹簧到位后只留下当前行，避免静止时露出相邻句。
+ * 与歌词页逐行位置弹簧的规则一致。弹簧到位后只留下当前行，避免静止时露出相邻句。
  */
 private class PeekTrack {
     val entries = mutableStateListOf<PeekEntry>()
@@ -230,7 +230,7 @@ private class PeekTrack {
             gapPx = gapScaled,
         )
         val newBase = old.baseCenterY + direction * spacing
-        // 连续快速换句后，若目标行在此前轨道里还留着旧副本，先移除避免同一句出现两次。
+        // 连续快速换句后，若目标行在此前轨道里还保留旧副本，先移除避免同一句出现两次。
         entries.removeAll { it !== old && it.content.mainIndex == content.mainIndex }
         val newEntry = PeekEntry(
             id = nextId++,
@@ -343,7 +343,7 @@ internal fun DrawScope.drawLyricPeekRow(
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
 /**
  * 收起后直接叠在现有胶囊上的歌词展示：隐藏正常控件与元素，展示当前行完整内容，
- * 1 秒后随正常胶囊元素交叉淡入淡出。触摸由这层接管，点按或上滑立刻重开播放页。
+ * 1 秒后随正常胶囊元素交叉淡入淡出。触摸由这层处理，点按或上滑立刻重开播放页。
  *
  * 当前行先在视口原始宽度与字号下完成折行、对齐、加粗回退和标签/译文/副行排版，
  * 再整体等比缩放居中；横向始终以视口内容框为坐标，右对齐行不会被按文字宽度重新居中。

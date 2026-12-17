@@ -44,7 +44,7 @@ import kotlin.math.sin
  * 页面背景。
  *
  * 两档实现互斥：
- *  - [BackdropStyle.Static]：封面缩小取样后放大模糊，再压一层厚遮罩；
+ *  - [BackdropStyle.Static]：封面缩小取样后放大模糊，再覆盖一层不透明度较高的遮罩；
  *  - [BackdropStyle.Fluid]：不用封面图，直接画一层由封面色相驱动的流动色场。
  *
  * 性能上有几条硬约束：
@@ -383,7 +383,7 @@ private fun rememberFluidField(target: FluidColors, paused: () -> Boolean): Flui
         while (true) {
             delay(BackdropDefaults.DriftTickMs)
             // 过渡动画期间不写相位：每次状态写入都会触发一次语义树检查，
-            // 慢速流动停半秒肉眼无感，展开帧预算却要留给容器与面板弹簧。
+            // 慢速流动停半秒肉眼无感，展开渲染时间却要留给容器与面板弹簧。
             if (latestPaused.value()) continue
             phase = (phase + BackdropDefaults.DriftTickMs / BackdropDefaults.DriftDurationMs.toFloat()) % 1f
             field.phase = phase

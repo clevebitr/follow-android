@@ -18,7 +18,7 @@ data class FloatingLyricsOffsets(
  * 差的是窗口，不是屏幕：窗口被 `WRAP_CONTENT` 收到一两百像素宽时，
  * 按半个屏幕去减会把浮层整个送出屏幕，看起来就是「浮层不显示」。
  *
- * 换算结果整体钳进屏幕：分数由拖拽落盘，越界的历史数据也不该让浮层消失。
+ * 换算结果整体钳进屏幕：分数由拖拽保存到文件，越界的历史数据也不该让浮层消失。
  */
 fun floatingLyricsOffsets(
     placement: FloatingLyricsPlacement,

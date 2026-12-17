@@ -100,7 +100,7 @@ object BilibiliApi {
         @SerialName("subtitle_url") val url: String = "",
     )
 
-    /** 解析结果。[subtitleUrl] 是站内字幕（CC 字幕）地址，可作为歌词的兜底来源。 */
+    /** 解析结果。[subtitleUrl] 是站内字幕（CC 字幕）地址，可作为歌词的备选来源。 */
     data class Resolved(
         val playable: PlayableTrack,
         val cid: Long,

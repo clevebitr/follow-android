@@ -130,7 +130,7 @@ fun LibraryScreen(
     val page = state.libraryPage
     val pagerState = rememberPagerState(initialPage = page.ordinal, pageCount = { LibraryPage.entries.size })
     val topBar = rememberFollowTopBarState()
-    // 搜索词不落盘，切页时清空
+    // 搜索词不保存到文件，切页时清空
     // agents see: .agents/memories/codes/ui-HomeHeader.md#首次进入页面的搜索与导入入口
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -950,7 +950,7 @@ private fun PlaybackFill(
     )
 }
 
-/** 进度底色的不透明度：能看出已播放的段落，又不压住行内文字。 */
+/** 进度底色的不透明度：能看出已播放的段落，又不遮挡行内文字。 */
 private const val PlaybackFillAlpha = 0.22f
 
 /**

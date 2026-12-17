@@ -26,7 +26,7 @@ import kotlin.math.abs
 /** 日志里的统一标签，取色失败与结果都记在这一条线下。 */
 private const val Tag = "artwork"
 
-/** 取色用的解码边长：调色板内部还会再缩到百来像素，解大图只是白付解码时间。 */
+/** 取色用的解码边长：调色板内部还会再缩到百来像素，解大图只是浪费解码时间。 */
 private const val PaletteDecodeSize = 320
 
 /** 背景最多用三个色相，再多色场就花了。 */
@@ -37,7 +37,7 @@ private const val NearColorDistance = 60
 
 @Composable
 actual fun rememberArtworkPalette(url: String?, fallbackSeed: Color): ArtworkPalette {
-    // 不按 url 重置：换曲时先留着上一首的颜色，等新封面取完再过渡，
+    // 不按 url 重置：换曲时先保留上一首的颜色，等新封面取完再过渡，
     // 否则中间会闪一下主题色。
     var palette by remember { mutableStateOf(ArtworkPalette(fallbackSeed, emptyList())) }
 
@@ -59,7 +59,7 @@ actual fun rememberArtworkPalette(url: String?, fallbackSeed: Color): ArtworkPal
  *
  * 调色板要直接读像素，所以解码必须指定软件位图：coil 在 Android 8 以上的
  * 默认配置是 `HARDWARE`，而 hardware bitmap 的 `getPixels` 与缩图都会抛异常，
- * 被 catch 吃掉后就只剩下一套回落色 —— 表现是背景永远是主题色。
+ * 被 catch 捕获后就只剩下一套回落色 —— 表现是背景永远是主题色。
  *
  * 分析放后台线程：调色板要遍历整张位图，留在主线程会卡住播放页的入场动画。
  */
@@ -77,7 +77,7 @@ private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): Art
     }.onFailure { AppLog.warn(Tag, "封面解码失败：${it.message}") }.getOrNull()
         ?: return ArtworkPalette(fallbackSeed, emptyList())
 
-    // 内存缓存可能把别的请求解出的 hardware 位图交回来，这里再兜一次。
+    // 内存缓存可能把别的请求解出的 hardware 位图交回来，这里再检查一次。
     val software = if (decoded.config == Bitmap.Config.HARDWARE) {
         decoded.copy(Bitmap.Config.ARGB_8888, false)
     } else {
@@ -106,7 +106,7 @@ private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): Art
         ?.takeIf(::isVividEnough)
         ?: fallbackSeed
 
-    // 背景色相要彼此拉得开：贴在一起的两个 swatch 铺到屏幕上会糊成一团。
+    // 背景色相要彼此拉得开：贴在一起的两个 swatch 铺到屏幕上会混在一起。
     val swatches = mutableListOf<Color>()
     for (candidate in candidates) {
         if (swatches.size == MaxSwatches) break

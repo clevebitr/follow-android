@@ -53,7 +53,7 @@ internal class LyricSpan(val startMs: Long, val endMs: Long)
  * 找出需要显示等待圆点的前奏与间奏。
  *
  * 只认时间轴上真实存在的空白：普通 LRC 的行尾就是下一行行首，
- * 没有空白可用，自然不产生圆点。零长度行不参与判断，避免圆点行与歌词行抢同一个起点。
+ * 没有空白可用，自然不产生圆点。零长度行不参与判断，避免圆点行与歌词行占用同一个起点。
  */
 internal fun lyricGaps(lines: List<LyricLine>, minDurationMs: Long = LYRIC_GAP_MIN_MS): List<LyricGap> =
     lyricGapsForSpans(lines.map { LyricSpan(it.startMs, it.endMs) }, minDurationMs)

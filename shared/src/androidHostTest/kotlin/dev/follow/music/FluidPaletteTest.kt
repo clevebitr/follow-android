@@ -54,7 +54,7 @@ class FluidPaletteTest {
         assertTrue(hsl[1] >= 0.45f - 5e-3f, "饱和度应抬到 0.45 以上，实际 ${hsl[1]}")
     }
 
-    /** 深色 swatch 同理：太暗会被遮罩吃掉。 */
+    /** 深色 swatch 同理：太暗时在遮罩下看不清。 */
     @Test
     fun refineLiftsDarkSwatchesAboveTheScrim() {
         val deep = hslToColor(hue = 0.58f, saturation = 0.7f, lightness = 0.08f)

@@ -23,11 +23,11 @@ data class LibraryState(
     val currentTrackId: String? = null,
     /** 近期播放记录，按时间升序，仅保留有限条数供统计页使用。 */
     val history: List<PlayRecord> = emptyList(),
-    /** 曲库页用网格还是列表；随曲库一起落盘，进播放页或重启都保持。 */
+    /** 曲库页用网格还是列表；随曲库一起保存到文件，进播放页或重启都保持。 */
     val libraryGrid: Boolean = false,
-    /** 曲库页的排序方式；与视图模式同样随曲库落盘，缺省按最近添加。 */
+    /** 曲库页的排序方式；与视图模式同样随曲库保存到文件，缺省按最近添加。 */
     val librarySort: LibrarySort = LibrarySort.Default,
-    /** 按艺人聚合的收听统计；随曲库落盘并进入 WebDAV 同步。 */
+    /** 按艺人聚合的收听统计；随曲库保存到文件并进入 WebDAV 同步。 */
     val artistStats: List<ArtistStat> = emptyList(),
 )
 

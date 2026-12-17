@@ -11,7 +11,7 @@ package dev.follow.music.core
  */
 object ArtistNames {
 
-    /** 一位曲目最多保留几个名字，避免异常长的串把列表与统计撑开。 */
+    /** 一位曲目最多保留几个名字，避免异常长的串使列表与统计项过多。 */
     private const val MaxNames = 8
 
     /** 出现即切的分隔符。 */

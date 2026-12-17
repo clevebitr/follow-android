@@ -51,7 +51,7 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
  * 歌词偏移面板。
  *
  * 三档粒度解决不同场景：粗调追赶整段错位，细调对齐换气口，手填直接指定毫秒。
- * 偏移量直接写进曲目并随曲库落盘，换曲、重启、重新取词都会沿用，
+ * 偏移量直接写进曲目并随曲库保存到文件，换曲、重启、重新获取歌词都会沿用，
  * 因此不设「保存」按钮：每按一次就生效，关掉面板即视为改好了。
  */
 @OptIn(ExperimentalMaterial3Api::class)

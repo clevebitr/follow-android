@@ -214,7 +214,7 @@ private fun mergePlaylists(local: List<Playlist>, remote: List<Playlist>): List<
                 // 简介与封面是人工填写的内容：本机为空时才接受远端，不让同步冲掉手写值。
                 description = existing.description.takeIf { it.isNotBlank() } ?: playlist.description,
                 coverUrl = existing.coverUrl?.takeIf { it.isNotBlank() } ?: playlist.coverUrl,
-                // 与逐曲统计同一口径：收听时长取较大值，来回同步不会相加翻倍。
+                // 与逐曲统计同一规则：收听时长取较大值，来回同步不会相加翻倍。
                 listenedMs = maxOf(existing.listenedMs, playlist.listenedMs),
             )
         }

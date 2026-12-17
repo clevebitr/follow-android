@@ -76,7 +76,7 @@ object ArtistProfiles {
         val best = pickBest(matches, name)
         val netease = if (best == null) null else buildFromNetease(best)
 
-        // 网易云没有这张脸就用 QQ 音乐的头像兜底：QQ 只稳定提供头像，没有简介接口。
+        // 网易云没有头像时改用 QQ 音乐的头像：QQ 只稳定提供头像，没有简介接口。
         if (netease?.avatarUrl != null) return netease
         return qqArtist(name, netease) ?: netease
     }

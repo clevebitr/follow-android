@@ -65,7 +65,7 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
  * 趋势页：只读的地区榜单。
  *
  * 榜单条目里没有音频地址，因此这里只负责「看」：曲库里已有同名曲目时可以直接播放，
- * 其余条目点下去会明确提示需要先导入数据来源。地区口径固定为中国大陆。
+ * 其余条目点下去会明确提示需要先导入数据来源。地区规则固定为中国大陆。
  */
 @Composable
 fun TrendsScreen(

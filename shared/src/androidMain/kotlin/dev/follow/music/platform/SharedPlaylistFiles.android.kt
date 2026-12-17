@@ -9,7 +9,7 @@ import java.io.File
 /**
  * 文件选择器的结果桥。
  *
- * 系统文件选择器必须在 Activity 进入 STARTED 之前注册，因此由 MainActivity 注册后挂到这里；
+ * 系统文件选择器必须在 Activity 进入 STARTED 之前注册，因此由 MainActivity 注册后保存到这里；
  * 共享层的按钮只发起一次选择并收一个文本回调，拿不到选择器时直接按取消处理。
  */
 object SharedPlaylistPicker {

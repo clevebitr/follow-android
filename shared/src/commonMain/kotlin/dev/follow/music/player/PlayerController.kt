@@ -65,7 +65,7 @@ interface PlayerController {
     /** 在队尾追加，用于后台补解析下一首。 */
     fun appendQueue(tracks: List<PlayableTrack>)
 
-    /** 清掉当前曲目之后的媒体项；队列被编辑后由状态中枢重新补排。 */
+    /** 清除当前曲目之后的媒体项；队列被编辑后由状态中枢重新补排。 */
     fun clearUpcoming()
 
     /** 把曲目元数据推回播放器，通知栏与锁屏才会跟着刷新。 */

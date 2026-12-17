@@ -33,7 +33,7 @@ object BilibiliLinks {
      * 解析视频标识。
      *
      * 识别顺序固定：先看链接里的 video 路径，再看裸 BV 号，最后看 av 号，
-     * 这样分享文案里的标题文字不会抢先命中。
+     * 这样分享文案里的标题文字不会先被匹配。
      */
     fun parseVideoId(text: String): VideoId? {
         VIDEO_PATTERN.find(text)?.let { match ->

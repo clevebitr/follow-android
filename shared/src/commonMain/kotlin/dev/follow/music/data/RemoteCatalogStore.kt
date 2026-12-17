@@ -8,7 +8,7 @@ import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
-// 目录缓存按 id 落盘、七天过期
+// 目录缓存按 id 保存到文件、七天过期
 // agents see: .agents/memories/codes/data-RemoteCatalogStore.md#缓存布局与过期
 /**
  * 远端目录（歌手、专辑、歌曲列表）的磁盘缓存。

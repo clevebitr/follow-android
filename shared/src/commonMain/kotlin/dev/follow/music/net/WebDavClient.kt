@@ -28,7 +28,7 @@ import io.ktor.util.encodeBase64
  */
 class WebDavClient(private val config: WebDavConfig) {
 
-    // 重定向由本类手动接管，引擎不跟随，否则 PUT/PROPFIND 可能被改写成 GET。
+    // 重定向由本类手动处理，引擎不跟随，否则 PUT/PROPFIND 可能被改写成 GET。
     private val http = HttpClient(httpEngine(followRedirects = false)) {
         expectSuccess = false
         install(HttpTimeout) {

@@ -219,10 +219,10 @@ fun App(
     openPlayerRequest: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
-    // 状态挂在进程上：分享进入与桌面进入共用同一份曲库，不会各存一套。
+    // 状态保存在进程级单例中：分享进入与桌面进入共用同一份曲库，不会各自保存一份。
     val state = remember { AppState.get() }
     // 根组合只订阅展示字段：缓冲、时长、播放/暂停这些事件由迷你条与播放页各自读取，
-    // 否则冷启动起播时连续几次播放快照变化会重组整棵根组合并打断胶囊入场动画。
+    // 否则冷启动开始播放时连续几次播放快照变化会重组整棵根组合并打断胶囊入场动画。
     val displayFlow = remember(state) {
         state.playback
             .map { PlaybackDisplay(it.trackId, it.title, it.artist, it.coverUrl) }
@@ -251,9 +251,9 @@ fun App(
         notice = null
     }
 
-    // 曲库里的记录是元数据准绳，播放快照只是兜底：
+    // 曲库里的记录是元数据的最终依据，播放快照只作为备用：
     // 用户改过标题后，即便播放器元数据还没回写，界面也显示新标题。
-    // 只订阅展示字段：起播时的播放次数与收听统计落盘会替换整份曲库，
+    // 只订阅展示字段：开始播放时的播放次数与收听统计保存到文件会替换整份曲库，
     // 若直接以曲库引用为键，根组合会在展开动画中途跟着重组。
     val trackDisplay by remember(state, displayPlayback.trackId) {
         derivedStateOf {
@@ -284,7 +284,7 @@ fun App(
     val lyricFontFamily = rememberLyricFontFamily()
     val lyricFontResolver = LocalFontFamilyResolver.current
     LaunchedEffect(Unit) {
-        // 先让首帧落位，再在后台解包字体，避免与冷启动首屏争抢主线程与磁盘。
+        // 先完成首帧绘制，再在后台解包字体，避免在冷启动首屏时同时占用主线程与磁盘。
         withFrameNanos { }
         withContext(Dispatchers.Default) {
             runCatching { lyricFontResolver.preload(lyricFontFamily) }
@@ -313,7 +313,7 @@ fun App(
         onOpenPlayerConsumed()
     }
 
-    // 歌词归属与当前曲目不一致时补取：从后台恢复、自动切歌都走这条兜底。
+    // 歌词归属与当前曲目不一致时补取：从后台恢复、自动切歌都走这条补充路径。
     // 曲库异步读入后展示曲目才会出现，键里要带上展示曲目 id，否则启动时正在播放的歌不会补取歌词。
     val displayedTrackId = trackDisplay?.id
     LaunchedEffect(displayPlayback.trackId, displayedTrackId) {
@@ -702,14 +702,14 @@ fun App(
                 state.back()
             }
         } else if (!closingPlayer && keepPlayer) {
-            // 打开动画还在播时取消它，避免两套动画同时抢同一批状态。
+            // 打开动画还在播时取消它，避免两套动画同时修改同一批状态。
             openingJob.value?.cancel()
             openingJob.value = null
             transitionScope.launch { runCloseSequence() }
         }
     }
 
-    // 等播放页封面测量并稳定一帧，避免 inset/字体落位把目标位置定偏。
+    // 等播放页封面测量并稳定一帧，避免 inset/字体到位把目标位置定偏。
     suspend fun waitForPlayerCoverBounds() {
         var guardFrames = 0
         var lastBounds: Rect? = null
@@ -940,8 +940,8 @@ fun App(
         settled = {
             // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判停；
             // 否则停在列表换歌时配色永远不更新。
-            // 正在打开但覆盖层还没建起来（冷启动准备胶囊入场）不算静置：
-            // 此时 keepPlayer 仍为 false，若判成静置，取色会在入场动画中途套用。
+            // 正在打开但覆盖层还没建起来（冷启动准备胶囊入场）不算稳定：
+            // 此时 keepPlayer 仍为 false，若判成稳定，取色会在入场动画中途套用。
             !playerTransitionActive && (
                 state.screen !is Screen.Player ||
                     (keepPlayer && chromeProgress.value >= 0.999f)
@@ -960,7 +960,7 @@ fun App(
                     },
             ) {
                 // 分区壳常驻，播放页盖在它上面：收起时下面那一页原样还在，
-                // 动画不会被重新组合的整屏内容吃掉。
+                // 动画不会被整屏内容的重新组合打断。
                 MainShell(
                     state = state,
                     trackId = trackDisplay?.id,
@@ -1147,16 +1147,16 @@ private fun AppThemeHost(
     content: @Composable () -> Unit,
 ) {
     // 换曲时配色需要重算整套 Material 颜色并触发全树重组：
-    // 若正好落在播放页展开动画里会直接吃掉一帧，因此过渡结束后再换主题取色。
+    // 若正好落在播放页展开动画里会直接导致掉帧，因此过渡结束后再换主题取色。
     // agents see: .agents/memories/codes/ui-Theme.md#静态模糊背景与换曲换色时机
     var appliedUrl by remember { mutableStateOf(coverUrl) }
     val latestSettled = rememberUpdatedState(settled)
     LaunchedEffect(coverUrl) {
         if (coverUrl == appliedUrl) return@LaunchedEffect
-        // 启动时的首张封面（此前没有已应用的地址）立即应用；已有配色后再换封面才等待过渡静置。
+        // 启动时的首张封面（此前没有已应用的地址）立即应用；已有配色后再换封面才等待过渡稳定。
         if (appliedUrl != null) {
             snapshotFlow { latestSettled.value() }.first { it }
-            // 再等一小段静置时间，让主题换色落在无动画的帧上，不和入场收尾抢帧预算。
+            // 再等一小段稳定时间，让主题换色作用在没有动画的帧上，不占用入场收尾的渲染时间。
             delay(ThemeApplyIdleDelayMs)
         }
         appliedUrl = coverUrl
@@ -1174,7 +1174,7 @@ private fun AppThemeHost(
 
 /**
  * 播放页准备阶段的隔离层：覆盖层还在暗处组合时放在分区壳下方并清空语义，
- * 既不会抢走胶囊与分区的触摸，也不会把隐藏控件暴露给无障碍服务；
+ * 既不会拦截胶囊与分区的触摸事件，也不会把隐藏控件暴露给无障碍服务；
  * 准备完成翻转标记只重组这一层，不带着播放页整棵树重走。
  */
 @Composable
@@ -1299,7 +1299,7 @@ private data class TrackDisplay(
     val coverUrl: String?,
 )
 
-/** 胶囊切歌过渡的展示快照：只跟展示字段变化，统计落盘不触发。 */
+/** 胶囊切歌过渡的展示快照：只跟展示字段变化，统计保存到文件不触发。 */
 @Immutable
 private data class MiniTrackInfo(
     val id: String?,
@@ -1490,7 +1490,7 @@ private fun MainShell(
             contentAlignment = Alignment.TopCenter,
         ) {
             // 全局环境色场：四个分区共用同一层，切分区不重放；播放页、下级页面与
-            // 详情页有自己的整屏内容或背景，此时停掉 80ms 的相位推进，不在后台空转。
+            // 详情页有自己的整屏内容或背景，此时停掉 80ms 的相位推进，不在后台持续运行。
             AmbientBackdrop(
                 paused = {
                     scrollActive.value ||
@@ -1506,7 +1506,7 @@ private fun MainShell(
             )
 
             // 内容限宽居中：widthIn 放在 fillMaxSize 之前才起作用，
-            // 反过来写时最小约束已被撑满，宽度收不回来。
+            // 反过来写时最小约束已被占满，宽度无法收窄。
             Box(
                 modifier = Modifier
                     .widthIn(max = window.contentMaxWidth)
@@ -1590,7 +1590,7 @@ private fun MainShell(
             ) {
                 // 曲目一定要能在曲库里对上，否则宁可整条收起，也不显示「未在播放」。
                 // 不再等播放器切歌回调追上：用户点歌后 pending 曲目就是胶囊的展示来源，
-                // 冷启动时胶囊也因此先落位，播放页才能从它展开并做封面共享变形。
+                // 冷启动时胶囊也因此先到位，播放页才能从它展开并做封面共享变形。
                 // 冷启动入场从底部上滑并淡入；播放页展开会等它落定后再开始，
                 // 滑动期间的矩形变化不会带偏展开起点。
                 // agents see: .agents/memories/codes/ui-App.md#冷启动展开动画的载体与帧预算
@@ -1733,7 +1733,7 @@ private const val AmbientHeightFraction = 0.62f
 /** 滚动停手后多久恢复色场漂移；太短会在惯性滑动收尾时反复启停，太长则恢复得迟钝。 */
 private const val AmbientScrollIdleMs = 260L
 
-/** 只有导航栏时底部占用的高度，首帧尚未实测前先用它兜底。 */
+/** 只有导航栏时底部占用的高度，首帧尚未实测前先用它估算。 */
 private val NavBarOnlyHeight: Dp = 82.dp
 
 /** 应用内提示的驻留时间；够读完一句话，又不至于挡着操作。 */
@@ -1780,7 +1780,7 @@ private fun MiniPlayer(
 ) {
     val window = LocalWindowSize.current
     // 胶囊只订阅播放/暂停：缓冲、时长、切歌回调都在手势与进度绘制里实时读取，
-    // 否则冷启动起播的几次快照变化会在胶囊入场途中触发重组与语义检查。
+    // 否则冷启动开始播放的几次快照变化会在胶囊入场途中触发重组与语义检查。
     val isPlaying = selectMiniPlaying(state)
 
     // 折叠时是一条胶囊，展开时同一块矩形长高：圆角不变，形状自然从胶囊变成圆角面板。
@@ -1910,7 +1910,7 @@ private fun MiniPlayer(
                                 Playback.controller.seekTo((target * total).toLong().coerceIn(0L, total))
                             }
                         } finally {
-                            // 手势被取消（换曲、切走页面）时也要收尾，气泡不能挂在界面上。
+                            // 手势被取消（换曲、切走页面）时也要收尾，气泡不能停留在界面上。
                             if (pressActive) interactionSource.tryEmit(PressInteraction.Cancel(press))
                             scrubFraction = null
                             scrubCanceled = false
@@ -2237,7 +2237,7 @@ private fun MiniPlayer(
 }
 
 /**
- * 迷你播放条的进度底色宿主：把隐藏状态读取收进这个小组合，
+ * 迷你播放条的进度底色宿主：把隐藏状态的读取放进这个小组合，
  * 过渡结束后隐藏标记翻转只重组这一小块，不带着整条胶囊重走一遍。
  */
 @Composable
@@ -2430,10 +2430,10 @@ private fun ScrubLyricColumn(lines: List<ScrubLyricLine>) {
     }
 }
 
-// IconButton 自带 48dp 最小触控区，会撑破定制胶囊的留白
+// IconButton 自带 48dp 最小触控区，会超出定制胶囊的留白范围
 // agents see: .agents/memories/codes/ui-App.md#迷你播放条的按钮与包边
 /**
- * 胶囊内的圆形按钮：尺寸完全由调用方决定，不被 M3 的最小触控区撑大。
+ * 胶囊内的圆形按钮：尺寸完全由调用方决定，不受 M3 最小触控区影响。
  */
 @Composable
 private fun CapsuleButton(

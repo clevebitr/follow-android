@@ -27,7 +27,7 @@ actual object FloatingLyricsHost {
 
     actual fun start(): Boolean {
         // 不拿 canDrawOverlays 当硬门禁：个别 ROM 的授权状态读不准，
-        // 真正的判定交给窗口挂载那一步，失败会写进运行日志。
+        // 真正的判定交给添加窗口那一步，失败会写入运行日志。
         val context = AppContextHolder.context
         return runCatching {
             context.startForegroundService(

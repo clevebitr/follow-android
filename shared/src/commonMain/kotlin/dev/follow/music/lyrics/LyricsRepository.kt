@@ -33,7 +33,7 @@ internal fun isLyricCacheFresh(savedAtMs: Long, nowMs: Long): Boolean =
 /**
  * 歌词取用流程。
  *
- * 顺序固定：本地缓存 → 按曲目推导的检索词逐家搜索 → 站内字幕兜底。
+ * 顺序固定：本地缓存 → 按曲目推导的检索词逐家搜索 → 站内字幕作为最后来源。
  * 每份歌词都会校验时长是否与音轨相差过大，差太多宁可不用，避免整段错位。
  */
 class LyricsRepository(
@@ -46,7 +46,7 @@ class LyricsRepository(
     // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
 
     /**
-     * 取词主体：磁盘读缓存、JSON 解析与网络请求都在后台线程完成，
+     * 获取歌词的主要流程：磁盘读缓存、JSON 解析与网络请求都在后台线程完成，
      * 主线程只接收结果并更新界面状态。
      */
     private suspend fun autoMatchBlocking(track: Track, subtitleUrl: String?): Result<LyricDocument> {
@@ -155,7 +155,7 @@ class LyricsRepository(
         return Result.success(document)
     }
 
-    /** 换源时清掉旧缓存，避免下次启动又读到旧歌词。 */
+    /** 换源时清除旧缓存，避免下次启动又读到旧歌词。 */
     fun invalidate(track: Track) {
         LocalFiles.remove(cacheName(track.id))
     }

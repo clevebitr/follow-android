@@ -8,7 +8,7 @@ import dev.follow.music.core.AppLog
 /**
  * Android 侧：优先打开哔哩哔哩客户端的搜索页，装不了再退回浏览器。
  *
- * 目标进程可能不存在（未安装、被停用），因此每一步都要能失败后继续兜底，
+ * 目标进程可能不存在（未安装、被停用），因此每一步失败后都要继续尝试下一种方式，
  * 全部失败时只写日志，不打断用户当前操作。
  */
 actual fun openBilibiliSearch(keyword: String) {

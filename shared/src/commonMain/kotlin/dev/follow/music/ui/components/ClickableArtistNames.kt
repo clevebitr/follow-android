@@ -22,7 +22,7 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
  * 可点的艺人名字串。
  *
  * 名字之间用「 / 」分隔，每个名字各自可点，多艺人时可分别进入对应详情页；
- * 用流式布局，长名单自动折行而不会把一行撑出屏幕。
+ * 用流式布局，长名单自动折行而不会让一行超出屏幕。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

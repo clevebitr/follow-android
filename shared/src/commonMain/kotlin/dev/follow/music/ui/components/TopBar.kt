@@ -45,7 +45,7 @@ fun rememberFollowTopBarState(): FollowTopBarState {
 /**
  * 大标题顶栏。
  *
- * 静止时标题很大、随内容一起露在页面顶部，向上滚动后收成一条普通顶栏，
+ * 静止时标题很大、随内容一起露在页面顶部，向上滚动后变为一条普通顶栏，
  * 也就是 M3 的 large top app bar 加 exitUntilCollapsed 滚动行为；
  * 标题字号与位移的插值由组件自己管，这里只给文本，不覆盖字号，
  * 否则会和内部的过渡打架。

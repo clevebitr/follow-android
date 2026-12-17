@@ -14,8 +14,8 @@ enum class FluidSlot { Lead, Accent, Base }
 /**
  * 流体背景的一套配色。
  *
- * 与配色方案的角色无关，只按封面取色的挑选顺序落位：
- * 主色承担大半面积，次色错开色相，基底色压住画面的明度。
+ * 与配色方案的角色无关，只按封面取色的挑选顺序到位：
+ * 主色承担大半面积，次色错开色相，基底色限制画面的明度。
  */
 @Immutable
 data class FluidColors(
@@ -72,7 +72,7 @@ fun lerpFluidColors(from: FluidColors, to: FluidColors, fraction: Float): FluidC
     base = lerp(from.base, to.base, fraction),
 )
 
-// 封面上取到的 swatch 明度跨度太大，直接铺会发白或糊成灰
+// 封面上取到的 swatch 明度跨度太大，直接铺会发白或变灰
 // agents see: .agents/memories/codes/ui-Theme.md#流体色场为何要校色
 /**
  * 把封面 swatch 校正到适合暗色背景的区间。
@@ -93,7 +93,7 @@ fun refineFluidColor(color: Color): Color {
 /** 饱和度下限：再低于此值，色场在暗色背景上就看不出色相。 */
 private const val FluidMinSaturation = 0.45f
 
-/** 明度窗口的下沿：低于它柔光会被主题遮罩吃掉。 */
+/** 明度窗口的下沿：低于它柔光会被主题遮罩盖住后看不清。 */
 private const val FluidMinLightness = 0.32f
 
 /** 明度窗口的上沿：高于它柔光会把文字压得看不清。 */

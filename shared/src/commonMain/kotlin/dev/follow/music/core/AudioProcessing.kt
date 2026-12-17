@@ -11,7 +11,7 @@ import kotlin.math.sin
  * 音频处理设置：响度均衡与歌曲交叉淡化。
  *
  * 两项默认关闭，避免升级后突兀改变听感；独立存到 audio.json，
- * 与外观、曲库分开，调音频参数不会连带触发曲库落盘。
+ * 与外观、曲库分开，调音频参数不会连带触发曲库保存到文件。
  */
 @Serializable
 data class AudioProcessingSettings(
@@ -79,7 +79,7 @@ object LoudnessMath {
     /**
      * 按当前测得的 RMS 与峰值算出目标增益。
      *
-     * 先按目标响度算电平增益，再用峰值上限压住，最后夹在最大衰减与最大提升之间。
+     * 先按目标响度算电平增益，再用峰值上限限制，最后夹在最大衰减与最大提升之间。
      * RMS 落在静音门限以下时返回 null，调用方应保持现有增益而不是突然拉高。
      */
     fun normalizationGain(rms: Float, peak: Float, targetLufs: Float): Float? {

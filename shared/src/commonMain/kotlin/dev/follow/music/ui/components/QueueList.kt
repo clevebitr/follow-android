@@ -159,7 +159,7 @@ fun QueueList(
                                 val lastIndex = current.lastIndex
                                 if (lastIndex > 0) {
                                     dragTravelPx += delta
-                                    // 拖到边界就把余量吃掉，反向拖动不必先走一段空程。
+                                    // 拖到边界时用尽余量，反向拖动不必先走一段空程。
                                     dragTravelPx = dragTravelPx.coerceIn(
                                         -dragAnchorIndex * slotStepPx,
                                         (lastIndex - dragAnchorIndex) * slotStepPx,

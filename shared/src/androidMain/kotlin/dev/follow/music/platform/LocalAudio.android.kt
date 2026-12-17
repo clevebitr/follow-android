@@ -17,7 +17,7 @@ import java.io.File
 /**
  * 本地音频文件选择器的结果桥。
  *
- * 系统文件选择器必须在 Activity 进入 STARTED 前注册，由 MainActivity 挂在启动器上；
+ * 系统文件选择器必须在 Activity 进入 STARTED 前注册，由 MainActivity 注册到启动器上；
  * 选择结果回到这里时立刻申请持久化读权限，再把 URI 字符串交给共享层。
  */
 object LocalAudioPicker {

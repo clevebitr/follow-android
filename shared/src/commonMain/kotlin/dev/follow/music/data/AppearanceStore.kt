@@ -6,7 +6,7 @@ import dev.follow.music.ui.theme.AppearanceSettings
 /**
  * 外观设置持久化。
  *
- * 与曲库分开存：换配色不该触发曲库落盘，也就不会连带重算统计。
+ * 与曲库分开存：换配色不该触发曲库保存到文件，也就不会连带重算统计。
  */
 private const val APPEARANCE_FILE = "appearance.json"
 

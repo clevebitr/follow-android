@@ -50,7 +50,7 @@ data class HelpContent(
  * 帮助入口。
  *
  * 一个问号按钮，点开从底部弹出说明面板：面板内容限宽居中，与其它弹层一致，
- * 关掉后不留任何占位，页面排版因此不会被一段说明文字撑开。
+ * 关掉后不留任何占位，页面排版因此不会被说明文字占用额外空间。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

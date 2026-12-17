@@ -55,9 +55,9 @@ internal fun lyricLineConstraints(widthPx: Int, alignRight: Boolean): Constraint
 
 /**
  * 单行歌词测量器：完整歌词布局与胶囊预览都通过它测量当前行，
- * 保证折行宽度、字重回退、标签与副行间距只有一套口径。
+ * 保证折行宽度、字重回退、标签与副行间距只有一套规则。
  */
-// 视口与胶囊预览共用单行排版口径，禁止按缩放字号重排
+// 视口与胶囊预览共用单行排版规则，禁止按缩放字号重排
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#胶囊上的歌词预览
 internal class LyricRowMeasurer(
     private val measurer: TextMeasurer,
@@ -178,7 +178,7 @@ internal class LyricRowMeasurer(
 /**
  * 歌词的静态排版结果。
  *
- * 和声/对唱副行不单独成行：它们挂在主行下方，副行展开时才占高度；
+ * 和声/对唱副行不单独成行：它们排在主行下方，副行展开时才占高度；
  * 前奏与间奏的圆点行同样静态不占高度，成为当前行时才由绘制层动画开辟空间。
  * 宽度与歌词内容不变时只测量一次；滚动、缩放、透明度都由绘制阶段处理，
  * 因此播放过程中不会触发重新排版。
@@ -444,7 +444,7 @@ internal fun measureLyricLayoutOffMain(
  *
  * 主唱永远居左：显式带「主唱」的角色名、没有前缀的行（隐式主唱）都算主唱；
  * 两者都没有时，第一位出现的歌手当主唱。其余歌手按首次出现顺序交替，
- * 第一位居右、第二位居左，依次类推——突然冒出的「歌曲家：」不会抢走主唱的左位。
+ * 第一位居右、第二位居左，依次类推——突然出现的「歌曲家：」不会占用主唱的左位。
  */
 internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
     val leadKeys = mutableSetOf<String>()
@@ -474,7 +474,7 @@ internal fun duetRightAlignedSpeakers(lines: List<LyricLine>): Set<String> {
 }
 
 /**
- * 把歌词行按主行分组：紧跟主行的和声行挂到主行下方，不单独成行。
+ * 把歌词行按主行分组：紧跟主行的和声行排在主行下方，不单独成行。
  *
  * 首行就是和声行时没有可挂的主行，按普通行处理；
  * 连续多条和声行只保留最后一条（与 AMLL 的分组行为一致）。
@@ -494,9 +494,9 @@ internal fun groupLyricEntries(lines: List<LyricLine>): List<Pair<Int, Int>> {
 /**
  * 胶囊歌词预览的当前主行下标。
  *
- * 选行口径与歌词页的 RowSpec.rowAtTime 一致：和声行归到所挂主行，
+ * 选行规则与歌词页的 RowSpec.rowAtTime 一致：和声行归到所挂主行，
  * 组内时间按主副行合并后的最早起点计算；首行之前停在第 0 行，
- * 与 currentLineIndex 的兜底一致。
+ * 与 currentLineIndex 的默认规则一致。
  */
 internal fun currentLyricMainLineIndex(lines: List<LyricLine>, timeMs: Long): Int {
     if (lines.isEmpty()) return -1

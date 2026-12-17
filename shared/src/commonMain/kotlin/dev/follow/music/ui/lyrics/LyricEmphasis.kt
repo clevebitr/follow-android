@@ -18,7 +18,7 @@ private const val FloatMinDurationMs = 1000f
  * 普通词的上浮高度（em，正数表示向上）。
  *
  * 时长取词长与 1 秒的较大值；位移走轻微欠阻尼的弹簧曲线而不是直线 ease-out，
- * 起步与落位两端都是零速度，不会在词开始时硬顶一下；背景人声幅度翻倍。
+ * 起步与到位两端都是零速度，不会在词开始时硬顶一下；背景人声幅度翻倍。
  */
 internal fun wordFloatEm(
     wordStartMs: Long,

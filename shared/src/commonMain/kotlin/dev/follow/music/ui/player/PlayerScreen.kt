@@ -162,7 +162,7 @@ import kotlinx.coroutines.withContext
  * 播放页的前景色。
  *
  * 播放页压在背景遮罩上，没有外层 Surface 提供内容色：文字与图标统一取 onSurface，
- * 浅色与深色主题各自成立，不再写死白色。
+ * 浅色与深色主题各自成立，不再固定使用白色。
  */
 @Composable
 private fun playerForeground(alpha: Float = 1f): Color =
@@ -175,8 +175,8 @@ private enum class PlayerTab(val label: String) {
     Stats("统计"),
 }
 
-/** 切歌时用于文字淡入淡出的曲目展示快照；不含收听统计，避免 10s 落盘触发过渡。 */
-// 切歌过渡只跟随曲目展示字段，不跟统计落盘
+/** 切歌时用于文字淡入淡出的曲目展示快照；不含收听统计，避免 10s 保存到文件触发过渡。 */
+// 切歌过渡只跟随曲目展示字段，不跟统计保存到文件
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#切歌时封面与曲名的过渡
 @Immutable
 private data class PlayerTrackInfo(
@@ -280,7 +280,7 @@ fun PlayerScreen(
     onDismissDragCancel: () -> Unit = {},
 ) {
     val playback by state.playback.collectAsState()
-    // 曲目展示快照按需重算：播放次数、收听时长等统计落盘不触发整页重组。
+    // 曲目展示快照按需重算：播放次数、收听时长等统计保存到文件不触发整页重组。
     val trackView by remember(state, playback.trackId) {
         derivedStateOf { playerTrackViewOf(state.displayedTrack(state.playback.value.trackId)) }
     }
@@ -447,7 +447,7 @@ fun PlayerScreen(
     }
     val lyricsPositionKey = remember(trackView.id, lyricOffset) { trackView.id to lyricOffset }
 
-    // 封面页整页可下滑收起，其他页只认顶部区域，避免抢歌词拖动与列表滚动。
+    // 封面页整页可下滑收起，其他页只认顶部区域，避免与歌词拖动和列表滚动冲突。
     val dismissModifier = Modifier.pointerInput(pagerState, topDismissZonePx) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -674,7 +674,7 @@ fun PlayerScreen(
                                             style = lyricStyle,
                                             litColor = playerForeground(),
                                             baseColor = playerForeground(),
-                                            // 曲目与偏移共同决定时间轴口径，任一变化都要重新锚定插值时钟。
+                                            // 曲目与偏移共同决定时间轴规则，任一变化都要重新锚定插值时钟。
                                             positionKey = lyricsPositionKey,
                                             activeProvider = activeProvider,
                                             premeasuredLayout = premeasuredLayoutProvider,
@@ -800,7 +800,7 @@ private fun PlaybackErrorBanner(
 }
 
 /**
- * 分页页面的懒挂载与可见性隔离。
+ * 分页页面的懒添加与可见性隔离。
  *
  * 首次访问前只占位不组合内容，访问过后随分页常驻；
  * 可见性用轻量 provider 下传，翻页只触发读取它的叶子而不是整页。
@@ -936,7 +936,7 @@ private fun CoverPanel(
                 .onGloballyPositioned { coordinates ->
                     onCoverBoundsChanged(coordinates.boundsInRoot())
                 }
-                // 封面共享变形期间隐藏本页封面，由动画层的封面接管；布局与测量保持不变。
+                // 封面共享变形期间隐藏本页封面，由动画层的封面替代；布局与测量保持不变。
                 .graphicsLayer { alpha = if (hideCover()) 0f else 1f },
             contentAlignment = Alignment.Center,
         ) {
@@ -1206,7 +1206,7 @@ private fun InfoPair(label: String, value: String, modifier: Modifier = Modifier
 /**
  * 艺人卡片：头像、名称、别名、简介与作品数。
  *
- * 头像与简介来自网易云的歌手接口，取不到时用 QQ 音乐的头像兜底，
+ * 头像与简介来自网易云的歌手接口，取不到时改用 QQ 音乐的头像，
  * 都取不到才退回首字占位。演出一类数据没有可信来源，因此卡片不写这类占位文案。
  */
 @Composable

@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
  * 悬浮歌词的前台服务。
  *
  * 只服务本应用的播放：曲目、进度与歌词都取自应用内的单例状态，
- * 因此不需要通知使用权，也不需要在线取词的第二套链路。
+ * 因此不需要通知使用权，也不需要在线获取歌词的第二套链路。
  *
  * 窗口本身由 [FloatingLyricsWindowHost] 持有；这里只负责生命周期、
  * 暂停淡出、锁屏隐藏与通知栏开关。
@@ -84,7 +84,7 @@ class FloatingLyricsService : Service() {
 
         settings = FloatingLyricsStore.load()
         host = FloatingLyricsWindowHost(this).apply {
-            // 与播放页同一口径：歌词时间轴 = 播放位置 − 曲目偏移，
+            // 与播放页同一规则：歌词时间轴 = 播放位置 − 曲目偏移，
             // 否则在播放页调过偏移的歌，桌面上的词会差上那几百毫秒。
             clockPosition = {
                 val playback = Playback.controller.state.value
@@ -217,7 +217,7 @@ class FloatingLyricsService : Service() {
     /**
      * 曲库里有曲目但歌词还没取过时补一次。
      *
-     * 界面在前台时由它自己取；浮层在后台时只能由服务兜底，
+     * 界面在前台时由它自己取；浮层在后台时只能由服务补充处理，
      * 否则回到桌面换歌之后浮层会一直停在上一首的词上。
      */
     private fun ensureLyrics(trackId: String?) {
@@ -278,10 +278,10 @@ class FloatingLyricsService : Service() {
     }
 
     /**
-     * 落盘并把设置推回界面副本。
+     * 保存到文件并把设置推回界面副本。
      *
      * 浮层与界面在同一个进程里各持一份设置：这里改完不推回去，
-     * 界面下一次写盘（比如拨一下锁定开关）就会用旧副本把浮层刚改的位置或锁定状态盖掉。
+     * 界面下一次写入文件（比如拨一下锁定开关）就会用旧副本覆盖浮层刚改的位置或锁定状态。
      */
     private fun persistSettings() {
         FloatingLyricsStore.save(settings)
@@ -317,7 +317,7 @@ class FloatingLyricsService : Service() {
         val trackId = track?.id
         val title = track?.displayName ?: "悬浮歌词"
         val hasLyrics = state.lyrics != null
-        // 曲库落盘会换掉曲目对象但内容不变，因此按 id 与标题比较，不用对象引用。
+        // 曲库保存到文件会换掉曲目对象但内容不变，因此按 id 与标题比较，不用对象引用。
         if (!force &&
             notificationInitialized &&
             notificationTrackId == trackId &&

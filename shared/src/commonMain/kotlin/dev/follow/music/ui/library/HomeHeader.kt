@@ -472,7 +472,7 @@ private fun WeeklyBars(daily: List<DailyListening>) {
     }
 }
 
-/** 随机播放：曲库随机抽一首起播。 */
+/** 随机播放：曲库随机抽一首开始播放。 */
 @Composable
 private fun ShuffleTile(
     onShuffle: () -> Unit,

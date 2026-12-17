@@ -65,7 +65,7 @@ fun formatDuration(millis: Long): String {
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
-/** 纵向遮罩，压住封面模糊层，保证文字对比度达到 M3 标准档。 */
+/** 纵向遮罩，压暗封面模糊层，保证文字对比度达到 M3 标准档。 */
 fun scrimBrush(base: Color): Brush = Brush.verticalGradient(
     0f to base.copy(alpha = 0.30f),
     0.42f to base.copy(alpha = 0.66f),
