@@ -2426,54 +2426,58 @@ class FollowAppState(
             var matched = 0
             var enriched = 0
 
-            for (placeholder in placeholders) {
-                ensureActive()
+            try {
+                for (placeholder in placeholders) {
+                    ensureActive()
 
-                val local = findLibraryMatchFor(
-                    SharedPlaylistTrack(placeholder.title, placeholder.artist, placeholder.album),
-                    library.tracks,
+                    val local = findLibraryMatchFor(
+                        SharedPlaylistTrack(placeholder.title, placeholder.artist, placeholder.album),
+                        library.tracks,
+                    )
+                    if (local != null) {
+                        library = library.copy(
+                            tracks = library.tracks.filterNot { it.id == placeholder.id },
+                            playlists = replacePlaylistTrackId(library.playlists, placeholder.id, local.id),
+                        )
+                        matched++
+                        continue
+                    }
+
+                    val term = "${placeholder.artists.firstOrNull().orEmpty()} ${placeholder.title}".trim()
+                    val candidates = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
+                    val best = pickMetadataCandidate(candidates, placeholder)
+                    if (best != null) {
+                        val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
+                        replaceTrack(
+                            placeholder.copy(
+                                title = best.title.ifBlank { placeholder.title },
+                                artist = best.artist.ifBlank { placeholder.artist },
+                                album = best.album.ifBlank { placeholder.album },
+                                coverUrl = cover ?: placeholder.coverUrl,
+                                metadataSource = best.provider,
+                            ).withParsedArtists(),
+                            persist = false,
+                        )
+                        enriched++
+                    }
+                    delay(BATCH_INTERVAL_MS)
+                }
+
+                library = library.copy(
+                    playlists = library.playlists.map { item ->
+                        if (item.id == playlistId) item.copy(pendingMetadata = false) else item
+                    },
                 )
-                if (local != null) {
-                    library = library.copy(
-                        tracks = library.tracks.filterNot { it.id == placeholder.id },
-                        playlists = replacePlaylistTrackId(library.playlists, placeholder.id, local.id),
-                    )
-                    matched++
-                    continue
-                }
 
-                val term = "${placeholder.artists.firstOrNull().orEmpty()} ${placeholder.title}".trim()
-                val candidates = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
-                val best = pickMetadataCandidate(candidates, placeholder)
-                if (best != null) {
-                    val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
-                    replaceTrack(
-                        placeholder.copy(
-                            title = best.title.ifBlank { placeholder.title },
-                            artist = best.artist.ifBlank { placeholder.artist },
-                            album = best.album.ifBlank { placeholder.album },
-                            coverUrl = cover ?: placeholder.coverUrl,
-                            metadataSource = best.provider,
-                        ).withParsedArtists(),
-                        persist = false,
-                    )
-                    enriched++
-                }
-                delay(BATCH_INTERVAL_MS)
+                val waiting = placeholders.size - matched
+                AppLog.info("playlist", "元数据获取结束：匹配 $matched，补全 $enriched，待补音频源 $waiting")
+                notify("元数据获取完成：已有音频源 $matched 首，待补音频源 $waiting 首")
+            } finally {
+                // 无论成功、失败还是被取消都要复位忙碌标记，并保存已经完成的修改。
+                playlistMetadataBusy = null
+                playlistMetadataJob = null
+                persistLibrary()
             }
-
-            library = library.copy(
-                playlists = library.playlists.map { item ->
-                    if (item.id == playlistId) item.copy(pendingMetadata = false) else item
-                },
-            )
-            playlistMetadataBusy = null
-            playlistMetadataJob = null
-            persistLibrary()
-
-            val waiting = placeholders.size - matched
-            AppLog.info("playlist", "元数据获取结束：匹配 $matched，补全 $enriched，待补音频源 $waiting")
-            notify("元数据获取完成：已有音频源 $matched 首，待补音频源 $waiting 首")
         }
     }
 
@@ -2653,6 +2657,22 @@ class FollowAppState(
         pendingTrackId = null
         playRequestToken += 1
         lyricRequestToken += 1
+        matchRequestToken += 1
+        searchRequestToken += 1
+        profileRequestToken += 1
+        // 正在进行的导入、批量与歌单补全任务一并作废，避免它们的结果在清空后写回来。
+        importToken += 1
+        importLyricToken += 1
+        importJob?.cancel()
+        importJob = null
+        importLyricJob?.cancel()
+        importLyricJob = null
+        playlistMetadataJob?.cancel()
+        playlistMetadataJob = null
+        playlistMetadataBusy = null
+        batchJob?.cancel()
+        batchJob = null
+        batch = BatchState()
         if (!importSession.loading && importState is ImportState.Loading) {
             importState = ImportState.Idle
         }
