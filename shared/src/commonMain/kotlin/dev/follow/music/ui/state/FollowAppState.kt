@@ -155,6 +155,8 @@ sealed interface LyricLoadState {
 /** 歌词搜索面板状态。 */
 data class LyricSearchState(
     val visible: Boolean = false,
+    /** 打开搜索面板时的曲目 id：选中候选后歌词归给这首歌，不跟着播放变化跑。 */
+    val trackId: String? = null,
     val query: String = "",
     val loading: Boolean = false,
     val results: List<LyricCandidate> = emptyList(),
@@ -464,6 +466,12 @@ class FollowAppState(
 
     /** 取词请求世代号：换曲、手动选词或清空曲库后，旧请求的结果不得回写界面。 */
     private var lyricRequestToken: Long = 0L
+
+    /** 元数据匹配请求的世代号：重搜、应用候选或关闭面板后，旧结果不得回写。 */
+    private var matchRequestToken: Long = 0L
+
+    /** 歌词筛选搜索的世代号：旧搜索的结果不得覆盖新搜索。 */
+    private var searchRequestToken: Long = 0L
 
     var lyrics by mutableStateOf<LyricDocument?>(null)
         private set
@@ -2116,6 +2124,7 @@ class FollowAppState(
     }
 
     fun closeMatch() {
+        matchRequestToken += 1
         match = match.copy(visible = false)
     }
 
@@ -2125,12 +2134,14 @@ class FollowAppState(
 
     fun runMatch(term: String) {
         if (term.isBlank()) return
+        val token = ++matchRequestToken
         match = match.copy(loading = true, message = null)
 
         scope.launch {
             val results = runCatching { lyricsRepository.search(term) }
                 .onFailure { AppLog.error("metadata", "元数据搜索失败", it) }
                 .getOrDefault(emptyList())
+            if (token != matchRequestToken) return@launch
 
             match = match.copy(
                 loading = false,
@@ -2144,9 +2155,11 @@ class FollowAppState(
         val trackId = match.trackId ?: return
         val track = trackById(trackId) ?: return
 
+        val token = ++matchRequestToken
         match = match.copy(loading = true, message = null)
         scope.launch {
             val cover = runCatching { lyricsRepository.coverFor(candidate) }.getOrNull()
+            if (token != matchRequestToken) return@launch
 
             val updated = track.copy(
                 title = candidate.title.ifBlank { track.title },
@@ -2527,12 +2540,14 @@ class FollowAppState(
         val track = currentTrack(playback.value) ?: return
         search = LyricSearchState(
             visible = true,
+            trackId = track.id,
             query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim(),
         )
         if (search.query.isNotBlank()) runSearch(search.query)
     }
 
     fun closeLyricSearch() {
+        searchRequestToken += 1
         search = search.copy(visible = false)
     }
 
@@ -2542,11 +2557,13 @@ class FollowAppState(
 
     fun runSearch(term: String) {
         if (term.isBlank()) return
+        val token = ++searchRequestToken
         search = search.copy(loading = true, message = null)
 
         scope.launch {
             val results = runCatching { lyricsRepository.search(term, markWordSync = true) }
                 .getOrDefault(emptyList())
+            if (token != searchRequestToken) return@launch
             search = search.copy(
                 loading = false,
                 results = results,
@@ -2556,8 +2573,10 @@ class FollowAppState(
     }
 
     fun applyCandidate(candidate: LyricCandidate) {
-        val track = currentTrack(playback.value) ?: return
+        // 歌词归给打开搜索面板时的那首歌；搜索结果应用期间不再跟着正在播放的曲目变化。
+        val track = search.trackId?.let { trackById(it) } ?: currentTrack(playback.value) ?: return
         val token = ++lyricRequestToken
+        searchRequestToken += 1
         search = search.copy(loading = true, message = null)
 
         scope.launch {
@@ -2572,6 +2591,7 @@ class FollowAppState(
                     replaceTrack(track.copy(lyricSource = candidate.provider), persist = false)
                 }
                 .onFailure { error ->
+                    if (token != lyricRequestToken) return@onFailure
                     search = search.copy(loading = false, message = error.message ?: "取歌词失败")
                 }
         }
