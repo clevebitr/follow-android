@@ -71,6 +71,7 @@ class FollowPlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var liveUpdate: PlaybackLiveUpdate? = null
     private lateinit var dataSourceFactory: DataSource.Factory
+    private var httpClient: OkHttpClient? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -175,6 +176,7 @@ class FollowPlaybackService : MediaSessionService() {
         val httpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .build()
+        this.httpClient = httpClient
         dataSourceFactory = DefaultDataSource.Factory(
             this,
             OkHttpDataSource.Factory(httpClient)
@@ -221,7 +223,15 @@ class FollowPlaybackService : MediaSessionService() {
         MusicRhythm.silence()
         serviceScope.cancel()
         // ioScope 不立刻取消：finishTrack 触发的缓存写入要能跑完，
-        // 否则退出服务前的最后一首响度会丢。
+        // 限并行度为 1 时排在其后的关闭任务会在写盘完成后才执行。
+        val scopeToClose = ioScope
+        scopeToClose.launch { scopeToClose.cancel() }
+        // 播放用的网络客户端同样在这里回收连接与线程。
+        httpClient?.let { client ->
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        httpClient = null
         super.onDestroy()
     }
 
