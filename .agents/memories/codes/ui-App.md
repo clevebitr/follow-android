@@ -103,8 +103,11 @@
   时间驱动的进度在头一两帧就直接到终点，表现为「胶囊凭空出现、没有滑入」。
   现在由 `playCapsuleEnter()` 按帧推进，单帧最多走 24ms（`CapsuleEnterMaxFrameMs`），
   帧再慢也会把整段滑入淡入走完；开始前先等一帧让首帧布局落定。
-- 展开播放页的路径（`playerVisible` 变为真且胶囊尚未到位）同样调用 `playCapsuleEnter()`，
-  两处共用一份推进逻辑，不要改回 `animateTo`。
+- 步长必须写成浮点除法 `stepMs.toFloat() / CapsuleEnterMs`：整数除法把每帧步长舍成 0，
+  循环永远走不完，挂在 `LaunchedEffect(playerVisible)` 里会让播放页一直停在准备态不显示。
+  循环另有帧数上限 `CapsuleEnterMaxFrames` 兜底，帧时间不前进时也能收尾。
+- 两处入口（冷启动入场、展开播放页前补入场）共用同一个 job：前一段还在跑时后来者 `join` 等待，
+  不要各跑一段，否则两个协程会把进度轮流写回小值。
 
 # 播放页与切页的动效
 

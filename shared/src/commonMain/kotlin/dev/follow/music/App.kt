@@ -401,20 +401,37 @@ fun App(
     // 入场按帧推进并把单帧步长封顶：冷启动首帧常常比整个入场时长还长，
     // 时间驱动的 tween 会在头一两帧直接跳到终点，看起来像胶囊凭空出现。
     // agents see: .agents/memories/codes/ui-App.md#冷启动胶囊入场的按帧推进
+    val capsuleEnterJob = remember { mutableStateOf<Job?>(null) }
     suspend fun playCapsuleEnter() {
-        var linear = 0f
-        var lastFrameNs = 0L
-        while (linear < 1f) {
-            val frameNs = withFrameNanos { it }
-            if (lastFrameNs != 0L) {
-                val stepMs = ((frameNs - lastFrameNs) / 1_000_000L)
-                    .coerceIn(0L, CapsuleEnterMaxFrameMs)
-                linear = (linear + stepMs / CapsuleEnterMs).coerceAtMost(1f)
-                capsuleEnter.snapTo(EmphasizedEasing.transform(linear))
-            }
-            lastFrameNs = frameNs
+        // 同一时刻只跑一段入场：冷启动入场还没走完就点歌展开时，等前一段跑完再继续。
+        // 跑两段会让两个协程轮流把进度写回小值，胶囊抖动且迟迟不到位。
+        val running = capsuleEnterJob.value
+        if (running != null && running.isActive) {
+            running.join()
+            return
         }
-        capsuleEnter.snapTo(1f)
+        val self = currentCoroutineContext()[Job]
+        capsuleEnterJob.value = self
+        try {
+            var linear = 0f
+            var lastFrameNs = 0L
+            var frames = 0
+            while (linear < 1f && frames < CapsuleEnterMaxFrames) {
+                val frameNs = withFrameNanos { it }
+                if (lastFrameNs != 0L) {
+                    val stepMs = ((frameNs - lastFrameNs) / 1_000_000L)
+                        .coerceIn(0L, CapsuleEnterMaxFrameMs)
+                    // 步长是浮点除法：整数除法会把每帧步长舍成 0，进度永远停在起点
+                    linear = (linear + stepMs.toFloat() / CapsuleEnterMs).coerceAtMost(1f)
+                    capsuleEnter.snapTo(EmphasizedEasing.transform(linear))
+                }
+                lastFrameNs = frameNs
+                frames++
+            }
+            capsuleEnter.snapTo(1f)
+        } finally {
+            if (capsuleEnterJob.value === self) capsuleEnterJob.value = null
+        }
     }
     LaunchedEffect(trackDisplay != null) {
         val present = trackDisplay != null
@@ -1983,6 +2000,9 @@ private const val CapsuleEnterMs = 260
 
 /** 入场动画单帧最多推进的时长；帧再慢也按这个步长走，保证整段滑入都能看到。 */
 private const val CapsuleEnterMaxFrameMs = 24L
+
+/** 入场的帧数上限，防止帧时间不前进时停在这里。 */
+private const val CapsuleEnterMaxFrames = 180
 private const val CapsuleEnterFadeMs = 180
 
 /** 全局环境色场占屏幕高度的比例，只覆盖上部区域并向下淡出到 surface。 */
