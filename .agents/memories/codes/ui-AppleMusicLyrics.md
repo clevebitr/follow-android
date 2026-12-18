@@ -256,3 +256,7 @@
   不能在 Canvas 里直接读 `screenY`，否则每帧位置变化都会让可见行重新记录显示列表。
 - 行的屏幕位移与展开位移合并进同一层 `graphicsLayer`，不要再挂 `Modifier.offset` 布局偏移：
   展开位移会每帧触发布局与重排，单层图层也少一份 RenderNode。
+
+- 歌词页预组合等展开动画完全收尾（`playerChromeSettledState`）后再触发，并且再延后 700ms
+  （`LyricsPrewarmDelayMs`）：歌词页首次组合加首次绘制要几十到上百毫秒，放在展开准备阶段或
+  收尾同一帧都会让动画帧超时。排版测量仍然在后台随歌词到达就开始，不受预组合时机影响。

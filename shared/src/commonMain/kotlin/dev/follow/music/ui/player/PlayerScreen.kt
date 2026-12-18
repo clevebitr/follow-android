@@ -101,6 +101,7 @@ import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -221,7 +222,6 @@ fun PlayerScreen(
     /** 展开过渡结束后才允许提前组合歌词页，避免一次性开销落在展开动画的帧上。 */
     lyricsPrewarmSettled: () -> Boolean = { false },
     /** 歌词页预组合与测量完成时通知外层，隐藏准备阶段据此决定何时开始展开。 */
-    onLyricsPrewarmChanged: (Boolean) -> Unit = {},
     lyricStyle: LyricStyle,
     premeasuredLyricLayout: State<LyricLayout?>,
     /** 当前容器视口变换，把手在过渡期间按它跟随容器缩放移动。 */
@@ -310,31 +310,17 @@ fun PlayerScreen(
     val density = LocalDensity.current
     // 首屏歌词的预热与预组合
     // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
-    // 排版在后台完成后，等展开过渡结束或隐藏准备阶段再把歌词页预先组合出来，
-    // 首次进入歌词页时只剩翻页位移，不临时组合整页歌词行。
+    // 排版在后台完成后，展开过渡结束再把歌词页预先组合出来，
+    // 首次进入歌词页时只剩翻页位移，不临时组合整页歌词行；
+    // 展开动画期间不组合，避免这几十毫秒的首次组合落在动画帧上。
     LaunchedEffect(pagerState) {
         snapshotFlow { premeasuredLyricLayout.value != null && lyricsPrewarmSettled() }
             .distinctUntilChanged()
             .collect { ready ->
-                if (ready) {
-                    visitedPages[PlayerPage.Lyrics.ordinal].value = true
-                }
-            }
-    }
-    // 访问标记只让分页在下一帧组合歌词内容，再等两帧确认测量完成后再上报，
-    // 外层据此在隐藏准备阶段结束前完成歌词页的首次组合与测量。
-    val latestPrewarmCallback = rememberUpdatedState(onLyricsPrewarmChanged)
-    LaunchedEffect(pagerState) {
-        snapshotFlow { visitedPages[PlayerPage.Lyrics.ordinal].value }
-            .distinctUntilChanged()
-            .collect { visited ->
-                if (!visited) {
-                    latestPrewarmCallback.value(false)
-                    return@collect
-                }
-                withFrameNanos { }
-                withFrameNanos { }
-                latestPrewarmCallback.value(true)
+                if (!ready) return@collect
+                // 歌词页首次组合要几十毫秒，等展开收尾的最后一帧过去再组合，不落在动画帧上
+                delay(LyricsPrewarmDelayMs)
+                visitedPages[PlayerPage.Lyrics.ordinal].value = true
             }
     }
     val topDismissZonePx =
@@ -1092,3 +1078,6 @@ private fun formatSeconds(seconds: Double): String {
 
 /** 歌词行数，空歌词按 0 行计。 */
 internal fun lyricLineCount(lines: List<LyricLine>?): Int = lines?.size ?: 0
+
+/** 展开动画收尾后等多久再预组合歌词页，避免首次组合的耗时紧贴最后一帧。 */
+private const val LyricsPrewarmDelayMs = 700L

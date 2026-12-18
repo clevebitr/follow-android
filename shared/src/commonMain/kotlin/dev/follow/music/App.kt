@@ -140,7 +140,6 @@ import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.DetailPage
 import dev.follow.music.ui.state.FollowAppState
-import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.back
@@ -391,8 +390,6 @@ fun App(
     // 首次布局开销不落在动画帧上
     // agents see: .agents/memories/codes/ui-App.md#冷启动先准备播放页再放胶囊入场
     var playerPreparing by remember { mutableStateOf(false) }
-    // 歌词页是否已在隐藏准备阶段完成预组合，只在协程与回调里读写，不在组合期订阅。
-    val lyricsPrewarmed = remember { mutableStateOf(false) }
     // 胶囊入场由单独动画驱动：先隐藏并组合好迷你条，播放页准备好后再滑入，
     // 避免首次组合与测量落在入场动画的帧上。
     var capsulePresent by remember { mutableStateOf(trackDisplay != null) }
@@ -698,7 +695,6 @@ fun App(
         keepPlayer = false
         playerTransitionActive = false
         playerPreparing = false
-        lyricsPrewarmed.value = false
         coverContentProgress.snapTo(1f)
         playerProgress.snapTo(0f)
         dragProgress.floatValue = -1f
@@ -791,8 +787,6 @@ fun App(
 
     // 等待播放页封面测量并稳定一帧，避免 inset 与字体尚未到位使目标位置偏移；
     // 从胶囊展开时还要等胶囊矩形上报，否则过渡首帧没有源矩形可画。
-    // 隐藏准备阶段且歌词正在加载时，留出后台排版与歌词页预组合的时间；
-    // 最多等十二帧，需要联网取词时直接开始展开，不阻塞播放页出现。
     suspend fun waitForPlayerCoverBounds() {
         val requireSource = trackDisplay != null
         var guardFrames = 0
@@ -801,12 +795,7 @@ fun App(
         while (guardFrames < 18) {
             val boundsReady = playerCoverBounds != null && stableFrames >= 1 &&
                 (!requireSource || capsuleBounds != null)
-            val lyricsWanted = playerPreparing && (
-                state.lyrics != null ||
-                    (state.lyricState is LyricLoadState.Loading && guardFrames < 3)
-                )
-            val lyricsSettled = lyricsPrewarmed.value || !lyricsWanted || guardFrames >= 12
-            if (boundsReady && lyricsSettled) break
+            if (boundsReady) break
             withFrameNanos { }
             val current = playerCoverBounds
             if (current != null && current == lastBounds) {
@@ -830,7 +819,7 @@ fun App(
                 val coldStartReveal = trackDisplay != null && capsuleEnter.value < 0.999f
                 if (coldStartReveal) {
                     // 先以 preparing 状态组合并测量播放页：此时覆盖层不绘制，
-                    // 也不拦截分区手势，等首帧布局稳定后再开始展开。
+                    // 也不拦截分区手势。
                     playerPreparing = true
                     keepPlayer = true
                     playerPage = PlayerPage.Cover
@@ -842,10 +831,10 @@ fun App(
                     closingPlayer = false
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
-                    // 胶囊先完成入场再开始展开，展开过渡从胶囊矩形出发。
-                    lyricsPrewarmed.value = false
-                    playCapsuleEnter()
+                    // 顺序固定：先把播放页组合测量完（不绘制），再播胶囊入场，最后展开。
+                    // 播放页首次组合的几十毫秒若落在入场帧上，胶囊滑入会明显卡顿。
                     waitForPlayerCoverBounds()
+                    playCapsuleEnter()
                     withFrameNanos { }
                 }
                 keepPlayer = true
@@ -1156,12 +1145,8 @@ fun App(
                                 pauseRhythm = { !ambientReady.value },
                                 progressEnabled = { playerChromeSettledState.value },
                                 viewportTransform = viewportTransformProvider,
-                                lyricsPrewarmSettled = {
-                                    playerPreparing || playerChromeSettledState.value
-                                },
-                                onLyricsPrewarmChanged = { ready ->
-                                    lyricsPrewarmed.value = ready
-                                },
+                                // 歌词页预组合推迟到展开动画结束：它的首次组合也要几十毫秒
+                                lyricsPrewarmSettled = { playerChromeSettledState.value },
                                 onDismissDragStart = onDismissDragStart,
                                 onDismissDragChange = onDismissDragChange,
                                 onDismissDragEnd = onDismissDragEnd,

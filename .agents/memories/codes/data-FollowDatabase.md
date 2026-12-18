@@ -48,3 +48,7 @@
 - 文件名只保留字母、数字、连字符与下划线，超长时追加哈希，避免不同曲目 id 归一后重名。
 - 下载失败只写日志，不打断正常播放；清缓存走 `StorageAdmin.clearMediaCaches()` 与
   `AudioCache.clear()`。
+- 下载刻意延后 1.5 秒（`DOWNLOAD_START_DELAY_MS`）再开始：冷启动点歌时解析完直链就立刻下载，
+  网络、写盘与内存分配会和胶囊入场、播放页展开抢资源，实测动画掉帧。缓存晚到不影响播放。
+- 音频按 64KB 分块边下边写（`AudioCacheFiles.openWriter`，先写 `.tmp` 再改名），
+  不要退回 `readRawBytes()` 整首读进内存，那样每首歌都会留下几 MB 的瞬时分配。

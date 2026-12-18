@@ -58,8 +58,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (canSignRelease) {
-                signingConfig = signingConfigs.getByName("release")
+            val useDebugSigning = (project.findProperty("followDebugSigning") as String?)?.toBoolean() == true
+            when {
+                canSignRelease -> signingConfig = signingConfigs.getByName("release")
+                // 本机装机验证性能时加 -PfollowDebugSigning=true 用调试签名出非调试包
+                useDebugSigning -> signingConfig = signingConfigs.getByName("debug")
             }
         }
     }
