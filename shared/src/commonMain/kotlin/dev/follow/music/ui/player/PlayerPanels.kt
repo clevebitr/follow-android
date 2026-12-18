@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -70,19 +71,22 @@ import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.openAlbum
 import dev.follow.music.ui.state.openArtistPicker
 
-// 封面页只放展示信息，统计信息放在统计页
+// 封面页包含展示信息与统计卡片
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
 /**
- * 封面页：封面、歌名、艺人与专辑入口。
+ * 封面页：封面、歌名、艺人与专辑入口，下方接曲目信息、艺人资料与收听统计。
  */
 @Composable
 internal fun CoverPanel(
     state: FollowAppState,
     trackInfo: PlayerTrackInfo,
     coverKey: PlayerCoverKey,
+    trackId: String?,
     maxWidth: Dp,
     hideCover: () -> Boolean,
     detailsAlpha: () -> Float,
+    activeProvider: () -> Boolean,
+    loadGate: () -> Boolean,
     onCoverBoundsChanged: (Rect) -> Unit,
     onCoverAtTopChanged: (Boolean) -> Unit,
 ) {
@@ -205,6 +209,15 @@ internal fun CoverPanel(
                     }
                 }
             }
+
+            Spacer(Modifier.height(24.dp))
+
+            CoverStatsCards(
+                state = state,
+                trackId = trackId,
+                activeProvider = activeProvider,
+                loadGate = loadGate,
+            )
         }
 
         Spacer(Modifier.height(28.dp))
@@ -212,17 +225,17 @@ internal fun CoverPanel(
 }
 
 /**
- * 统计页：曲目信息、艺人资料与收听统计。
+ * 封面页下方的信息卡片：曲目信息、艺人资料与收听统计。
  *
  * 编辑信息、匹配元数据与歌词偏移都在右上角菜单中操作，这里只展示不修改。
- * 各块用 [InfoCard] 承载，与其他页面共用同一种卡片容器。
+ * 统计字段只在本组合内读取，播放次数与收听时长写入文件时不会重组整张封面页。
  */
 @Composable
-internal fun StatsInfoPanel(
+private fun CoverStatsCards(
     state: FollowAppState,
     trackId: String?,
-    maxWidth: Dp,
     activeProvider: () -> Boolean,
+    loadGate: () -> Boolean,
 ) {
     // 曲目信息从曲库按 trackId 读取，调用方只需传入曲目编号。
     val track = state.trackById(trackId)
@@ -231,17 +244,11 @@ internal fun StatsInfoPanel(
     val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
     // 歌手资料按单个歌手检索，多个歌手拼接的字符串在所有接口中都查不到。
     val primaryArtist = track?.artists?.firstOrNull().orEmpty()
-    ArtistProfileLoader(primaryArtist, activeProvider) { state.loadArtistProfile(primaryArtist) }
+    ArtistProfileLoader(primaryArtist, activeProvider, loadGate) {
+        state.loadArtistProfile(primaryArtist)
+    }
 
-    Column(
-        modifier = Modifier
-            .widthIn(max = maxWidth)
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(12.dp))
-
+    Column(modifier = Modifier.fillMaxWidth()) {
         InfoCard(
             title = "曲目信息",
             containerColor = cardColors,
@@ -338,21 +345,26 @@ internal fun StatsInfoPanel(
                 )
             }
         }
-
-        Spacer(Modifier.height(28.dp))
     }
 }
 
-/** 统计页可见时才拉取歌手资料，切走期间不发起请求。 */
+/** 封面页可见且展开过渡结束后才拉取歌手资料，避免请求结果落在动画帧上触发卡片重组。 */
 @Composable
 private fun ArtistProfileLoader(
     artist: String,
     activeProvider: () -> Boolean,
+    loadGate: () -> Boolean,
     load: () -> Unit,
 ) {
-    val active = activeProvider()
-    LaunchedEffect(artist, active) {
-        if (active && artist.isNotBlank()) load()
+    val latestActive = rememberUpdatedState(activeProvider)
+    val latestGate = rememberUpdatedState(loadGate)
+    val latestLoad = rememberUpdatedState(load)
+    // 可见性与门槛只在快照流里读取，翻页或过渡开关翻转不重组卡片。
+    LaunchedEffect(artist) {
+        if (artist.isBlank()) return@LaunchedEffect
+        snapshotFlow { latestActive.value() && latestGate.value() }
+            .distinctUntilChanged()
+            .collect { ready -> if (ready) latestLoad.value() }
     }
 }
 

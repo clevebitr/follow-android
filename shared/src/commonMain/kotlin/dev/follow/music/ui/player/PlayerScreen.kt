@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -161,12 +162,36 @@ private fun playerTrackViewOf(track: Track?): PlayerTrackView =
         )
     }
 
+/** 顶栏固定高度：显隐与字体加载不得改变它，否则封面目标位置会跟着移动。 */
+private val PlayerTopBarHeight = 56.dp
+
+/** 顶部把手的占用高度，下滑判定区要覆盖到把手底部。 */
+private val PlayerHandleHeight = 12.dp
+
 /** 封面切换动画的目标键，只在曲目 id 或封面地址变化时改变。 */
 @Immutable
 internal data class PlayerCoverKey(val id: String?, val coverUrl: String?)
 
 /**
- * 播放页：封面、歌词、统计三页横向分页。
+ * 播放页容器相对全屏的视口变换。
+ *
+ * 根坐标点按 `offset + 点 * scale` 映射到容器里的同相对位置，
+ * 供需要随容器一起收进胶囊的元素复用。
+ */
+@Immutable
+data class PlayerViewportTransform(
+    val scaleX: Float,
+    val scaleY: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+) {
+    companion object {
+        val Identity = PlayerViewportTransform(1f, 1f, 0f, 0f)
+    }
+}
+
+/**
+ * 播放页：封面与歌词两页横向分页。
  *
  * 进入时默认停在封面页，左上角始终是收起按钮。背景分两档：静态档用封面放大
  * 模糊后叠加主题色遮罩，流体档用由封面色相驱动的色场。页面只订阅播放事件，
@@ -188,7 +213,6 @@ fun PlayerScreen(
     lyricsScaleProvider: () -> Float = { 1f },
     containerCenterYProvider: () -> Float = { 0f },
     onRequestCollapse: () -> Unit = {},
-    requestedPage: PlayerPage? = null,
     /** 展开与收起过渡期间暂停控制面板的星尘律动，过渡结束后恢复。 */
     pauseRhythm: () -> Boolean = { false },
     /** 过渡期间暂停进度条订阅，避免每次进度刷新触发滑块重组与语义检查。 */
@@ -199,6 +223,8 @@ fun PlayerScreen(
     onLyricsPrewarmChanged: (Boolean) -> Unit = {},
     lyricStyle: LyricStyle,
     premeasuredLyricLayout: State<LyricLayout?>,
+    /** 当前容器视口变换，把手在过渡期间按它跟随容器缩放移动。 */
+    viewportTransform: () -> PlayerViewportTransform = { PlayerViewportTransform.Identity },
     onDismissDragStart: () -> Unit = {},
     onDismissDragChange: (Float) -> Unit = {},
     onDismissDragEnd: (Float) -> Unit = {},
@@ -266,15 +292,6 @@ fun PlayerScreen(
             PlayerPage.entries.getOrNull(page)?.let { latestOnPageChanged.value(it) }
         }
     }
-    LaunchedEffect(requestedPage) {
-        val target = requestedPage?.ordinal ?: return@LaunchedEffect
-        if (target in visitedPages.indices) visitedPages[target].value = true
-        if (pagerState.currentPage != target) {
-            // 收起时若从统计页切到歌词页，直接跳转且不播翻页动画，
-            // 否则统计页会在收起过程中残留在旁边。
-            pagerState.scrollToPage(target)
-        }
-    }
 
     val window = LocalWindowSize.current
     // 时长与封面只交给需要它们的子层读取，不在播放页根组合订阅。
@@ -319,7 +336,9 @@ fun PlayerScreen(
                 latestPrewarmCallback.value(true)
             }
     }
-    val topDismissZonePx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
+    val topDismissZonePx =
+        WindowInsets.statusBars.getTop(density) +
+            with(density) { (PlayerTopBarHeight + PlayerHandleHeight + 8.dp).toPx() }
     var playerRootTopPx by remember { mutableFloatStateOf(0f) }
     val lyricsAnchorState = remember { mutableFloatStateOf(0f) }
     var lyricsAnchorPx by lyricsAnchorState
@@ -443,38 +462,54 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
+                // 顶部区域统一避开状态栏：把手在最上方，下面一行是收起按钮、分页切换器与更多菜单。
+                Column(
                     modifier = Modifier
                         .widthIn(max = window.contentMaxWidth)
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        // 固定顶栏高度，避免字体加载与元素显隐推动下方封面页的目标位置。
-                        .height(56.dp)
-                        .padding(start = 6.dp, end = 6.dp, top = 8.dp)
-                        .graphicsLayer {
-                            val alpha = chromeAlpha().coerceIn(0f, 1f)
-                            this.alpha = alpha
-                            translationY = -(1f - alpha) * 10.dp.toPx()
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
+                        .statusBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    IconButton(onClick = onRequestCollapse) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起播放页")
-                    }
-
-                    Spacer(Modifier.weight(1f))
-
-                    TabSwitcher(
-                        currentPage = { PlayerPage.entries[pagerState.currentPage] },
-                        onSelect = { target ->
-                            visitedPages[target.ordinal].value = true
-                            scope.launch { pagerState.animateScrollToPage(target.ordinal) }
-                        },
+                    // 顶部把手提示可下滑退出：手势由根布局的下滑检测统一处理，这里只做视觉提示。
+                    PlayerTopHandle(
+                        chromeAlpha = chromeAlpha,
+                        viewportTransform = viewportTransform,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(PlayerHandleHeight),
                     )
 
-                    Spacer(Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // 固定顶栏高度，避免字体加载与元素显隐推动下方封面页的目标位置。
+                            .height(PlayerTopBarHeight)
+                            .padding(start = 6.dp, end = 6.dp, top = 8.dp)
+                            .graphicsLayer {
+                                val alpha = chromeAlpha().coerceIn(0f, 1f)
+                                this.alpha = alpha
+                                translationY = -(1f - alpha) * 10.dp.toPx()
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onRequestCollapse) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起播放页")
+                        }
 
-                    PlayerTopMenu(state = state, trackId = trackView.id)
+                        Spacer(Modifier.weight(1f))
+
+                        TabSwitcher(
+                            currentPage = { PlayerPage.entries[pagerState.currentPage] },
+                            onSelect = { target ->
+                                visitedPages[target.ordinal].value = true
+                                scope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                            },
+                        )
+
+                        Spacer(Modifier.weight(1f))
+
+                        PlayerTopMenu(state = state, trackId = trackView.id)
+                    }
                 }
 
                 // 外层不加图层变换，位置读数不受缩放与平移影响，避免拖动时抖动。
@@ -533,9 +568,12 @@ fun PlayerScreen(
                                         state = state,
                                         trackInfo = trackInfo,
                                         coverKey = coverKey,
+                                        trackId = trackView.id,
                                         maxWidth = window.playerMaxWidth,
                                         hideCover = hideCover,
                                         detailsAlpha = coverDetailsAlpha,
+                                        activeProvider = activeProvider,
+                                        loadGate = progressEnabled,
                                         onCoverBoundsChanged = onCoverBoundsChanged,
                                         onCoverAtTopChanged = { atTop ->
                                             if (atTop != coverAtTopState.value) coverAtTopState.value = atTop
@@ -600,13 +638,6 @@ fun PlayerScreen(
                                             }
                                         }
                                     }
-
-                                    PlayerPage.Stats -> StatsInfoPanel(
-                                        state = state,
-                                        trackId = trackView.id,
-                                        maxWidth = window.playerMaxWidth,
-                                        activeProvider = activeProvider,
-                                    )
                                 }
                             }
                         }
@@ -771,6 +802,46 @@ private fun PlaybackErrorBanner(
                 }
             }
         }
+    }
+}
+
+/**
+ * 播放页顶部把手：下滑退出的视觉提示，手势由根布局的下滑检测处理。
+ *
+ * 按容器视口变换缩放与位移，跟封面一样随容器收进胶囊；不能只按手指位移平移，
+ * 否则会滑到尚未淡出的顶栏元素上。位置状态只在本组合里写入，避免首次测量
+ * 触发整张播放页重组。
+ */
+@Composable
+private fun PlayerTopHandle(
+    chromeAlpha: () -> Float,
+    viewportTransform: () -> PlayerViewportTransform,
+    modifier: Modifier = Modifier,
+) {
+    var handleBounds by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                if (bounds != handleBounds) handleBounds = bounds
+            }
+            .graphicsLayer {
+                alpha = chromeAlpha().coerceIn(0f, 1f)
+                val viewport = viewportTransform()
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = viewport.scaleX
+                scaleY = viewport.scaleY
+                translationX = viewport.offsetX + handleBounds.left * viewport.scaleX - handleBounds.left
+                translationY = viewport.offsetY + handleBounds.top * viewport.scaleY - handleBounds.top
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(4.dp)
+                .background(playerForeground(0.32f), CapsuleShape),
+        )
     }
 }
 

@@ -123,6 +123,7 @@ import dev.follow.music.ui.player.PlayerCoverMorph
 import dev.follow.music.ui.player.PlayerExpandTransition
 import dev.follow.music.ui.player.PlayerPage
 import dev.follow.music.ui.player.PlayerScreen
+import dev.follow.music.ui.player.PlayerViewportTransform
 import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
@@ -403,7 +404,6 @@ fun App(
     val playerProgress = remember { Animatable(0f) }
     val ambientReady = remember { mutableStateOf(false) }
     var playerPage by remember { mutableStateOf(PlayerPage.Cover) }
-    var requestedPlayerPage by remember { mutableStateOf<PlayerPage?>(null) }
     var capsuleBounds by remember { mutableStateOf<Rect?>(null) }
     var capsuleCoverBounds by remember { mutableStateOf<Rect?>(null) }
     var playerCoverBounds by remember { mutableStateOf<Rect?>(null) }
@@ -416,7 +416,6 @@ fun App(
     val coverContentProgress = remember { Animatable(1f) }
     var closingPlayer by remember { mutableStateOf(false) }
     var dismissDragActive by remember { mutableStateOf(false) }
-    var dismissDragProgrammatic by remember { mutableStateOf(false) }
     val transitionScope = rememberCoroutineScope()
     val openingJob = remember { mutableStateOf<Job?>(null) }
 
@@ -437,6 +436,28 @@ fun App(
     val progressProvider: () -> Float = {
         val dragged = dragProgress.floatValue
         if (dragged >= 0f) dragged else playerProgress.value
+    }
+    // 把手的坐标映射与容器矩形同源，收起或展开时与容器一起缩放移动。
+    val viewportTransformProvider: () -> PlayerViewportTransform = {
+        val source = capsuleBounds?.offsetBy(rootOrigin)
+        val width = rootSize.width.toFloat()
+        val height = rootSize.height.toFloat()
+        if (source == null || width <= 0f || height <= 0f) {
+            PlayerViewportTransform.Identity
+        } else {
+            val rect = dev.follow.music.ui.player.playerContainerRect(
+                source = source,
+                width = width,
+                height = height,
+                progress = progressProvider(),
+            )
+            PlayerViewportTransform(
+                scaleX = rect.width / width,
+                scaleY = rect.height / height,
+                offsetX = rect.left,
+                offsetY = rect.top,
+            )
+        }
     }
     val backdropAlphaProvider: () -> Float = {
         if (playerTransitionActive) progressProvider().coerceIn(0f, 1f) else 1f
@@ -639,9 +660,7 @@ fun App(
         panelProgress.snapTo(0f)
         chromeProgress.snapTo(0f)
         lyricsCenterProgress.snapTo(0f)
-        requestedPlayerPage = null
         dismissDragActive = false
-        dismissDragProgrammatic = false
         closingPlayer = false
     }
 
@@ -650,24 +669,7 @@ fun App(
         closingPlayer = true
         coverContentProgress.snapTo(0f)
         val initialPage = playerPage
-        val lyricMode = initialPage == PlayerPage.Lyrics || initialPage == PlayerPage.Stats
-
-        // 统计页先切换到歌词页，再开始退出过渡。
-        if (initialPage == PlayerPage.Stats) {
-            requestedPlayerPage = PlayerPage.Lyrics
-            coroutineScope {
-                launch { chromeProgress.animateTo(0f, FollowMotion.defaultEffects) }
-                var frames = 0
-                while (playerPage != PlayerPage.Lyrics && frames < 180) {
-                    withFrameNanos { }
-                    frames++
-                }
-                // 切页为瞬间切换，再等两帧让歌词页定位到当前句并上报锚点，
-                // 避免收起动画沿用歌词入场的位移，导致页面残留无关歌词。
-                repeat(2) { withFrameNanos { } }
-            }
-            requestedPlayerPage = null
-        }
+        val lyricMode = initialPage == PlayerPage.Lyrics
 
         // 歌词预览必须在容器到位前准备好，交接给真实胶囊的第一帧直接显示歌词而非普通元素。
         val lyricPreview = lyricMode && beginCapsuleLyricPeek()
@@ -918,21 +920,14 @@ fun App(
     }
     val onDismissDragStart: () -> Unit = {
         if (!closingPlayer && keepPlayer) {
-            if (playerPage == PlayerPage.Stats) {
-                dismissDragProgrammatic = true
-                openingJob.value?.cancel()
-                openingJob.value = null
-                transitionScope.launch { runCloseSequence() }
-            } else {
-                // 打开动画仍在播放时开始下滑：先取消打开动画，避免它修改过渡开关与进度。
-                openingJob.value?.cancel()
-                openingJob.value = null
-                dismissDragActive = true
-                playerTransitionActive = true
-                // 从当前实际进度接着拖，不能直接设为 1f，否则展开中途下滑会先跳回全屏。
-                dragProgress.floatValue = progressProvider().coerceIn(0f, 1f)
-                transitionScope.launch { coverContentProgress.snapTo(0f) }
-            }
+            // 打开动画仍在播放时开始下滑：先取消打开动画，避免它修改过渡开关与进度。
+            openingJob.value?.cancel()
+            openingJob.value = null
+            dismissDragActive = true
+            playerTransitionActive = true
+            // 从当前实际进度接着拖，不能直接设为 1f，否则展开中途下滑会先跳回全屏。
+            dragProgress.floatValue = progressProvider().coerceIn(0f, 1f)
+            transitionScope.launch { coverContentProgress.snapTo(0f) }
         }
     }
     val onDismissDragChange: (Float) -> Unit = { downPx ->
@@ -941,9 +936,7 @@ fun App(
         }
     }
     val onDismissDragEnd: (Float) -> Unit = { velocityDownPxPerSec ->
-        if (dismissDragProgrammatic) {
-            dismissDragProgrammatic = false
-        } else if (dismissDragActive && !closingPlayer) {
+        if (dismissDragActive && !closingPlayer) {
             val lyricMode = playerPage == PlayerPage.Lyrics
             val current = progressProvider()
             val complete = current <= DismissCompleteProgress ||
@@ -963,9 +956,7 @@ fun App(
         }
     }
     val onDismissDragCancel: () -> Unit = {
-        if (dismissDragProgrammatic) {
-            dismissDragProgrammatic = false
-        } else if (dismissDragActive && !closingPlayer) {
+        if (dismissDragActive && !closingPlayer) {
             val lyricMode = playerPage == PlayerPage.Lyrics
             val current = progressProvider()
             transitionScope.launch {
@@ -1106,9 +1097,9 @@ fun App(
                                 lyricsScaleProvider = lyricsScaleProvider,
                                 containerCenterYProvider = containerCenterYProvider,
                                 onRequestCollapse = requestCollapse,
-                                requestedPage = requestedPlayerPage,
                                 pauseRhythm = { !ambientReady.value },
                                 progressEnabled = { playerChromeSettledState.value },
+                                viewportTransform = viewportTransformProvider,
                                 lyricsPrewarmSettled = {
                                     playerPreparing || playerChromeSettledState.value
                                 },
