@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ImageThumbSmall
 import dev.follow.music.core.imageUrlFor
+import dev.follow.music.ui.components.PlayerCoverMorph
+import dev.follow.music.ui.components.expandCornerRadius
+import dev.follow.music.ui.components.expandRect
 
 /** 迷你胶囊外壳与描边的透明度；过渡层复用同一组数值，保证交接时不跳变。 */
 internal const val CapsuleBezelAlpha = 0.72f
@@ -139,104 +142,11 @@ internal fun PlayerExpandTransition(
     }
 }
 
-/**
- * 胶囊封面到播放页大封面的共享变形层。
- *
- * 绘制时按屏幕坐标裁剪圆角矩形，圆角在胶囊与目标圆角之间插值；内部封面按目标矩形布局，
- * 再通过画布平移与缩放映射到当前插值矩形，避免圆角被非等比缩放拉扁。
- * 过渡过程中把小缩略图交叉淡入为原图，避免原图未加载时显示占位色。
- */
-@Composable
-internal fun PlayerCoverMorph(
-    progress: () -> Float,
-    source: Rect,
-    target: Rect,
-    coverUrl: String?,
-    sourceCornerRadius: Dp,
-    targetCornerRadius: Dp,
-    modifier: Modifier = Modifier,
-) {
-    if (target.width <= 0f || target.height <= 0f || source.width <= 0f || source.height <= 0f) return
-
-    val density = LocalDensity.current
-    val targetWidthDp = with(density) { target.width.toDp() }
-    val targetHeightDp = with(density) { target.height.toDp() }
-    val sourceRadiusPx = with(density) { sourceCornerRadius.toPx() }
-    val targetRadiusPx = with(density) { targetCornerRadius.toPx() }
-
-    val high = MaterialTheme.colorScheme.surfaceContainerHigh
-    val low = MaterialTheme.colorScheme.surfaceContainer
-    val placeholder = remember(high, low) { Brush.linearGradient(listOf(high, low)) }
-    val missing = coverUrl.isNullOrBlank()
-    val smallUrl = remember(coverUrl) { imageUrlFor(coverUrl, ImageThumbSmall) }
-    val originalUrl = remember(coverUrl) { imageUrlFor(coverUrl, null) }
-    val clipPathMemo = remember { Path() }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithContent {
-                val p = progress().coerceIn(0f, 1f)
-                val rect = lerpRect(source, target, p)
-                val radius = sourceRadiusPx + (targetRadiusPx - sourceRadiusPx) * p
-                clipPathMemo.reset()
-                clipPathMemo.addRoundRect(RoundRect(rect, CornerRadius(radius, radius)))
-                val contentScope = this
-                clipPath(clipPathMemo) {
-                    translate(left = rect.left, top = rect.top) {
-                        scale(
-                            scaleX = rect.width / target.width,
-                            scaleY = rect.height / target.height,
-                            pivot = Offset.Zero,
-                        ) {
-                            with(contentScope) { drawContent() }
-                        }
-                    }
-                }
-            },
-    ) {
-        Box(modifier = Modifier.size(targetWidthDp, targetHeightDp)) {
-            if (missing) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(placeholder),
-                )
-            } else {
-                AsyncImage(
-                    model = smallUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = 1f - coverCrossfade(progress()) },
-                )
-                AsyncImage(
-                    model = originalUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = coverCrossfade(progress()) },
-                )
-            }
-        }
-    }
-}
-
-internal fun playerContainerRect(source: Rect, width: Float, height: Float, progress: Float): Rect {
-    // 弹簧在目标处会过冲：把进度限制在 0 到 1，容器与封面都不会越过胶囊或屏幕边界。
-    val p = progress.coerceIn(0f, 1f)
-    return Rect(
-        left = source.left * (1f - p),
-        top = source.top * (1f - p),
-        right = source.right + (width - source.right) * p,
-        bottom = source.bottom + (height - source.bottom) * p,
-    )
-}
+internal fun playerContainerRect(source: Rect, width: Float, height: Float, progress: Float): Rect =
+    expandRect(source, width, height, progress)
 
 internal fun playerContainerRadius(sourceRadiusPx: Float, progress: Float): Float =
-    sourceRadiusPx * (1f - progress.coerceIn(0f, 1f))
+    expandCornerRadius(sourceRadiusPx, progress)
 
 private fun coverCrossfade(progress: Float): Float =
     smoothStep(0.35f, 0.75f, progress)

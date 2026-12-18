@@ -1,14 +1,5 @@
 package dev.follow.music
 
-import dev.follow.music.ui.components.SheetColumn
-
-
-import dev.follow.music.ui.components.FollowSheetTopShape
-
-
-import dev.follow.music.ui.components.FollowSheet
-
-
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,25 +12,25 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,13 +41,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +59,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -74,12 +67,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -89,73 +83,113 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.continueListeningTrack
 import dev.follow.music.core.playableOnly
+import dev.follow.music.core.playlistCoverOf
+import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.player.Playback
-import dev.follow.music.ui.components.ProgressRevealEasing
-import dev.follow.music.ui.components.ProgressRevealMs
-import dev.follow.music.ui.components.LocalBottomBarsInset
-import dev.follow.music.ui.components.LocalTabContentVisible
+import dev.follow.music.ui.artist.AlbumDetailScreen
+import dev.follow.music.ui.artist.ArtistDetailScreen
+import dev.follow.music.ui.components.ExpandCoverMorph
+import dev.follow.music.ui.components.ExpandMorphLayer
+import dev.follow.music.ui.components.ExpandOrigins
+import dev.follow.music.ui.components.ExpandSource
 import dev.follow.music.ui.components.FloatingNavBar
-import dev.follow.music.ui.components.tabIndexOf
+import dev.follow.music.ui.components.FollowSheet
+import dev.follow.music.ui.components.FollowSheetTopShape
+import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalExpandOrigins
+import dev.follow.music.ui.components.LocalTabContentVisible
+import dev.follow.music.ui.components.MediaActionSheet
+import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.MiniQueueMaxRows
 import dev.follow.music.ui.components.NoticeBar
+import dev.follow.music.ui.components.PlayerCoverMorph
+import dev.follow.music.ui.components.ProgressRevealEasing
+import dev.follow.music.ui.components.ProgressRevealMs
 import dev.follow.music.ui.components.QueueList
+import dev.follow.music.ui.components.SheetColumn
 import dev.follow.music.ui.components.SheetQueueMaxRows
+import dev.follow.music.ui.components.expandMorphSourceAlpha
+import dev.follow.music.ui.components.tabIndexOf
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
+import dev.follow.music.ui.library.ImportMusicSheet
+import dev.follow.music.ui.library.LibraryScreen
+import dev.follow.music.ui.library.PlaylistDetailScreen
+import dev.follow.music.ui.library.PlaylistExportSheet
+import dev.follow.music.ui.library.PlaylistNameDialog
 import dev.follow.music.ui.lyrics.LyricLayout
 import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.lyrics.LyricsMinScale
 import dev.follow.music.ui.lyrics.currentLyricMainLineIndex
 import dev.follow.music.ui.lyrics.measureLyricLayoutOffMain
 import dev.follow.music.ui.lyrics.rememberLyricFontFamily
-import dev.follow.music.ui.library.LibraryScreen
-import dev.follow.music.ui.library.PlaylistDetailScreen
-import dev.follow.music.ui.library.ImportMusicSheet
-import dev.follow.music.ui.library.PlaylistExportSheet
-import dev.follow.music.ui.library.PlaylistNameDialog
+import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.platform.PlatformBackHandler
 import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
 import dev.follow.music.ui.player.MetadataMatchSheet
-import dev.follow.music.ui.player.PlaylistPickerSheet
-import dev.follow.music.ui.player.PlayerCoverMorph
 import dev.follow.music.ui.player.PlayerExpandTransition
 import dev.follow.music.ui.player.PlayerPage
 import dev.follow.music.ui.player.PlayerScreen
 import dev.follow.music.ui.player.PlayerViewportTransform
-import dev.follow.music.ui.onboarding.OnboardingScreen
+import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
-import dev.follow.music.ui.artist.AlbumDetailScreen
-import dev.follow.music.ui.artist.ArtistDetailScreen
-import dev.follow.music.ui.components.MediaActionSheet
-import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.state.DetailPage
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
+import dev.follow.music.ui.state.back
+import dev.follow.music.ui.state.closeEditTrack
+import dev.follow.music.ui.state.closeLyricOffsetPanel
+import dev.follow.music.ui.state.closeLyricSearch
+import dev.follow.music.ui.state.closeMatch
+import dev.follow.music.ui.state.closePlaylistDialog
+import dev.follow.music.ui.state.closeQueuePanel
+import dev.follow.music.ui.state.commitQueueOrder
+import dev.follow.music.ui.state.dismissArtistPicker
+import dev.follow.music.ui.state.dismissImportSheet
+import dev.follow.music.ui.state.finishOnboarding
+import dev.follow.music.ui.state.hideFromQueue
+import dev.follow.music.ui.state.importSharedPlaylist
+import dev.follow.music.ui.state.leavePlayer
+import dev.follow.music.ui.state.loadLyrics
+import dev.follow.music.ui.state.moveQueueItem
+import dev.follow.music.ui.state.navigateTo
+import dev.follow.music.ui.state.openQueuePanel
+import dev.follow.music.ui.state.pickArtist
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.playlistById
+import dev.follow.music.ui.state.refreshStorage
+import dev.follow.music.ui.state.regenerateQueue
+import dev.follow.music.ui.state.restoreQueue
+import dev.follow.music.ui.state.savePlaylistName
+import dev.follow.music.ui.state.setQueueMode
+import dev.follow.music.ui.state.submitInput
+import dev.follow.music.ui.state.upcomingQueue
+import dev.follow.music.ui.state.updatePlaylistDescription
+import dev.follow.music.ui.state.updatePlaylistName
 import dev.follow.music.ui.stats.StatsWall
-import dev.follow.music.ui.trends.TrendsScreen
-import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.ui.theme.AmbientBackdrop
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowMotion
-import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTheme
+import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.LocalWindowSize
-import dev.follow.music.ui.theme.rememberArtworkPalette
 import dev.follow.music.ui.theme.WindowSize
+import dev.follow.music.ui.theme.rememberArtworkPalette
 import dev.follow.music.ui.theme.windowSizeOf
-import androidx.compose.ui.platform.LocalFontFamilyResolver
+import dev.follow.music.ui.trends.TrendsScreen
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -165,35 +199,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
-import dev.follow.music.ui.state.loadLyrics
-import dev.follow.music.ui.state.closeLyricOffsetPanel
-import dev.follow.music.ui.state.closeLyricSearch
-import dev.follow.music.ui.state.updatePlaylistName
-import dev.follow.music.ui.state.updatePlaylistDescription
-import dev.follow.music.ui.state.closePlaylistDialog
-import dev.follow.music.ui.state.savePlaylistName
-import dev.follow.music.ui.state.importSharedPlaylist
-import dev.follow.music.ui.state.closeEditTrack
-import dev.follow.music.ui.state.closeMatch
-import dev.follow.music.ui.state.finishOnboarding
-import dev.follow.music.ui.state.refreshStorage
-import dev.follow.music.ui.state.dismissArtistPicker
-import dev.follow.music.ui.state.pickArtist
-import dev.follow.music.ui.state.submitInput
-import dev.follow.music.ui.state.dismissImportSheet
-import dev.follow.music.ui.state.play
-import dev.follow.music.ui.state.upcomingQueue
-import dev.follow.music.ui.state.moveQueueItem
-import dev.follow.music.ui.state.commitQueueOrder
-import dev.follow.music.ui.state.hideFromQueue
-import dev.follow.music.ui.state.restoreQueue
-import dev.follow.music.ui.state.regenerateQueue
-import dev.follow.music.ui.state.setQueueMode
-import dev.follow.music.ui.state.openQueuePanel
-import dev.follow.music.ui.state.closeQueuePanel
-import dev.follow.music.ui.state.navigateTo
-import dev.follow.music.ui.state.back
+import kotlinx.coroutines.withContext
 
 /**
  * 应用根组合。
@@ -390,14 +396,35 @@ fun App(
     // 胶囊入场由单独动画驱动：先隐藏并组合好迷你条，播放页准备好后再滑入，
     // 避免首次组合与测量落在入场动画的帧上。
     var capsulePresent by remember { mutableStateOf(trackDisplay != null) }
-    val capsuleEnter = remember { Animatable(if (trackDisplay != null) 1f else 0f) }
+    // 入场动画总是从零开始：播放快照在首帧前已经回填，从 1 开始会直接跳过入场
+    val capsuleEnter = remember { Animatable(0f) }
+    // 入场按帧推进并把单帧步长封顶：冷启动首帧常常比整个入场时长还长，
+    // 时间驱动的 tween 会在头一两帧直接跳到终点，看起来像胶囊凭空出现。
+    // agents see: .agents/memories/codes/ui-App.md#冷启动胶囊入场的按帧推进
+    suspend fun playCapsuleEnter() {
+        var linear = 0f
+        var lastFrameNs = 0L
+        while (linear < 1f) {
+            val frameNs = withFrameNanos { it }
+            if (lastFrameNs != 0L) {
+                val stepMs = ((frameNs - lastFrameNs) / 1_000_000L)
+                    .coerceIn(0L, CapsuleEnterMaxFrameMs)
+                linear = (linear + stepMs / CapsuleEnterMs).coerceAtMost(1f)
+                capsuleEnter.snapTo(EmphasizedEasing.transform(linear))
+            }
+            lastFrameNs = frameNs
+        }
+        capsuleEnter.snapTo(1f)
+    }
     LaunchedEffect(trackDisplay != null) {
         val present = trackDisplay != null
         capsulePresent = present
         if (!present) {
             if (capsuleEnter.value != 0f) capsuleEnter.snapTo(0f)
         } else if (!playerVisible && capsuleEnter.value < 0.999f) {
-            capsuleEnter.animateTo(1f, tween(durationMillis = CapsuleEnterMs, easing = EmphasizedEasing))
+            // 先让首帧布局落定，再开始入场
+            withFrameNanos { }
+            playCapsuleEnter()
         }
     }
     var keepPlayer by remember { mutableStateOf(playerVisible) }
@@ -689,7 +716,7 @@ fun App(
         // 后续列表滑动、导航栏与胶囊点击不再被播放页覆盖层拦截。
         if (lyricPreview) scheduleCapsuleLyricPeekFade() else startCapsuleCoverLandingReveal()
         cleanupAfterExit()
-        state.back()
+        state.leavePlayer()
     }
 
     suspend fun finishDismissFromDrag(lyricMode: Boolean) {
@@ -710,7 +737,7 @@ fun App(
         }
         if (lyricPreview) scheduleCapsuleLyricPeekFade() else startCapsuleCoverLandingReveal()
         cleanupAfterExit()
-        state.back()
+        state.leavePlayer()
     }
 
     suspend fun reboundDismiss(lyricMode: Boolean) {
@@ -735,7 +762,7 @@ fun App(
                 // 取消准备时把胶囊恢复到完全显示的位置，返回分区后仍能看到正在播放的曲目。
                 capsuleEnter.snapTo(1f)
                 cleanupAfterExit()
-                state.back()
+                state.leavePlayer()
             }
         } else if (!closingPlayer && keepPlayer) {
             // 打开动画正在播放时取消它，避免两套动画同时修改同一批状态。
@@ -798,10 +825,9 @@ fun App(
                     closingPlayer = false
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
-                    // 胶囊直接落到最终位置参与布局，跳过入场动画：
-                    // 展开过渡本身从胶囊矩形出发，不必先等胶囊滑入再等播放页展开。
+                    // 胶囊先完成入场再开始展开，展开过渡从胶囊矩形出发。
                     lyricsPrewarmed.value = false
-                    capsuleEnter.snapTo(1f)
+                    playCapsuleEnter()
                     waitForPlayerCoverBounds()
                     withFrameNanos { }
                 }
@@ -842,6 +868,18 @@ fun App(
             }
         } else if (keepPlayer) {
             cleanupAfterExit()
+        }
+    }
+
+    // 播放页图层已卸载但页面停在播放页时，触摸拦截层会把整个界面吃掉
+    LaunchedEffect(state.screen, keepPlayer, playerPreparing) {
+        if (state.screen !is Screen.Player || keepPlayer || playerPreparing) return@LaunchedEffect
+        // 收起流程在最后一帧才切走页面，等两帧再判定为停在播放页
+        withFrameNanos { }
+        withFrameNanos { }
+        if (state.screen is Screen.Player && !keepPlayer && !playerPreparing) {
+            AppLog.warn("player", "播放页图层已卸载但页面未切走，已回到原分区")
+            state.leavePlayer()
         }
     }
 
@@ -1123,6 +1161,23 @@ fun App(
                         coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
                     )
                 }
+            }
+
+            // 详情层入场与退场动画期间内容未盖满屏幕，用一层拦截避免触摸穿透到播放页。
+            if (detailTop != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes
+                                        .forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
             }
 
             // 详情层盖在播放页之上，返回只关闭详情
@@ -1418,6 +1473,18 @@ private fun MiniQueueContent(state: FollowAppState) {
     StateQueueList(state = state, maxRows = MiniQueueMaxRows, rowColor = Color.Transparent)
 }
 
+/**
+ * 页面是否共用整窗环境色场。
+ *
+ * 四个分区与其下级页（歌单详情、悬浮歌词样式）都画在同一层色场上；
+ * 播放页自带背景，不在此列。
+ */
+private fun Screen.hasAmbientBackdrop(): Boolean = when (this) {
+    Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings -> true
+    is Screen.PlaylistDetail, Screen.FloatingLyrics -> true
+    Screen.Player -> false
+}
+
 /** 底部导航可切换的四个分区。 */
 
 
@@ -1442,6 +1509,84 @@ private fun TabContent(
         // 播放页是全屏页面，不经过分区容器，此分支仅用于穷举所有情况。
         Screen.Player -> Unit
     }
+}
+
+/**
+ * 歌单详情页的容器展开与收起。
+ *
+ * 容器按进度在「条目矩形」与整屏之间插值，只裁剪内容、不铺底色，背景直接透出整窗环境色场；
+ * 封面由变形层从条目里的小图变形到详情页的大图，此时页内封面隐藏，避免同一张图出现两份。
+ * 返回时同一套逻辑反向播放，缩回原来的条目。
+ */
+@Composable
+private fun PlaylistMorphPage(
+    state: FollowAppState,
+    playlistId: String,
+    origins: ExpandOrigins,
+    morph: PlaylistMorph,
+    expandFromRow: Boolean,
+    collapsing: Boolean,
+    origin: () -> Offset,
+) {
+    val coverUrl = remember(playlistId, state.library.playlists, state.library.tracks) {
+        val playlist = state.playlistById(playlistId) ?: return@remember null
+        val tracksById = state.library.tracks.associateBy { it.id }
+        playlistCoverOf(playlist, tracksById)
+    }
+    // 动效协程要在组合之后才启动，这一帧先按起点绘制，避免先闪一下整屏
+    val entryPending = expandFromRow && morph.shownId != playlistId
+    val progress = { if (entryPending) 0f else morph.progress.value }
+    val active = { entryPending || collapsing || morph.active }
+    val source = {
+        origins.source(playlistId)?.let { it.shifted(-origin()) }
+    }
+    val target = {
+        origins.target(playlistId)?.let { it.shifted(-origin()) }
+    }
+    // 歌单页背景是透明的（透出整窗环境色场），容器只裁剪内容、不铺底色
+    ExpandMorphLayer(
+        progress = progress,
+        source = source,
+        active = active,
+    ) {
+        PlaylistDetailScreen(
+            state = state,
+            playlistId = playlistId,
+            hideHeaderCover = active(),
+        )
+    }
+    if (active()) {
+        val from = source()?.coverBounds
+        val to = target()?.bounds
+        if (from != null && to != null && from.width > 0f && to.width > 0f) {
+            ExpandCoverMorph(
+                progress = progress,
+                source = from,
+                target = to,
+                sourceCornerRadiusPx = source()?.coverCornerRadiusPx ?: 0f,
+                targetCornerRadiusPx = target()?.cornerRadiusPx ?: 0f,
+                coverUrl = coverUrl,
+            )
+        }
+    }
+}
+
+/** 把根坐标里的矩形平移到内容区的局部坐标。 */
+private fun ExpandSource.shifted(offset: Offset): ExpandSource = copy(
+    bounds = bounds.translate(offset),
+    coverBounds = coverBounds.translate(offset),
+)
+
+/** 歌单详情展开与收起的状态：是否在动画中、进度，以及画面上的歌单。 */
+@Stable
+private class PlaylistMorph {
+    val progress = Animatable(1f)
+
+    /** 动画进行中：容器按进度裁剪、页内封面由变形层接管。 */
+    var active by mutableStateOf(false)
+
+    /** 画在屏幕上的歌单 id；离开歌单详情后保留到收起动画结束，供那一帧继续绘制。 */
+    var shownId by mutableStateOf<String?>(null)
 }
 
 /**
@@ -1486,6 +1631,57 @@ private fun MainShell(
     val density = LocalDensity.current
     val barsHeight = remember { mutableStateOf(NavBarOnlyHeight) }
 
+    // 歌单详情从条目展开、返回时收回条目：起点与进度只在绘制阶段读取，逐帧不触发重组
+    // agents see: .agents/memories/codes/ui-ExpandMorph.md#与胶囊展开动效的关系
+    val playlistOrigins = remember { ExpandOrigins() }
+    val playlistMorph = remember { PlaylistMorph() }
+    // 内容区在根坐标中的偏移：条目上报的矩形是根坐标，绘制层以内容区为原点
+    var contentOrigin by remember { mutableStateOf(Offset.Zero) }
+    val playlistScreenId = (activeScreen as? Screen.PlaylistDetail)?.playlistId
+    val playlistShownId = playlistMorph.shownId
+    // 刚切回分区的那一帧收起动画还没开始：仍要继续画歌单页、把列表压住，
+    // 否则页面会消失一帧再出现，看起来像闪了一下
+    val playlistCollapsing = playlistScreenId == null && playlistShownId != null
+    // 是否从条目展开在组合期判定，首帧直接以条目大小参与绘制
+    val expandFromRow = remember(playlistScreenId) {
+        playlistScreenId != null &&
+            playlistOrigins.hasPending(playlistScreenId) &&
+            playlistOrigins.source(playlistScreenId) != null
+    }
+    val playlistEntering = expandFromRow && playlistShownId != playlistScreenId
+    val playlistMorphActive = playlistEntering || playlistCollapsing || playlistMorph.active
+    LaunchedEffect(playlistScreenId) {
+        val progress = playlistMorph.progress
+        if (playlistScreenId != null) {
+            playlistMorph.shownId = playlistScreenId
+            if (!expandFromRow) {
+                // 从别处直接跳进歌单详情（比如导入后自动进入）时不播动效
+                playlistMorph.active = false
+                progress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            playlistOrigins.clearPending()
+            playlistMorph.active = true
+            progress.snapTo(0f)
+            // 与播放页从胶囊展开同一套弹簧，大面积页面切换的观感保持一致
+            progress.animateTo(1f, FollowMotion.slowSpatial)
+            playlistMorph.active = false
+        } else {
+            // 离开歌单详情：有起点就缩回原来的条目，缩完再卸掉页面
+            val leaving = playlistMorph.shownId ?: return@LaunchedEffect
+            if (playlistOrigins.source(leaving) == null) {
+                playlistMorph.shownId = null
+                return@LaunchedEffect
+            }
+            playlistMorph.active = true
+            progress.snapTo(1f)
+            // 收起时长与播放页缩回胶囊一致
+            progress.animateTo(0f, CloseViewportSpec)
+            playlistMorph.active = false
+            playlistMorph.shownId = null
+        }
+    }
+
     // 实测高度需要回传给根组合，提示条与列表留白使用同一个值。
     LaunchedEffect(barsHeight) {
         snapshotFlow { barsHeight.value }
@@ -1498,6 +1694,7 @@ private fun MainShell(
     CompositionLocalProvider(
         LocalBottomBarsInset provides barsHeight,
         LocalTabContentVisible provides (state.screen !is Screen.Player && state.detailStack.isEmpty()),
+        LocalExpandOrigins provides playlistOrigins,
     ) {
         // 滚动期间暂停环境色场的相位推进，把渲染时间留给内容，停止滚动一小段后再恢复。
         // 滚动信号通过容量为 1 的合并流传递，不在滚动帧上写 Compose 状态，避免宿主逐帧重组。
@@ -1527,15 +1724,13 @@ private fun MainShell(
             contentAlignment = Alignment.TopCenter,
         ) {
             // 全局环境色场由四个分区共用同一层，切换分区时不会重建。
-            // 播放页、下级页面与详情页有自己的整屏内容或背景，此时停止相位推进，不在后台持续运行。
+            // 歌单详情与悬浮歌词样式是分区的下级页，仍然透出同一层色场；
+            // 播放页与详情层有自己的整屏内容或背景，此时停止相位推进，不在后台持续运行。
             AmbientBackdrop(
                 paused = {
                     scrollActive.value ||
                         state.detailStack.isNotEmpty() ||
-                        (state.screen != Screen.Library &&
-                            state.screen != Screen.Trends &&
-                            state.screen != Screen.Stats &&
-                            state.screen != Screen.Settings)
+                        !state.screen.hasAmbientBackdrop()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1548,7 +1743,11 @@ private fun MainShell(
                 modifier = Modifier
                     .widthIn(max = window.contentMaxWidth)
                     .fillMaxSize()
-                    .statusBarsPadding(),
+                    .statusBarsPadding()
+                    .onGloballyPositioned { coordinates ->
+                        val position = coordinates.positionInRoot()
+                        if (position != contentOrigin) contentOrigin = position
+                    },
             ) {
                 // 四个分区放在禁用滑动的分页中：访问过的页面保持组合，切换时只平移图层，禁止手势滑动是因为曲库页内部已有横向分页。
                 // 访问过的分区保持组合不重建
@@ -1575,31 +1774,77 @@ private fun MainShell(
                     }
                 }
 
-                HorizontalPager(
-                    state = tabPager,
-                    userScrollEnabled = false,
-                    beyondViewportPageCount = tabs.lastIndex,
-                    modifier = Modifier.fillMaxSize(),
-                    key = { index -> tabScreenKey(tabs[index]) },
-                ) { index ->
-                    if (!visitedTabs[index].value) return@HorizontalPager
-                    // 分页只做平移：整屏的 alpha 与缩放会强制离屏合成，
-                    // 每帧多一次 1440×3216 的纹理拷贝，反而导致动画掉帧。
-                    // 被播放页盖住或不在当前分区的页面停止由可见性驱动的动画与进度重绘。
-                    CompositionLocalProvider(
-                        LocalTabContentVisible provides (
-                            state.screen !is Screen.Player &&
-                                state.detailStack.isEmpty() &&
-                                tabs[index] == activeScreen
-                            ),
-                    ) {
-                        content(tabs[index])
+                // 非分区页（歌单详情、悬浮歌词样式）盖在分页之上画在同一块环境色场上，
+                // 分页只跳过绘制、保持组合，返回后滚动位置原样接上。
+                // 歌单详情的展开动效分两拍：分页元素先渐隐，详情页再从条目位置放大展开，
+                // 收起时反向播放；动效期间分页保持绘制，靠 alpha 渐隐，不能整屏消失。
+                val subPage = activeScreen.takeIf { it !in tabs }
+                val playlistOnScreen = (subPage as? Screen.PlaylistDetail)?.playlistId
+                    ?: playlistMorph.shownId
+                val tabVisible = activeScreen in tabs || playlistMorphActive
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = if (playlistMorphActive) {
+                                if (playlistEntering) 1f else expandMorphSourceAlpha(playlistMorph.progress.value)
+                            } else {
+                                1f
+                            }
+                        }
+                        .drawWithContent { if (tabVisible) drawContent() },
+                ) {
+                    HorizontalPager(
+                        state = tabPager,
+                        userScrollEnabled = false,
+                        beyondViewportPageCount = tabs.lastIndex,
+                        modifier = Modifier.fillMaxSize(),
+                        key = { index -> tabScreenKey(tabs[index]) },
+                    ) { index ->
+                        if (!visitedTabs[index].value) return@HorizontalPager
+                        // 分页只做平移：整屏的 alpha 与缩放会强制离屏合成，
+                        // 每帧多一次 1440×3216 的纹理拷贝，反而导致动画掉帧。
+                        // 被播放页盖住或不在当前分区的页面停止由可见性驱动的动画与进度重绘。
+                        CompositionLocalProvider(
+                            LocalTabContentVisible provides (
+                                state.screen !is Screen.Player &&
+                                    state.detailStack.isEmpty() &&
+                                    tabs[index] == activeScreen
+                                ),
+                        ) {
+                            content(tabs[index])
+                        }
                     }
                 }
 
                 // 歌单详情等非分区页面盖在分页之上，返回后仍停在原来的分区页。
-                if (activeScreen !in tabs) {
-                    content(activeScreen)
+                if (subPage != null || playlistOnScreen != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                            .changes
+                                            .forEach { it.consume() }
+                                    }
+                                }
+                            },
+                    )
+                    if (playlistOnScreen != null) {
+                        PlaylistMorphPage(
+                            state = state,
+                            playlistId = playlistOnScreen,
+                            origins = playlistOrigins,
+                            morph = playlistMorph,
+                            expandFromRow = expandFromRow && playlistScreenId == playlistOnScreen,
+                            collapsing = playlistCollapsing,
+                            origin = { contentOrigin },
+                        )
+                    } else if (subPage != null) {
+                        content(subPage)
+                    }
                 }
             }
 
@@ -1735,6 +1980,9 @@ private val CapsuleProgressRevealSpec: FiniteAnimationSpec<Float> = tween(
 
 /** 冷启动胶囊从底部滑入的时长与淡入时长。 */
 private const val CapsuleEnterMs = 260
+
+/** 入场动画单帧最多推进的时长；帧再慢也按这个步长走，保证整段滑入都能看到。 */
+private const val CapsuleEnterMaxFrameMs = 24L
 private const val CapsuleEnterFadeMs = 180
 
 /** 全局环境色场占屏幕高度的比例，只覆盖上部区域并向下淡出到 surface。 */

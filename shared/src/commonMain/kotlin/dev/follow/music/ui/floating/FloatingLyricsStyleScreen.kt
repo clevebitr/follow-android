@@ -46,8 +46,8 @@ import dev.follow.music.core.FloatingLyricsStyleSection
 import dev.follow.music.core.FloatingLyricsStyleSpec
 import dev.follow.music.core.LyricLine
 import dev.follow.music.core.LyricWord
-import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowSectionCaption
+import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.components.ListSection
@@ -55,13 +55,14 @@ import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.state.FollowAppState
-import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.state.previewFloatingLyricsStyle
-import dev.follow.music.ui.state.commitFloatingLyricsStyle
-import dev.follow.music.ui.state.updateFloatingLyricsStyle
-import dev.follow.music.ui.state.resetFloatingLyricsStyle
 import dev.follow.music.ui.state.back
+import dev.follow.music.ui.state.commitFloatingLyricsStyle
+import dev.follow.music.ui.state.previewFloatingLyricsStyle
+import dev.follow.music.ui.state.resetFloatingLyricsStyle
+import dev.follow.music.ui.state.updateFloatingLyricsStyle
+import dev.follow.music.ui.theme.FollowRadius
 
 /** 样式页的帮助内容。 */
 private val FloatingLyricsHelp = HelpContent(
@@ -86,11 +87,8 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
     val style = state.floatingLyrics.style
     val topBar = rememberFollowTopBarState()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
+    // 样式页是设置分区的下级页，不铺不透明底色，让整窗的环境色场透出来
+    Column(modifier = modifier.fillMaxSize()) {
         FollowTopBar(
             title = "悬浮歌词样式",
             state = topBar,
@@ -105,7 +103,8 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(topBar.nestedScrollConnection),
+                .nestedScroll(topBar.nestedScrollConnection)
+                .topEdgeFade(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,

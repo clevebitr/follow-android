@@ -32,13 +32,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,21 +55,29 @@ import dev.follow.music.core.ImageThumbMedium
 import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
-import dev.follow.music.data.LibraryState
 import dev.follow.music.core.artistKey
 import dev.follow.music.core.continueListeningTrack
 import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.playableOnly
 import dev.follow.music.core.playlistCoverOf
 import dev.follow.music.core.recentlyAddedTracks
 import dev.follow.music.core.resumePointMs
 import dev.follow.music.core.topListenTrackForArtist
 import dev.follow.music.core.topListenedArtists
-import dev.follow.music.core.playableOnly
+import dev.follow.music.data.LibraryState
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.ExpandSource
+import dev.follow.music.ui.components.LocalExpandOrigins
 import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
+import dev.follow.music.ui.state.navigateTo
+import dev.follow.music.ui.state.openArtist
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.resumeFrom
+import dev.follow.music.ui.state.shuffleAll
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowRadius
@@ -70,12 +85,6 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.currentIsDarkTheme
 import dev.follow.music.ui.theme.rememberFluidColors
-import dev.follow.music.ui.state.openPlaylistEditor
-import dev.follow.music.ui.state.openArtist
-import dev.follow.music.ui.state.play
-import dev.follow.music.ui.state.resumeFrom
-import dev.follow.music.ui.state.shuffleAll
-import dev.follow.music.ui.state.navigateTo
 
 /** 聚合块入场动画的总时长；各段的错落入场都在这一条进度内完成。 */
 private const val HomeEntranceMs = 420
@@ -559,14 +568,39 @@ private fun PlaylistTile(
     coverUrl: String?,
     onClick: () -> Unit,
 ) {
+    // 进入歌单详情时从这一格展开、封面变形到详情页大封面
+    val origins = LocalExpandOrigins.current
+    val density = LocalDensity.current
+    val coverCornerPx = with(density) { FollowRadius.large.toPx() }
+    var tileRect by remember { mutableStateOf<Rect?>(null) }
+    var coverRect by remember { mutableStateOf<Rect?>(null) }
+    fun reportBounds() {
+        val tile = tileRect ?: return
+        origins?.record(
+            playlist.id,
+            ExpandSource(tile, coverCornerPx, coverRect ?: Rect.Zero, coverCornerPx),
+        )
+    }
     Column(
         modifier = Modifier
             .width(PlaylistTileSize)
-            .clickable(onClick = onClick),
+            .onGloballyPositioned { coordinates ->
+                tileRect = coordinates.boundsInRoot()
+                reportBounds()
+            }
+            .clickable {
+                origins?.request(playlist.id)
+                onClick()
+            },
     ) {
         CoverArt(
             url = coverUrl,
-            modifier = Modifier.size(PlaylistTileSize),
+            modifier = Modifier
+                .size(PlaylistTileSize)
+                .onGloballyPositioned { coordinates ->
+                    coverRect = coordinates.boundsInRoot()
+                    reportBounds()
+                },
             cornerRadius = FollowRadius.large,
             thumbnailSizePx = ImageThumbMedium,
         )
