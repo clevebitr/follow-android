@@ -547,6 +547,3 @@ internal const val MAX_LYRIC_OFFSET_MS = 60_000L
 
 /** 批量任务两首曲目之间的间隔，避免请求过密被接口限流。 */
 internal const val BATCH_INTERVAL_MS = 400L
-
-/** 本地导入后依次预取歌词的间隔，避免批量导入时请求过密。 */
-internal const val LOCAL_LYRIC_INTERVAL_MS = 300L
