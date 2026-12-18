@@ -47,29 +47,39 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+def tag_version(tag: str, pattern: re.Pattern[str]) -> tuple[int, int, int] | None:
+    match = pattern.match(tag)
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
 def previous_tag(tag: str, kind: str) -> str | None:
-    """取当前标签之前最近的同类型标签，没有同类型时退回其它正式标签。"""
-    try:
-        output = git("tag", "--merged", f"{tag}^", "--sort=-v:refname")
-    except subprocess.CalledProcessError:
+    """按版本号取低于当前标签的最近同类型标签，调试版没有历史时退回正式标签。"""
+    current_pattern = TAG_DEBUG_RE if kind == "debug" else TAG_RELEASE_RE
+    current_version = tag_version(tag, current_pattern)
+    if current_version is None:
         return None
-    tags = [line.strip() for line in output.splitlines() if line.strip()]
-    if not tags:
-        return None
+
+    tags = [line.strip() for line in git("tag", "--list").splitlines() if line.strip()]
+
+    def latest_before(pattern: re.Pattern[str]) -> str | None:
+        candidates: list[tuple[tuple[int, int, int], str]] = []
+        for item in tags:
+            version = tag_version(item, pattern)
+            if version is None or version >= current_version:
+                continue
+            candidates.append((version, item))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda candidate: (candidate[0], candidate[1]))
+        return candidates[-1][1]
 
     if kind == "debug":
-        debug_tags = [item for item in tags if TAG_DEBUG_RE.match(item)]
-        if debug_tags:
-            return debug_tags[0]
-    else:
-        release_tags = [item for item in tags if TAG_RELEASE_RE.match(item)]
-        if release_tags:
-            return release_tags[0]
-
-    fallback = [item for item in tags if not item.endswith("-d")]
-    if fallback:
-        return fallback[0]
-    return tags[0]
+        debug_tag = latest_before(TAG_DEBUG_RE)
+        if debug_tag is not None:
+            return debug_tag
+    return latest_before(TAG_RELEASE_RE)
 
 
 def collect_commits(rev_range: str) -> list[dict]:
