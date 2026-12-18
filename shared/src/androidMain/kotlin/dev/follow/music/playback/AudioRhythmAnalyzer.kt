@@ -10,9 +10,9 @@ import kotlin.math.sqrt
 /**
  * 轻量音频律动分析。
  *
- * 在音频线程上按约 20 毫秒一窗累计整体响度与一路一阶低通后的低频能量，
- * 平滑后发布到 [MusicRhythm]；再用低频相对慢基线的抬升做简易起拍检测。
- * 只做整数与浮点乘加，不分配对象（快照发布除外），挂在现有 PCM 处理链上顺路运行。
+ * 在音频线程上按约 20 毫秒一窗累计整体响度与经一阶低通滤波后的低频能量，
+ * 平滑后发布到 [MusicRhythm]；再根据低频相对慢基线的升高做简单的起拍检测。
+ * 只做数值计算，除快照发布外不分配对象，接入现有 PCM 处理链随音频处理一起运行。
  */
 internal class AudioRhythmAnalyzer {
 
@@ -47,7 +47,7 @@ internal class AudioRhythmAnalyzer {
         pulse = 0f
     }
 
-    /** PCM16 输入：绝对下标读取，不改动 buffer 的 position。 */
+    /** 读取 PCM16 输入；按绝对下标取值，不改变 buffer 的 position。 */
     fun feedPcm16(buffer: ByteBuffer, frames: Int, channels: Int) {
         if (sampleRate <= 0 || channels <= 0) return
         var index = buffer.position()
@@ -62,7 +62,7 @@ internal class AudioRhythmAnalyzer {
         }
     }
 
-    /** PCM float 输入：绝对下标读取，不改动 buffer 的 position。 */
+    /** 读取 PCM float 输入；按绝对下标取值，不改变 buffer 的 position。 */
     fun feedFloat(buffer: ByteBuffer, frames: Int, channels: Int) {
         if (sampleRate <= 0 || channels <= 0) return
         var index = buffer.position()
@@ -95,7 +95,7 @@ internal class AudioRhythmAnalyzer {
         smoothLevel = approach(smoothLevel, levelTarget, dt, LevelAttackSeconds, LevelReleaseSeconds)
         smoothBass = approach(smoothBass, bassTarget, dt, BassAttackSeconds, BassReleaseSeconds)
 
-        // 低频相对慢基线突然抬高即视为一次起拍，给粒子一个短促的扩散脉冲。
+        // 低频相对慢基线明显升高时视为一次起拍，输出一个短促的脉冲。
         val onset = bassTarget - slowBass
         slowBass = approach(slowBass, bassTarget, dt, SlowBaselineSeconds, SlowBaselineSeconds)
         pulse *= exp(-dt / PulseDecaySeconds).toFloat()

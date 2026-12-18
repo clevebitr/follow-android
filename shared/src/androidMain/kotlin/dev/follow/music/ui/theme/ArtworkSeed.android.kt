@@ -23,50 +23,56 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** 日志里的统一标签，取色失败与结果都记在这一条线下。 */
+/** 取色日志使用的统一标签。 */
 private const val Tag = "artwork"
 
-/** 取色用的解码边长：调色板内部还会再缩到百来像素，解大图只是白付解码时间。 */
+/** 取色用的解码边长；调色板内部还会缩小到约一百像素，解码大图只会增加耗时。 */
 private const val PaletteDecodeSize = 320
 
-/** 背景最多用三个色相，再多色场就花了。 */
+/** 背景最多使用三个色相，更多色相会使配色显得杂乱。 */
 private const val MaxSwatches = 3
 
-/** 两个 swatch 的通道距离小于此值时视为同一色，只保留先选中的那个。 */
+/** 两个 swatch 的通道距离小于此值时视为同一种颜色，只保留先选中的颜色。 */
 private const val NearColorDistance = 60
 
 @Composable
 actual fun rememberArtworkPalette(url: String?, fallbackSeed: Color): ArtworkPalette {
-    // 不按 url 重置：换曲时先留着上一首的颜色，等新封面取完再过渡，
-    // 否则中间会闪一下主题色。
-    var palette by remember { mutableStateOf(ArtworkPalette(fallbackSeed, emptyList())) }
-
-    LaunchedEffect(url, fallbackSeed) {
-        palette = if (url.isNullOrBlank()) {
-            ArtworkPalette(fallbackSeed, emptyList())
-        } else {
-            extractArtworkPalette(url, fallbackSeed)
-        }
+    // 不随 url 重置状态：换曲时先保留上一首的颜色，等新封面取色完成后再更新，
+    // 避免中间短暂显示主题色。
+    var palette by remember {
+        mutableStateOf(ArtworkPaletteCache.find(url) ?: ArtworkPalette(fallbackSeed, emptyList()))
     }
 
-    return palette
+    LaunchedEffect(url, fallbackSeed) {
+        if (url.isNullOrBlank()) {
+            palette = ArtworkPalette(fallbackSeed, emptyList())
+            return@LaunchedEffect
+        }
+        val extracted = extractArtworkPalette(url, fallbackSeed)
+        ArtworkPaletteCache.store(url, extracted)
+        if (palette != extracted) palette = extracted
+    }
+
+    val current = palette
+    if (!url.isNullOrBlank()) {
+        ArtworkPaletteCache.find(url)?.let { return it }
+    }
+    return current
 }
 
-// 取色必须解软件位图，HARDWARE 位图读不了像素
+// 取色需用软件位图，硬件位图无法读取像素
 // agents see: .agents/memories/codes/ui-Theme.md#封面取色为何总落在回落色
 /**
- * 一次解码 + 一次调色板分析，产出种子色与背景色相。
+ * 解码封面并分析调色板，返回种子色与背景色相。
  *
- * 调色板要直接读像素，所以解码必须指定软件位图：coil 在 Android 8 以上的
- * 默认配置是 `HARDWARE`，而 hardware bitmap 的 `getPixels` 与缩图都会抛异常，
- * 被 catch 吃掉后就只剩下一套回落色 —— 表现是背景永远是主题色。
- *
- * 分析放后台线程：调色板要遍历整张位图，留在主线程会卡住播放页的入场动画。
+ * 调色板需要直接读取像素，因此必须解码为软件位图。Coil 在 Android 8 及以上默认
+ * 使用 `HARDWARE` 配置，读取像素与缩放都会抛出异常，捕获后只能返回回落颜色，
+ * 表现为背景始终是主题色。分析放在后台线程执行，避免阻塞播放页的入场动画。
  */
 private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): ArtworkPalette {
     val context = AppContextHolder.context
     val request = ImageRequest.Builder(context)
-        // 取色只要百来像素，请求缩略图即可，不下载原图。
+        // 取色只需要约一百像素，请求缩略图即可，不下载原图。
         .data(imageUrlFor(url, ImageThumbMedium))
         .size(PaletteDecodeSize)
         .bitmapConfig(Bitmap.Config.ARGB_8888)
@@ -77,7 +83,7 @@ private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): Art
     }.onFailure { AppLog.warn(Tag, "封面解码失败：${it.message}") }.getOrNull()
         ?: return ArtworkPalette(fallbackSeed, emptyList())
 
-    // 内存缓存可能把别的请求解出的 hardware 位图交回来，这里再兜一次。
+    // 内存缓存可能返回其他请求解出的硬件位图，此处再次检查并转换为软件位图。
     val software = if (decoded.config == Bitmap.Config.HARDWARE) {
         decoded.copy(Bitmap.Config.ARGB_8888, false)
     } else {
@@ -100,13 +106,13 @@ private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): Art
         palette.lightMutedSwatch,
     ).map { Color(it.rgb) }
 
-    // 种子色沿用 Material 的挑选顺序，只在彩度不足时回落到品牌色。
+    // 种子色沿用 Material 的挑选顺序，彩度不足时回退到品牌色。
     val seed = (palette.vibrantSwatch ?: palette.dominantSwatch ?: palette.mutedSwatch)
         ?.let { Color(it.rgb) }
         ?.takeIf(::isVividEnough)
         ?: fallbackSeed
 
-    // 背景色相要彼此拉得开：贴在一起的两个 swatch 铺到屏幕上会糊成一团。
+    // 背景色相需要明显区分，颜色接近的 swatch 铺到屏幕上无法分辨。
     val swatches = mutableListOf<Color>()
     for (candidate in candidates) {
         if (swatches.size == MaxSwatches) break
@@ -121,8 +127,8 @@ private suspend fun extractArtworkPalette(url: String, fallbackSeed: Color): Art
 }
 
 /**
- * 近乎灰白的封面会让动态配色退化成无彩色，此时改用品牌色，
- * 与 Material 关于「种子色应有足够彩度」的建议一致。
+ * 判断颜色是否具有足够彩度，接近灰白的封面会使动态配色变为无彩色。
+ * 通道极差不小于 24 时视为可用，与 Material 对种子色谱度的要求一致。
  */
 private fun isVividEnough(color: Color): Boolean {
     val argb = color.toArgb()
@@ -134,7 +140,7 @@ private fun isVividEnough(color: Color): Boolean {
     return max - min >= 24
 }
 
-/** 两个颜色的通道距离是否足够近；近到分不出色相差异时只留一个。 */
+/** 判断两个颜色的通道距离是否足够小，过近时视为同一颜色。 */
 private fun Color.isNear(other: Color): Boolean {
     val first = toArgb()
     val second = other.toArgb()
@@ -147,6 +153,6 @@ private fun Color.isNear(other: Color): Boolean {
 private fun channelDistance(first: Int, second: Int, shift: Int): Int =
     abs(((first shr shift) and 0xFF) - ((second shr shift) and 0xFF))
 
-/** 日志里把种子色写成可对照的十六进制。 */
+/** 将种子色格式化为日志中可读的十六进制字符串。 */
 private fun seedHex(color: Color): String =
     color.toArgb().toUInt().toString(16).uppercase().padStart(8, '0')

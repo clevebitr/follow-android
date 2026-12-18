@@ -15,6 +15,9 @@ kotlin {
             version = release(37) { minorApiLevel = 2 }
         }
         minSdk = 26
+        // KMP 库须开启资源处理才打包字体
+        // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
+        androidResources.enable = true
 
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)

@@ -13,7 +13,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 逐字擦色的几何计算：字符时间表、字符内推进比例与折行的裁剪带。 */
+/** 逐字擦色相关几何计算的测试：字符时间表、字符内进度比例与折行后的裁剪带。 */
 class LyricSweepTest {
 
     private fun line(

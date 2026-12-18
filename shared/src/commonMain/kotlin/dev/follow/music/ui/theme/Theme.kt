@@ -17,30 +17,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 应用未取到封面时的种子色。取自 Follow 桌面版的紫灰色调，保证首屏与后续封面配色同族。
+ * 应用未取到封面时使用的种子色，沿用 Follow 桌面版的紫灰色调，使首屏配色与后续封面配色接近。
  */
 val DefaultSeedColor = Color(0xFF9C8CD8)
 
-/** 当前主题是否深色；背景遮罩这类不读配色令牌的地方按它分档。 */
+/** 当前主题是否为深色，供背景遮罩等不读取配色方案的地方判断明暗。 */
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 
-/** 便捷读取当前明暗，避免每个文件重复读 CompositionLocal。 */
+/** 便捷读取当前明暗状态，避免每个文件重复读取 CompositionLocal。 */
 val currentIsDarkTheme: Boolean
     @Composable get() = LocalIsDarkTheme.current
 
-// 动态配色须在后台线程生成
+// 动态配色需要在后台线程生成
 // agents see: .agents/memories/codes/ui-Theme.md#动态配色不要在组合期生成
 /**
  * 主题外壳。
  *
- * 明暗由 [AppearanceSettings.themeMode] 解析：跟随系统时读系统的深色开关，
- * 显式指定浅色或深色时不再受系统影响。三套配色来源（见 [ColorSource]）都在
- * 解析出的明暗档上取色，因此同一套种子色在浅色与深色下各有一套 Material 配色。
+ * 明暗由 [AppearanceSettings.themeMode] 解析：跟随系统时读取系统的深色开关，
+ * 显式指定浅色或深色时不受系统影响。三种配色来源（见 [ColorSource]）都基于
+ * 解析出的明暗状态取色，因此同一套种子色在浅色和深色下各生成一套 Material 配色。
  * 动效统一使用 M3 Expressive 的弹簧方案（见 [FollowMotion]），不叠加缓动曲线。
  *
- * 调色板生成放到后台线程：一次换曲就要重算四十来个颜色，
- * 在主线程算会让播放页的入场动画掉帧，而配色差半帧到达没人看得出来。
- * 系统取色与预制方案都只有四十来个颜色的常量替换，不需要额外线程。
+ * 调色板在后台线程生成：一次换曲需要重算约 40 个颜色，
+ * 在主线程计算会导致播放页的入场动画掉帧，而配色延迟半帧到达对显示没有明显影响。
+ * 系统取色与预制方案只替换约 40 个颜色常量，不需要额外线程。
  */
 @Composable
 fun FollowTheme(
@@ -60,7 +60,7 @@ fun FollowTheme(
         style = PaletteStyle.TonalSpot,
     )
 
-    // 系统配色一次构造即可：它只随壁纸与明暗变化，不必跟着每次组合重建四十来个颜色。
+    // 系统配色只需构造一次：它只随壁纸与明暗变化，不必在每次组合时重建约 40 个颜色。
     val systemScheme = if (appearance.colorSource == ColorSource.System) {
         val provided = systemColorScheme(dark)
         remember(provided, dark) { provided }
@@ -94,7 +94,7 @@ fun FollowTheme(
     }
 
     CompositionLocalProvider(LocalIsDarkTheme provides dark) {
-        // 系统栏与窗口底色跟着应用内解析出的明暗走，不跟系统深色开关走。
+        // 系统栏与窗口底色跟随应用内解析出的明暗状态，而非系统的深色开关。
         systemBars(isDark = dark, background = colorScheme.surface)
         MaterialTheme(
             colorScheme = colorScheme,
@@ -105,6 +105,6 @@ fun FollowTheme(
     }
 }
 
-/** 便捷读取当前配色，避免每个文件重复 import MaterialTheme。 */
+/** 便捷读取当前配色方案，避免每个文件重复导入 MaterialTheme。 */
 val currentColorScheme: ColorScheme
     @Composable get() = MaterialTheme.colorScheme

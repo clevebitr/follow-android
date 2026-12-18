@@ -4,10 +4,10 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 
 /**
- * 系统取色引擎（Material You）。
+ * 系统动态取色（Material You）。
  *
- * 只有 Android 12 起才有；取不到时返回 null，由主题回落到封面取色或预制方案。
- * [isDark] 决定取浅色还是深色调色板，由主题壳解析后传入。
+ * 仅 Android 12 及以上可用；不可用时返回 null，由主题改用封面取色或预设方案。
+ * [isDark] 决定取浅色还是深色调色板，由主题外层传入。
  */
 @Composable
 expect fun systemColorScheme(isDark: Boolean): ColorScheme?

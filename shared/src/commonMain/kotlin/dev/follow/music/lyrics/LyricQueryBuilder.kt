@@ -3,10 +3,10 @@ package dev.follow.music.lyrics
 import dev.follow.music.core.Track
 
 /**
- * 由曲目元数据推导检索词。
+ * 由曲目元数据推导歌词检索词。
  *
- * 哔哩哔哩标题普遍混着番剧名、集数与宣传语，直接拿去搜会命中奇怪的结果，
- * 因此先按分隔符切段，再逐段去掉方括号标签，最后按「先精后宽」的顺序给出检索词。
+ * 哔哩哔哩标题常混有番剧名、集数与宣传语，直接搜索容易得到无关结果。
+ * 先按分隔符切段并去掉方括号标签，再为每段生成带艺人名与不带艺人名的检索词。
  */
 object LyricQueryBuilder {
 
@@ -16,7 +16,7 @@ object LyricQueryBuilder {
     private val SEPARATORS = listOf(" / ", "／", " | ", "｜", " - ", "－", "–")
 
     fun terms(track: Track): List<String> {
-        // 先按首位作者拼，再退到整串：接口对「A/B/C 歌名」几乎不命中。
+        // 优先使用首位作者名，完整作者串在接口中基本无法命中。
         val artists = track.artists
         val primary = artists.firstOrNull().orEmpty()
         val artist = track.artist.trim()
@@ -47,13 +47,13 @@ object LyricQueryBuilder {
         return parts.map { it.trim() }.filter { it.isNotBlank() }
     }
 
-    /** 去掉宣传标签；独占整段的括号内容与较短的引号曲名保留。 */
+    /** 去掉宣传标签；独占整段的括号内容与长度不超过 8 的括号前缀保留。 */
     private fun stripTags(text: String): String {
         var current = SQUARE_TAG.replace(text, " ").trim()
 
         repeat(3) {
             val match = TRAILING_BRACKET.find(current) ?: return@repeat
-            // 括号组独占整段时视为正文，否则引号包住的短曲名会被整段删掉。
+            // 括号内容独占整段时视为曲名正文，避免整段文本被清空。
             if (match.range.first == 0) return@repeat
             current = current.substring(0, match.range.first).trim()
         }

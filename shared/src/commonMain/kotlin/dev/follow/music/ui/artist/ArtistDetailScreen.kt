@@ -80,14 +80,20 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.openAlbum
+import dev.follow.music.ui.state.popDetail
+import dev.follow.music.ui.state.refreshTopDetail
+import dev.follow.music.ui.state.loadMoreArtistAlbums
+import dev.follow.music.ui.state.loadMoreArtistSongs
+import dev.follow.music.ui.state.playRemoteSong
 
-// 详情页滚到底自动翻页、返回只收详情层
+// 详情页接近底部时自动加载下一页
 // agents see: .agents/memories/codes/ui-ArtistDetail.md#详情层与分页
 /**
  * 艺术家详情页：简介、专辑与歌曲。
  *
- * 以全屏模态层盖在当前界面之上，底部分区与播放页状态原样保留；
- * 专辑横排滚到底自动翻页，歌曲列表滚动接近末尾时加载下一页。
+ * 以全屏模态层显示在当前界面之上，底部分区与播放页状态保持不变；
+ * 专辑横排与歌曲列表滚动到接近末尾时自动加载下一页。
  */
 @Composable
 fun ArtistDetailScreen(
@@ -140,156 +146,156 @@ fun ArtistDetailScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        // 顶栏图标需要跟随主题前景色，不指定时在无外层 Surface 时会退成黑色。
+        // 顶栏图标需跟随主题前景色，不指定时在没有外层 Surface 的情况下会显示为黑色。
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .widthIn(max = window.contentMaxWidth)
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = { state.popDetail() }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                }
-                Text(
-                    text = detail.name.ifBlank { "艺术家" },
-                    style = FollowTypeEmphasized.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                )
-                IconButton(onClick = { state.refreshTopDetail() }, enabled = !detail.refreshing) {
-                    if (detail.refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { state.popDetail() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
-                }
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .widthIn(max = window.contentMaxWidth)
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item(key = "header") {
-                    ArtistHeader(detail.profile, detail.name, detail.profileLoading, detail.profileFailure) {
-                        state.refreshTopDetail()
+                    Text(
+                        text = detail.name.ifBlank { "艺术家" },
+                        style = FollowTypeEmphasized.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                    IconButton(onClick = { state.refreshTopDetail() }, enabled = !detail.refreshing) {
+                        if (detail.refreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                        }
                     }
                 }
 
-                item(key = "stats") {
-                    ArtistStatsCard(artistStat = artistStat, topTrack = topTrack)
-                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "header") {
+                        ArtistHeader(detail.profile, detail.name, detail.profileLoading, detail.profileFailure) {
+                            state.refreshTopDetail()
+                        }
+                    }
 
-                item(key = "albums") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        DetailSectionTitle("专辑")
-                        when {
-                            detail.albums.isNotEmpty() -> {
-                                LazyRow(
-                                    state = albumRowState,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    items(detail.albums, key = { it.id }) { album ->
-                                        AlbumCard(
-                                            album = album,
-                                            onClick = {
-                                                state.openAlbum(
-                                                    albumId = album.id,
-                                                    name = album.name,
-                                                    artist = album.artists.firstOrNull()?.name.orEmpty(),
-                                                )
-                                            },
-                                        )
-                                    }
-                                    if (detail.albumsHasMore || detail.albumsFailure != null) {
-                                        item(key = "albums-more") {
-                                            AlbumLoadMore(
-                                                loading = detail.loadingMoreAlbums,
-                                                label = if (detail.albumsFailure != null) "重试" else "加载更多",
-                                                onClick = { state.loadMoreArtistAlbums() },
+                    item(key = "stats") {
+                        ArtistStatsCard(artistStat = artistStat, topTrack = topTrack)
+                    }
+
+                    item(key = "albums") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DetailSectionTitle("专辑")
+                            when {
+                                detail.albums.isNotEmpty() -> {
+                                    LazyRow(
+                                        state = albumRowState,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(detail.albums, key = { it.id }) { album ->
+                                            AlbumCard(
+                                                album = album,
+                                                onClick = {
+                                                    state.openAlbum(
+                                                        albumId = album.id,
+                                                        name = album.name,
+                                                        artist = album.artists.firstOrNull()?.name.orEmpty(),
+                                                    )
+                                                },
                                             )
+                                        }
+                                        if (detail.albumsHasMore || detail.albumsFailure != null) {
+                                            item(key = "albums-more") {
+                                                AlbumLoadMore(
+                                                    loading = detail.loadingMoreAlbums,
+                                                    label = if (detail.albumsFailure != null) "重试" else "加载更多",
+                                                    onClick = { state.loadMoreArtistAlbums() },
+                                                )
+                                            }
                                         }
                                     }
                                 }
+
+                                detail.albumsLoading -> DetailLoadingRow("正在拉取专辑")
+                                detail.albumsFailure != null -> DetailFailureRow(
+                                    message = detail.albumsFailure,
+                                    title = "专辑列表拉取失败",
+                                    onRetry = { state.refreshTopDetail() },
+                                )
+
+                                else -> DetailEmptyCaption("暂无专辑")
                             }
-
-                            detail.albumsLoading -> DetailLoadingRow("正在拉取专辑")
-                            detail.albumsFailure != null -> DetailFailureRow(
-                                message = detail.albumsFailure,
-                                title = "专辑列表拉取失败",
-                                onRetry = { state.refreshTopDetail() },
-                            )
-
-                            else -> DetailEmptyCaption("暂无专辑")
                         }
                     }
-                }
 
-                item(key = "songs-title") {
-                    DetailSectionTitle(
-                        if (detail.songsTotal > 0) "歌曲 · ${detail.songsTotal} 首" else "歌曲",
-                    )
-                }
-
-                when {
-                    detail.songsLoading && detail.songs.isEmpty() -> item(key = "songs-loading") {
-                        DetailLoadingRow("正在拉取歌曲")
-                    }
-
-                    detail.songsFailure != null && detail.songs.isEmpty() -> item(key = "songs-failure") {
-                        DetailFailureRow(
-                            message = detail.songsFailure,
-                            title = "歌曲列表拉取失败",
-                            onRetry = { state.refreshTopDetail() },
+                    item(key = "songs-title") {
+                        DetailSectionTitle(
+                            if (detail.songsTotal > 0) "歌曲 · ${detail.songsTotal} 首" else "歌曲",
                         )
                     }
 
-                    detail.songs.isEmpty() -> item(key = "songs-empty") {
-                        DetailEmptyCaption("暂无歌曲")
-                    }
+                    when {
+                        detail.songsLoading && detail.songs.isEmpty() -> item(key = "songs-loading") {
+                            DetailLoadingRow("正在拉取歌曲")
+                        }
 
-                    else -> {
-                        items(detail.songs, key = { it.id }) { song ->
-                            RemoteSongRow(
-                                song = song,
-                                localMatched = localMatches[song] != null,
-                                onClick = { selectedSong = song },
+                        detail.songsFailure != null && detail.songs.isEmpty() -> item(key = "songs-failure") {
+                            DetailFailureRow(
+                                message = detail.songsFailure,
+                                title = "歌曲列表拉取失败",
+                                onRetry = { state.refreshTopDetail() },
                             )
                         }
-                        if (detail.loadingMoreSongs) {
-                            item(key = "songs-more") { DetailLoadingRow("正在加载更多歌曲") }
-                        } else if (detail.songsFailure != null) {
-                            item(key = "songs-more-failure") {
-                                DetailFailureRow(
-                                    message = detail.songsFailure,
-                                    title = "加载更多失败",
-                                    onRetry = { state.loadMoreArtistSongs() },
+
+                        detail.songs.isEmpty() -> item(key = "songs-empty") {
+                            DetailEmptyCaption("暂无歌曲")
+                        }
+
+                        else -> {
+                            items(detail.songs, key = { it.id }) { song ->
+                                RemoteSongRow(
+                                    song = song,
+                                    localMatched = localMatches[song] != null,
+                                    onClick = { selectedSong = song },
                                 )
+                            }
+                            if (detail.loadingMoreSongs) {
+                                item(key = "songs-more") { DetailLoadingRow("正在加载更多歌曲") }
+                            } else if (detail.songsFailure != null) {
+                                item(key = "songs-more-failure") {
+                                    DetailFailureRow(
+                                        message = detail.songsFailure,
+                                        title = "加载更多失败",
+                                        onRetry = { state.loadMoreArtistSongs() },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
         }
 
         selectedSong?.let { song ->
@@ -336,7 +342,7 @@ fun ArtistDetailScreen(
     }
 }
 
-/** 头部卡片：头像、名字、别名、作品数与可展开的简介。 */
+/** 头部卡片：头像、名字、别名、作品数量与可展开的简介。 */
 @Composable
 private fun ArtistHeader(
     profile: ArtistProfile?,
@@ -409,7 +415,7 @@ private fun ArtistHeader(
     }
 }
 
-/** 收听统计卡片：总时长、第一次收听日期与最常听的曲目。 */
+/** 收听统计卡片：收听总时长、第一次收听日期与最常听的曲目。 */
 @Composable
 private fun ArtistStatsCard(artistStat: ArtistStat?, topTrack: Track?) {
     InfoCard(title = "收听统计", modifier = Modifier.fillMaxWidth()) {
@@ -428,7 +434,7 @@ private fun ArtistStatsCard(artistStat: ArtistStat?, topTrack: Track?) {
             )
         }
         Spacer(Modifier.size(14.dp))
-        // 日期占满一行，避免在两个窄格里被截断年份或月份。
+        // 日期占满一行，避免在两个窄格中被截断年份或月份。
         MetricCell(
             value = if (firstAt > 0L) formatDate(firstAt) else "—",
             label = if (firstAt > 0L) "第一次收听" else "还没有收听记录",
@@ -469,12 +475,11 @@ private fun ArtistAvatar(avatarUrl: String?, name: String) {
     }
 }
 
-/** 横向专辑卡片：方形封面加名称、年份与曲目数。 */
+/** 横向专辑卡片：方形封面与名称、年份、曲目数。 */
 @Composable
 private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
-    // 圆角裁剪加在整列会切掉底部说明文字的左下角
+    // 整列加圆角会切掉底部文字的左下角
     // agents see: .agents/memories/codes/ui-ArtistDetail.md#组件排版与细节
-    // 不给整列加圆角裁剪：那会把底部说明文字的左下角一起切掉，年份显示不完整。
     Column(
         modifier = Modifier
             .width(132.dp)
@@ -511,7 +516,7 @@ private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
     }
 }
 
-/** 专辑横排尾部的加载占位与手动加载/重试入口。 */
+/** 专辑横排末尾的加载提示与手动加载或重试入口。 */
 @Composable
 private fun AlbumLoadMore(loading: Boolean, label: String, onClick: () -> Unit) {
     Box(

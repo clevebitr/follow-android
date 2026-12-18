@@ -21,12 +21,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.TrackEditState
+import dev.follow.music.ui.state.updateEditTitle
+import dev.follow.music.ui.state.updateEditArtist
+import dev.follow.music.ui.state.updateEditAlbum
+import dev.follow.music.ui.state.closeEditTrack
+import dev.follow.music.ui.state.saveEditTrack
+import dev.follow.music.ui.state.openMatch
 
 /**
- * 编辑歌曲信息。
+ * 编辑歌曲信息对话框。
  *
- * 用户改过的标题与艺人会原样保留，后续重新解析音轨时不会被接口返回值覆盖；
- * 同一对话框里可以直接跳到「匹配元数据」，用检索结果回填。
+ * 可修改标题、艺人与专辑；点击「按标题和作者匹配」会关闭当前对话框并打开匹配面板。
  */
 @Composable
 fun TrackEditDialog(

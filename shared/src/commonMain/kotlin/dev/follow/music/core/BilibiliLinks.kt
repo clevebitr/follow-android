@@ -1,10 +1,10 @@
 package dev.follow.music.core
 
 /**
- * 哔哩哔哩链接的识别与清洗。
+ * 哔哩哔哩链接的识别与提取。
  *
- * 需要处理的输入有三种：分享文案（标题 + 短链）、粘贴的完整页面链接、用户直接敲的 BV 号。
- * 短链必须联网跟随跳转才能拿到真身，这里只负责从文本里找出第一个候选链接。
+ * 输入可能是分享文案（标题与短链）、完整页面链接，或用户直接输入的 BV 号。
+ * 短链需要联网跟随跳转才能得到真实地址，这里只负责从文本中找出第一个候选链接。
  */
 object BilibiliLinks {
 
@@ -20,20 +20,20 @@ object BilibiliLinks {
 
     private val AID_PATTERN = Regex("""(?i)\bav(\d{1,12})\b""")
 
-    /** 从任意文本里取出第一个链接；没有则返回 null。 */
+    /** 从任意文本中提取第一个链接，找不到时返回 null。 */
     fun findUrl(text: String): String? = URL_PATTERN.find(text)?.value
 
-    /** 判断一段文本是否可能包含可解析的视频标识。 */
+    /** 判断文本中是否存在链接、BV 号或 av 号。 */
     fun looksPlayable(text: String): Boolean =
         findUrl(text) != null ||
             BVID_PATTERN.containsMatchIn(text) ||
             AID_PATTERN.containsMatchIn(text)
 
     /**
-     * 解析视频标识。
+     * 从文本中解析视频标识。
      *
-     * 识别顺序固定：先看链接里的 video 路径，再看裸 BV 号，最后看 av 号，
-     * 这样分享文案里的标题文字不会抢先命中。
+     * 识别顺序固定：先匹配链接中的视频标识，其次匹配不带链接的 BV 号，最后匹配 av 号，
+     * 避免分享文案中的标题文字先被当作标识。
      */
     fun parseVideoId(text: String): VideoId? {
         VIDEO_PATTERN.find(text)?.let { match ->

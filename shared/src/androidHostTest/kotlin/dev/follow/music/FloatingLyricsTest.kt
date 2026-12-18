@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 悬浮歌词的纯逻辑：选行、时钟外推、位置换算与设置默认值。 */
+/** 悬浮歌词纯逻辑测试：选行、时钟外推、位置换算与设置默认值。 */
 class FloatingLyricsTest {
 
     private fun line(start: Long, end: Long, text: String = "第 ${start}ms 行") =
@@ -43,7 +43,7 @@ class FloatingLyricsTest {
 
     @Test
     fun 行与行之间的空隙算作上一行还在唱() {
-        // 第一行 800ms 就唱完了，第二行 1200ms 才起：中间那段仍归第一行，不往前跳一下
+        // 第一行在 800ms 结束、第二行在 1200ms 开始，中间的空隙仍归属第一行。
         val gapped = listOf(line(0, 800), line(1_200, 2_000))
         assertEquals(0, currentLineIndex(gapped, 900))
         assertEquals(0, currentLineIndex(gapped, 1_199))
@@ -55,10 +55,10 @@ class FloatingLyricsTest {
         val clock = LyricClock()
         clock.report(positionMs = 10_000, isPlaying = true, nowMs = 0)
 
-        // 两帧之间没有上报：继续外推
+        // 两次上报之间没有新数据时继续外推。
         assertEquals(10_250, clock.positionAt(250))
 
-        // 上报值与外推值只差 50ms：不重排基准，继续按本地消逝时间外推
+        // 上报值与外推值相差 50ms 时保留原基准，继续按本地时间外推。
         clock.report(positionMs = 10_350, isPlaying = true, nowMs = 300)
         assertEquals(10_500, clock.positionAt(500))
     }
@@ -68,7 +68,7 @@ class FloatingLyricsTest {
         val clock = LyricClock()
         clock.report(positionMs = 10_000, isPlaying = true, nowMs = 0)
 
-        // 拖动进度：上报值远超外推
+        // 拖动进度后上报值远超外推值，直接对齐到上报值。
         clock.report(positionMs = 40_000, isPlaying = true, nowMs = 100)
         assertEquals(40_100, clock.positionAt(200))
     }
@@ -79,10 +79,10 @@ class FloatingLyricsTest {
         clock.report(positionMs = 5_000, isPlaying = true, nowMs = 0)
         clock.report(positionMs = 5_500, isPlaying = false, nowMs = 500)
 
-        // 暂停后时间流逝，位置不动
+        // 暂停后本地时间继续流逝，位置保持不变。
         assertEquals(5_500, clock.positionAt(9_000))
 
-        // 恢复播放：播放器上报的位置可能是暂停点，直接采纳
+        // 恢复播放时直接采用播放器上报的位置。
         clock.report(positionMs = 5_500, isPlaying = true, nowMs = 9_500)
         assertEquals(6_000, clock.positionAt(10_000))
     }
@@ -97,7 +97,7 @@ class FloatingLyricsTest {
         val style = FloatingLyricsStyle(textSizeSp = 30f, textColorArgb = 0xFF00FF00)
         assertEquals(30f, style.copy().textSizeSp)
         assertEquals(0xFF00FF00, style.copy().textColorArgb)
-        // 600 在只带 400/500/700 的系统字体上会回落成 Medium，默认必须是 700
+        // 仅包含 400/500/700 字重的系统字体会把 600 回退为 Medium，因此默认字重必须为 700。
         assertEquals(700, style.fontWeight)
     }
 
@@ -110,7 +110,7 @@ class FloatingLyricsTest {
             windowWidthPx = 400,
             windowHeightPx = 120,
         )
-        // 横向居中要减半个窗口而不是半个屏幕
+        // 横向居中时减去半个窗口宽度，而非半个屏幕宽度。
         assertEquals(340, offsets.x)
         assertEquals(1668, offsets.y)
     }
@@ -125,10 +125,10 @@ class FloatingLyricsTest {
             windowHeightPx = 120,
         )
 
-        // 中心落在屏幕左上角附近的分数不能把浮层送出屏幕外
+        // 中心分数接近 0 时浮层仍限制在屏幕内，左上角坐标为 0。
         assertEquals(0, offsetsAt(0.02f).x)
         assertEquals(0, offsetsAt(0.02f).y)
-        // 右端与底端同样按窗口尺寸收回来
+        // 右端与底端同样按窗口尺寸限制在屏幕内。
         assertEquals(680, offsetsAt(1f).x)
         assertEquals(2280, offsetsAt(1f).y)
     }
@@ -149,12 +149,12 @@ class FloatingLyricsTest {
     fun 没有逐字时间轴的行整行点亮而不按比例切一半() {
         val line = line(1_000, 3_000)
 
-        // 还没唱到：整行都不亮
+        // 尚未到达行首时整行都不点亮。
         assertEquals(0f, lineLightProgress(999, line))
-        // 行首：亮起，并在 LineLightMs 内亮满
+        // 到达行首后开始点亮，并在 LineLightMs 内达到最亮。
         assertEquals(0f, lineLightProgress(1_000, line))
         assertEquals(0.5f, lineLightProgress(1_000 + FloatingLyricsMotion.LineLightMs / 2, line))
-        // 跳到行中间也是整行亮的，不会只亮半截
+        // 直接跳到行中间时整行立即点亮，不按比例显示部分进度。
         assertEquals(1f, lineLightProgress(2_500, line))
     }
 
@@ -173,7 +173,7 @@ class FloatingLyricsTest {
 
     @Test
     fun 样式参数表与默认样式自洽() {
-        // 每个滑杆的默认值都落在自己的范围里，步长为正
+        // 各滑杆的默认值位于自身范围内，步长为正。
         val style = FloatingLyricsStyle()
         FloatingLyricsStyleSpec.sliders.forEach { slider ->
             assertTrue(slider.min < slider.max, "${slider.label} 范围无效")
@@ -183,10 +183,10 @@ class FloatingLyricsTest {
             assertTrue(slider.steps > 0, "${slider.label} 没有可用档位")
         }
 
-        // 默认字重必须在可选项里，否则设置页显示不出选中态
+        // 默认字重必须在可选项内，否则设置页无法显示选中状态。
         assertTrue(FloatingLyricsStyleSpec.weights.any { it.first == style.fontWeight })
 
-        // 预设互不相同，且第一个是默认样式
+        // 各预设名称互不相同，且第一个是默认样式。
         assertEquals(FloatingLyricsStyle(), FloatingLyricsStyleSpec.presets.first().style)
         assertEquals(
             FloatingLyricsStyleSpec.presets.size,
@@ -199,9 +199,9 @@ class FloatingLyricsTest {
         assertEquals(400, FloatingLyricsStyleSpec.normalizedWeight(400))
         assertEquals(500, FloatingLyricsStyleSpec.normalizedWeight(500))
         assertEquals(700, FloatingLyricsStyleSpec.normalizedWeight(700))
-        // 600 到 500 与 700 一样远，取更粗的一侧
+        // 600 与 500 和 700 距离相同，取更粗的一侧。
         assertEquals(700, FloatingLyricsStyleSpec.normalizedWeight(600))
-        // 更离谱的存档同样落到端点
+        // 超出范围的字重取最近的可用端点。
         assertEquals(400, FloatingLyricsStyleSpec.normalizedWeight(100))
         assertEquals(700, FloatingLyricsStyleSpec.normalizedWeight(900))
     }
@@ -211,7 +211,7 @@ class FloatingLyricsTest {
         assertEquals(0f, FloatingLyricsMotion.wordLift(0f))
         assertEquals(0f, FloatingLyricsMotion.wordLift(-50f))
 
-        // 起始后几百毫秒内升起，且是单调上升
+        // 起始后逐步上升，且单调递增。
         var previous = 0f
         for (step in 1..8) {
             val value = FloatingLyricsMotion.wordLift(step * 80f)
@@ -223,13 +223,13 @@ class FloatingLyricsTest {
 
     @Test
     fun 预扩宽度按句长提前并夹在上下限内() {
-        // 常规句：提前三分之一
+        // 常规句提前三分之一时长。
         assertEquals(300L, preExpandLeadMs(line(0, 900)))
-        // 长句：最多提前 700ms
+        // 长句最多提前 700ms。
         assertEquals(700L, preExpandLeadMs(line(0, 9_000)))
-        // 很短的句：至少留 280ms，要大于宽度补间本身的 240ms，否则没扩完就换行了
+        // 短句至少提前 280ms，大于宽度过渡本身的 240ms，避免宽度尚未展开就换行。
         assertEquals(280L, preExpandLeadMs(line(0, 200)))
-        // 行时长无效：无从判断，不预扩
+        // 行时长为 0 时无法判断，不提前展开。
         assertEquals(0L, preExpandLeadMs(line(1_000, 1_000)))
     }
 }

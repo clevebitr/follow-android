@@ -1,13 +1,14 @@
 package dev.follow.music.lyrics
 
-// 腾讯定制三重 DES，不能换成平台标准 DESede
+// 腾讯定制 DES，不可改用平台标准实现
 // agents see: .agents/memories/codes/lyrics-QrcDecryptor.md#定制三重 DES 与 zlib 解压
 /**
  * QQ 音乐 QRC 歌词解密。
  *
  * 接口返回十六进制密文，先按腾讯定制的 D-E-D 三重 DES（非标准 S 盒）解密，
- * 去掉尾部零字节后用 zlib 解压成 QRC XML；无逐字歌词的歌会返回占位密文，解压失败按没有处理。
- * 纯算法实现放在 commonMain，zlib 解压通过 expect/actual 交给平台。
+ * 去掉尾部零字节后用 zlib 解压为 QRC XML。无逐字歌词时接口返回占位密文，
+ * 解压失败即返回 null，由调用方按没有歌词处理。算法在 commonMain 实现，
+ * zlib 解压通过 expect/actual 交由平台完成。
  */
 internal object QrcDecryptor {
 
@@ -113,7 +114,7 @@ internal object QrcDecryptor {
         }
     }
 
-    // 三组固定密钥的轮密钥：K1/K3 为解密顺序，K2 为加密顺序。
+    // 三组固定密钥的轮密钥，K1 与 K3 按解密顺序生成，K2 按加密顺序生成。
     private val SUBKEYS_K1_DEC = subkeyRounds(
         "f03a0018caa23082024b5020d0808e1914194984a0408e98532401c28864042d" +
             "8504106101691007508a1048496a001f13109032b0412502890462c9a90113dc" +

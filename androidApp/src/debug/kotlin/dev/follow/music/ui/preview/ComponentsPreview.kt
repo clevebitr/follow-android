@@ -46,8 +46,8 @@ import dev.follow.music.ui.theme.FollowTheme
 /**
  * 通用组件的预览。
  *
- * 样本取设置页的真实排版：分组卡片、缩进分隔线、等宽说明与尾部数值各出现一次，
- * 用来核对组件本身的留白与层级，不受具体页面状态干扰。
+ * 示例采用设置页的实际排版，包含分组卡片、缩进分隔线、等宽说明与尾部数值，
+ * 用于核对组件自身的留白与层级，不依赖具体页面状态。
  */
 @Preview(name = "组件 · 分组列表", widthDp = 360, heightDp = 560)
 @Composable
@@ -75,7 +75,7 @@ fun ListSectionPreview() {
                     divider = true,
                     trailing = { ListSectionValue("824 KB") },
                 )
-                // 动作按内容取宽，窄屏折行，不把按钮文字挤断
+                // 动作按钮按内容宽度排列，窄屏时换行，避免按钮文字被截断。
                 ListSectionActions {
                     ListSectionButton(
                         text = "清理歌词与封面",
@@ -162,7 +162,7 @@ fun CoverArtPreview() {
     }
 }
 
-/** 信息卡片与指标行：播放页统计区、趋势页加载与失败态都用这两个组件。 */
+/** 信息卡片与指标行，播放页统计区和趋势页的加载、失败状态均使用这两个组件。 */
 @Preview(name = "组件 · 信息卡片", widthDp = 360, heightDp = 320)
 @Composable
 fun InfoCardPreview() {
@@ -199,7 +199,7 @@ fun InfoCardPreview() {
     }
 }
 
-/** 批量操作横条：选中态与执行中的两种形态。 */
+/** 批量操作横条的预览，包含选中状态与执行中状态。 */
 @Preview(name = "组件 · 批量操作条", widthDp = 360, heightDp = 260)
 @Composable
 fun SelectionActionBarPreview() {

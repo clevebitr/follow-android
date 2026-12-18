@@ -1,0 +1,101 @@
+package dev.follow.music.ui.settings
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import dev.follow.music.core.formatBytes
+import dev.follow.music.platform.StorageUsage
+import dev.follow.music.ui.components.ListSection
+import dev.follow.music.ui.components.ListSectionActions
+import dev.follow.music.ui.components.ListSectionButton
+import dev.follow.music.ui.components.ListSectionContent
+import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionValue
+import dev.follow.music.ui.state.StorageState
+
+/** 存储占用分组，列出各缓存占用与清理操作。 */
+@Composable
+internal fun StorageGroup(
+    storage: StorageState,
+    onClearAll: () -> Unit,
+    onClearImages: () -> Unit,
+) {
+    ListSection("存储占用") {
+        // 本组条目没有图标，分隔线由每行绘制，使其起点与内边距对齐。
+        storage.usages.forEach { usage ->
+            UsageItem(usage = usage, divider = true)
+        }
+
+        storage.message?.let { message ->
+            ListSectionContent(divider = true) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        ListSectionActions {
+            ListSectionButton(
+                text = "清理歌词与封面",
+                icon = Icons.Rounded.DeleteSweep,
+                onClick = onClearAll,
+            )
+            ListSectionButton(
+                text = "只清封面",
+                icon = Icons.Rounded.Image,
+                tonal = false,
+                onClick = onClearImages,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UsageItem(usage: StorageUsage, divider: Boolean) {
+    ListSectionItem(
+        title = usage.label,
+        detail = usage.detail.takeIf { it.isNotBlank() },
+        divider = divider,
+        trailing = { ListSectionValue(formatBytes(usage.bytes)) },
+    )
+}
+
+/** 路径条目，路径文本用等宽字体，右侧提供复制按钮。 */
+@Composable
+internal fun PathItem(
+    title: String,
+    path: String,
+    icon: ImageVector,
+    divider: Boolean,
+    onCopy: () -> Unit,
+) {
+    ListSectionItem(
+        title = title,
+        detail = path.ifBlank { "—" },
+        monospaceDetail = true,
+        icon = icon,
+        divider = divider,
+        trailing = {
+            IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "复制路径",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}

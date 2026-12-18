@@ -1,30 +1,31 @@
 package dev.follow.music.net
 
 import dev.follow.music.core.AlbumDetail
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.RemoteSong
+import dev.follow.music.core.normalizePunctuationText
 import dev.follow.music.core.secureImageUrl
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.decodeFromJsonElement
 
-// 歌手目录接口新旧字段都要认
+// 解析歌手目录需同时识别新旧字段
 // agents see: .agents/memories/codes/net-NeteaseCatalog.md#接口字段与专辑解析
 /**
  * 网易云的艺人目录：专辑列表、歌曲列表与专辑详情。
  *
  * 与榜单、歌词同属网页端私有接口，只取展示用元数据，不涉及音频地址。
- * 接口在旧字段（`artists` / `album` / `duration`）与新字段（`ar` / `al` / `dt`）
- * 之间摇摆，解析时两种都认，按存在哪个取哪个。
+ * 接口会在旧字段（`artists` / `album` / `duration`）与新字段（`ar` / `al` / `dt`）
+ * 之间切换，解析时同时识别两种字段，取实际存在的那个。
  */
 object NeteaseCatalog {
 
-    private const val REFERER = "https://music.163.com/"
-
-    /** 一页专辑张数与一页歌曲条数：分别对应横向卡片与列表，避免一次拉几百条。 */
+    /** 一页专辑张数与一页歌曲条数，分别对应横向卡片与列表，避免一次请求过多条目。 */
     const val ALBUM_PAGE_SIZE = 30
     const val SONG_PAGE_SIZE = 50
 
@@ -95,19 +96,16 @@ object NeteaseCatalog {
     )
 
     @Serializable
-    private data class AlbumSearchRoot(val result: AlbumSearchResult? = null)
-
-    @Serializable
     private data class AlbumSearchResult(val albums: List<AlbumItem> = emptyList())
 
-    /** 分页结果：条目与是否还有下一页。 */
+    /** 分页结果：当前页条目以及是否还有下一页。 */
     data class AlbumPage(val items: List<ArtistAlbum>, val hasMore: Boolean)
 
     data class SongPage(val items: List<RemoteSong>, val total: Int, val hasMore: Boolean)
 
     suspend fun albums(artistId: Long, offset: Int, limit: Int = ALBUM_PAGE_SIZE): AlbumPage {
         val body = FollowHttp.get("https://music.163.com/api/artist/albums/$artistId") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("limit", limit)
             parameter("offset", offset)
         }.bodyAsText()
@@ -133,7 +131,7 @@ object NeteaseCatalog {
         order: String = "hot",
     ): SongPage {
         val body = FollowHttp.get("https://music.163.com/api/v1/artist/songs") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("id", artistId)
             parameter("offset", offset)
             parameter("limit", limit)
@@ -152,7 +150,7 @@ object NeteaseCatalog {
 
     suspend fun album(albumId: Long): AlbumDetail {
         val body = FollowHttp.get("https://music.163.com/api/v1/album/$albumId") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
         }.bodyAsText()
 
         val root = FollowJson.decodeFromString<AlbumDetailRoot>(body)
@@ -170,45 +168,42 @@ object NeteaseCatalog {
     }
 
     /**
-     * 按「艺人 + 专辑名」解析网易云的专辑 id。
+     * 按艺人名与专辑名查找网易云的专辑 id。
      *
-     * 本地曲目只存了专辑名；专辑名归一后相等优先，其次要求艺人名匹配，
-     * 都没有命中就放弃，宁可跳不到也不跳到同名的翻唱专辑。
+     * 本地曲目只保存了专辑名；优先选专辑名规范化后相等的候选，其次要求艺人名匹配。
+     * 没有命中时返回 null，避免打开同名的翻唱专辑。
+     * 搜索接口不可用时抛出 [NeteaseSearchException]，由调用方提示用户。
      */
     suspend fun resolveAlbumId(artistName: String, albumName: String): Long? {
         val query = "$artistName $albumName".trim()
         if (albumName.isBlank()) return null
 
-        val body = FollowHttp.get("https://music.163.com/api/search/get/web") {
-            header("Referer", REFERER)
-            parameter("csrf_token", "")
-            parameter("s", query)
-            parameter("type", 10)
-            parameter("limit", 6)
-            parameter("offset", 0)
-        }.bodyAsText()
-
-        val albums = runCatching { FollowJson.decodeFromString<AlbumSearchRoot>(body) }
-            .getOrNull()?.result?.albums.orEmpty()
+        val result = NeteaseSearch.search(query, NeteaseSearch.TYPE_ALBUM, limit = 6)
+        val parsed = runCatching { FollowJson.decodeFromJsonElement<AlbumSearchResult>(result) }
+            .getOrElse { error ->
+                AppLog.warn("album", "专辑搜索结果解析失败：$query / ${error.message}")
+                null
+            }
+        val albums = parsed?.albums.orEmpty()
         return pickAlbumId(albums.map { item ->
             Triple(item.id, item.name, item.artists.map { it.name })
         }, artistName, albumName)
     }
 
-    /** 专辑搜索的择优规则，单独抽出来便于单测。 */
+    /** 专辑搜索的选择规则，单独抽出便于单测。 */
     internal fun pickAlbumId(
         candidates: List<Triple<Long, String, List<String>>>,
         artistName: String,
         albumName: String,
     ): Long? {
-        val targetAlbum = normalize(albumName)
+        val targetAlbum = normalizePunctuationText(albumName)
         if (targetAlbum.isEmpty()) return null
-        val targetArtist = normalize(artistName)
+        val targetArtist = normalizePunctuationText(artistName)
 
-        val exactName = candidates.filter { normalize(it.second) == targetAlbum }
+        val exactName = candidates.filter { normalizePunctuationText(it.second) == targetAlbum }
         val pool = exactName.ifEmpty {
             candidates.filter { candidate ->
-                val name = normalize(candidate.second)
+                val name = normalizePunctuationText(candidate.second)
                 name.isNotEmpty() && (name.contains(targetAlbum) || targetAlbum.contains(name))
             }
         }
@@ -217,13 +212,13 @@ object NeteaseCatalog {
         if (targetArtist.isNotEmpty()) {
             val artistMatch = pool.firstOrNull { candidate ->
                 candidate.third.any { name ->
-                    val normalized = normalize(name)
+                    val normalized = normalizePunctuationText(name)
                     normalized.isNotEmpty() &&
                         (normalized.contains(targetArtist) || targetArtist.contains(normalized))
                 }
             }
             if (artistMatch != null) return artistMatch.first
-            // 名称只部分匹配时，艺人也要对得上；否则可能跳到同名翻唱专辑。
+            // 名称只部分匹配时，要求艺人名也匹配，避免打开同名的翻唱专辑。
             if (exactName.isEmpty()) return null
         }
         return pool.first().first
@@ -244,7 +239,4 @@ object NeteaseCatalog {
         )
     }
 
-    private fun normalize(text: String): String = NORMALIZE_PATTERN.replace(text.lowercase(), "")
-
-    private val NORMALIZE_PATTERN = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
 }

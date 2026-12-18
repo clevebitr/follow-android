@@ -36,19 +36,19 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
-/** 无图标条目的文字左缩进，等于条目的水平内边距。 */
+/** 无图标条目的文字左缩进，与条目的水平内边距一致。 */
 private val PlainTextInset = 16.dp
 
-/** 有图标条目的文字左缩进：内边距 + 图标宽 + 图标与文字的间距。 */
+/** 有图标条目的文字左缩进，为水平内边距、图标宽度与图标文字间距之和。 */
 private val IconTextInset = 50.dp
 
-// 分隔线跟着条目走，不要写死缩进
+// 分隔线缩进随条目是否含图标变化
 // agents see: .agents/memories/codes/ui-ListSection.md#分组列表的排版约束
 /**
  * 分组列表。
  *
- * 一组条目共用一张卡片，组标题在外、条目在内，条目之间用缩进分隔线切开。
- * 设置页、以后的关于页都按这个结构排，避免每处各写一套卡片与留白。
+ * 同一组条目共用一张卡片，组标题在卡片外，条目之间用带缩进的分隔线分隔。
+ * 设置页按此结构排列，避免每处各写一套卡片与留白。
  */
 @Composable
 fun ListSection(
@@ -74,14 +74,14 @@ fun ListSection(
 }
 
 /**
- * 分组内的一条。
+ * 分组列表中的单个条目。
  *
- * 左边图标、中间标题与说明、右边尾部内容；带 [onClick] 时整行可点。
- * 说明文字可以是等宽字体，用于路径与文件名这类需要逐字核对的内容。
- * 图标位也可以用 [leading] 放色点这类自绘图形，占位与图标相同，文字与分隔线自然对齐。
+ * 左侧为图标位，中间为标题与说明，右侧为尾部内容；提供 [onClick] 时整行可点击。
+ * [monospaceDetail] 为真时说明文字使用等宽字体，用于路径与文件名等需要逐字核对的内容。
+ * [leading] 可替代图标放置色点等自绘图形，占位尺寸与图标相同，文字与分隔线随之对齐。
  *
- * 分隔线由条目自己画（[divider]），缩进随「有没有图标位」变化：
- * 有图标位的对齐到文字，没有的则对齐到内边距，不会出现线头悬空的一截。
+ * 设置 [divider] 时在条目下方绘制分隔线，缩进根据是否有图标位决定：
+ * 有图标位时对齐文字起始位置，没有时对齐水平内边距。
  */
 @Composable
 fun ListSectionItem(
@@ -172,7 +172,7 @@ fun ListSectionItem(
     }
 }
 
-/** 分组内的分隔线；[inset] 由条目按自己的文字缩进给出。 */
+/** 分组内的分隔线，[inset] 由调用方按文字缩进传入。 */
 @Composable
 fun ListSectionDivider(modifier: Modifier = Modifier, inset: Dp = PlainTextInset) {
     HorizontalDivider(
@@ -181,7 +181,7 @@ fun ListSectionDivider(modifier: Modifier = Modifier, inset: Dp = PlainTextInset
     )
 }
 
-/** 分组内的纯自定义内容块，用于按钮行这类不是标准条目的部分。 */
+/** 分组内的自定义内容块，用于按钮行等非标准条目内容。 */
 @Composable
 fun ListSectionContent(
     modifier: Modifier = Modifier,
@@ -204,8 +204,8 @@ fun ListSectionContent(
 /**
  * 分组内的动作行。
  *
- * 按钮按内容取宽，放不下就折行：窄屏上宁可折成两行，
- * 也不要把「清理歌词与封面」这类名字挤成半个词。
+ * 按钮宽度由内容决定，单行放不下时整体换到下一行，
+ * 避免窄屏上截断较长的按钮文字。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -223,7 +223,7 @@ fun ListSectionActions(
     }
 }
 
-/** 分组内的动作按钮：文字不换行，宽度由内容决定。 */
+/** 分组内的动作按钮，文字不换行，宽度由内容决定。 */
 @Composable
 fun ListSectionButton(
     text: String,
@@ -246,7 +246,7 @@ fun ListSectionButton(
     }
 }
 
-/** 条目尾部的数值文字，统一强调色与等宽数字。 */
+/** 条目尾部的数值文字，统一使用强调色和等宽数字。 */
 @Composable
 fun ListSectionValue(
     text: String,

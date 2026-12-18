@@ -6,7 +6,7 @@
 - 字段名不统一：歌曲列表接口用旧名 `duration` / `artists` / `album`，
   专辑详情接口用新名 `dt` / `ar` / `al`，解析时两种都认，按存在哪个取哪个。
 - 所有图片地址都要过 `secureImageUrl()` 升 https；接口无音频地址，目录只作展示。
-- 本地曲目只有专辑名，没有专辑 id：用 `api/search/get/web?type=10` 搜专辑，
+- 本地曲目只有专辑名，没有专辑 id：用 `NeteaseSearch.search(type=10)` 搜专辑，
   名称归一后相等优先，其次包含；艺人名对不上且名称只是部分匹配时放弃，
   宁可跳不到也不跳到同名翻唱专辑。解析结果由 `RemoteCatalogStore` 缓存。
 

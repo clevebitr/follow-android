@@ -17,8 +17,8 @@ android {
         targetSdk = 37
         // 版本号默认值可在构建时用 -PfollowVersionName / -PfollowVersionCode 覆盖，
         // CI 按推送的标签（v1.2.3）注入对应版本。
-        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 4
-        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 10201
+        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.1"
     }
 
     buildFeatures {
@@ -58,8 +58,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (canSignRelease) {
-                signingConfig = signingConfigs.getByName("release")
+            val useDebugSigning = (project.findProperty("followDebugSigning") as String?)?.toBoolean() == true
+            when {
+                canSignRelease -> signingConfig = signingConfigs.getByName("release")
+                // 本机装机验证性能时加 -PfollowDebugSigning=true 用调试签名出非调试包
+                useDebugSigning -> signingConfig = signingConfigs.getByName("debug")
             }
         }
     }
@@ -78,6 +81,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.media3.session)
+    implementation(libs.kotlinx.coroutines.android)
 
     implementation(compose.runtime)
     implementation(compose.ui)

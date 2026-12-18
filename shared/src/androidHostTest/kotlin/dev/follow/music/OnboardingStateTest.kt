@@ -5,7 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 新手引导状态：缺文件或旧内容时默认未看过，完成后能完整往返。 */
+/** 新手引导状态测试：默认未完成，完成状态可正常序列化并读回。 */
 class OnboardingStateTest {
 
     private val json = Json { ignoreUnknownKeys = true }

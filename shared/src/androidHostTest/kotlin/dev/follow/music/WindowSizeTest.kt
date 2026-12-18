@@ -7,7 +7,7 @@ import dev.follow.music.ui.theme.windowSizeOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 窗口断点令牌：宽度档位、限宽上限与随之变化的列数。 */
+/** 窗口尺寸规则：宽度档位、限宽上限与对应的列数。 */
 class WindowSizeTest {
 
     @Test
@@ -15,13 +15,13 @@ class WindowSizeTest {
         val phone = windowSizeOf(DpSize(392.dp, 850.dp))
 
         assertEquals(WindowWidthClass.Compact, phone.widthClass)
-        // 上限大于可用宽度时令牌应退化成铺满，页面不必写手机分支。
+        // 上限大于可用宽度时结果应等于可用宽度，页面无需单独处理手机尺寸。
         assertEquals(392.dp, phone.contentMaxWidth)
         assertEquals(392.dp, phone.barsMaxWidth)
         assertEquals(2, phone.statsColumns)
         assertEquals(104.dp, phone.libraryTileMinSize)
         assertEquals(392.dp, phone.playerMaxWidth)
-        // 850 * 0.6 = 510，仍在上限内。
+        // 高度按窗口的 60% 计算，510dp 未超过上限。
         assertEquals(510.dp, phone.sheetListMaxHeight)
     }
 
@@ -35,9 +35,9 @@ class WindowSizeTest {
         assertEquals(640.dp, tablet.sheetMaxWidth)
         assertEquals(3, tablet.statsColumns)
         assertEquals(136.dp, tablet.libraryTileMinSize)
-        // 播放页比分区页更窄：歌词单行再宽眼睛就跟不上。
+        // 播放页限宽小于分区页，避免歌词单行过长影响阅读。
         assertEquals(680.dp, tablet.playerMaxWidth)
-        // 弹层列表取窗口高度的六成（800 * 0.6 = 480），并夹在 240～520dp。
+        // 弹层列表高度取窗口高度的 60%（800 * 0.6 = 480），并限制在 240～520dp。
         assertEquals(480.dp, tablet.sheetListMaxHeight)
     }
 

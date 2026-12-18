@@ -8,8 +8,8 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * 联网冒烟测试：只有设置 FOLLOW_NET_TESTS=1 时才执行，避免离线构建失败。
- * 覆盖两条真实链路：哔哩哔哩音轨解析、网易云逐字歌词取回。
+ * 联网冒烟测试：仅当环境变量 `FOLLOW_NET_TESTS=1` 时执行，避免离线构建失败。
+ * 覆盖短链跳转、QQ 音乐搜索与歌词、哔哩哔哩音轨解析及网易云歌词获取等真实请求。
  */
 class NetworkSmokeTest {
 

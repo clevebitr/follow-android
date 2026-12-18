@@ -25,11 +25,10 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 远程曲目列表行：艺术家页、专辑页共用。
+ * 远程曲目列表行，供艺术家页与专辑页共用。
  *
- * 视觉语言与趋势榜的榜单行一致：标题在上、艺人与专辑在下，
- * 本地曲库已有这首歌时用主题色播放图标标出，否则写「需数据源」。
- * 专辑页传入曲序后不重复显示封面，改用曲序占位。
+ * 标题在上，艺人与专辑在下；本地曲库已有匹配曲目时显示主题色播放图标，否则显示「需数据源」。
+ * 传入 [leadingNumber] 时用曲序代替封面显示。
  */
 @Composable
 fun RemoteSongRow(

@@ -20,10 +20,10 @@ import dev.follow.music.core.imageUrlFor
 import dev.follow.music.ui.theme.FollowRadius
 
 /**
- * 封面图。缺图时退成主题色的斜向渐变，不出现灰块。
+ * 封面图。缺少图片时显示主题色斜向渐变，不显示灰色占位块。
  *
- * 形状与渐变都记住，列表滚动时同一张封面的重组不产生新的绘制对象。
- * 默认请求小缩略图；需要看大图的封面传 `thumbnailSizePx = null` 取原图。
+ * 形状与渐变都会被记住，列表滚动时同一张封面重组不会创建新的绘制对象。
+ * 默认请求小缩略图；需要查看大图时传 `thumbnailSizePx = null` 获取原图。
  */
 @Composable
 fun CoverArt(
@@ -65,12 +65,12 @@ fun formatDuration(millis: Long): String {
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
-/** 纵向遮罩，压住封面模糊层，保证文字对比度达到 M3 标准档。 */
+/** 纵向渐变遮罩，用于封面模糊层，保证文字对比度符合 M3 要求。 */
 fun scrimBrush(base: Color): Brush = Brush.verticalGradient(
     0f to base.copy(alpha = 0.30f),
     0.42f to base.copy(alpha = 0.66f),
     1f to base.copy(alpha = 0.94f),
 )
 
-/** 嵌套容器的内圆角等于外圆角减内边距，避免转角视觉失衡。 */
+/** 嵌套容器的内圆角取外圆角减去内边距，避免内外圆角不匹配。 */
 fun innerRadius(outer: Dp, padding: Dp): Dp = (outer - padding).coerceAtLeast(0.dp)

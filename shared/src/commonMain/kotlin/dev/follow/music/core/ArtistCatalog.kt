@@ -3,10 +3,9 @@ package dev.follow.music.core
 import kotlinx.serialization.Serializable
 
 /**
- * 远程目录里的艺人引用。
+ * 远程目录中的艺人引用。
  *
- * 网易云数据自带 id，可直接用于跳转；本地曲目只有名字，此时 [id] 为空，
- * 跳转前再按名字解析。
+ * 网易云数据自带 id，可直接用于跳转；本地曲目只有名字，[id] 为 null，跳转前需按名字解析。
  */
 @Serializable
 data class ArtistRef(
@@ -14,7 +13,7 @@ data class ArtistRef(
     val name: String,
 )
 
-/** 艺人名下的一张专辑，只含列表展示需要的字段。 */
+/** 艺人名下的一张专辑，只包含列表展示所需的字段。 */
 @Serializable
 data class ArtistAlbum(
     val id: Long,
@@ -25,7 +24,7 @@ data class ArtistAlbum(
     val artists: List<ArtistRef> = emptyList(),
 )
 
-/** 网易云目录里的一首歌，只作展示与本地匹配，不含音频地址。 */
+/** 网易云目录中的一首歌，只用于展示与本地匹配，不包含音频地址。 */
 @Serializable
 data class RemoteSong(
     val id: Long,
@@ -35,15 +34,15 @@ data class RemoteSong(
     val albumName: String = "",
     val coverUrl: String? = null,
     val durationMs: Long = 0L,
-    /** 专辑内曲序；艺人歌曲列表不保证有值，按 0 处理。 */
+    /** 专辑内曲序；艺人歌曲列表可能不提供该值，缺失时为 0。 */
     val trackNumber: Int = 0,
 ) {
-    /** 展示用的艺人串：「A / B」。 */
+    /** 用于展示的艺人名，多位艺人以「 / 」连接。 */
     val displayArtist: String
         get() = artists.joinToString(" / ") { it.name }
 }
 
-/** 专辑详情：元数据加曲目列表。 */
+/** 专辑详情，包含元数据与曲目列表。 */
 @Serializable
 data class AlbumDetail(
     val id: Long,
@@ -56,16 +55,16 @@ data class AlbumDetail(
     val songs: List<RemoteSong> = emptyList(),
 )
 
-/** 把远程歌曲按「标题 + 艺人」的规则落到本地曲库；匹配规则与榜单条目一致。 */
+/** 在本地曲库中按标题与艺人匹配远程歌曲，匹配规则与榜单条目一致。 */
 fun matchLocalTrack(tracks: List<Track>, song: RemoteSong): Track? =
     matchLocalTrack(tracks, song.title, song.displayArtist)
 
 private val ARTIST_KEY_SPACES = Regex("""[\s\u3000]+""")
 
-/** 艺人统计的匹配键：忽略大小写与空白差异，避免「A B」与「a b」算成两位艺人。 */
+/** 艺人统计的匹配键：转小写并将连续空白合并为单个空格，避免同一艺人因大小写或空格差异被分开统计。 */
 fun artistKey(name: String): String = ARTIST_KEY_SPACES.replace(name.trim().lowercase(), " ")
 
-/** 按名字取某位艺人的收听统计；不在库里时返回 null。 */
+/** 按艺人名查找收听统计，找不到时返回 null。 */
 fun List<ArtistStat>.statFor(artistName: String): ArtistStat? {
     val key = artistKey(artistName)
     if (key.isEmpty()) return null
@@ -73,9 +72,9 @@ fun List<ArtistStat>.statFor(artistName: String): ArtistStat? {
 }
 
 /**
- * 本地曲库里某位艺人听得最多的一首。
+ * 本地曲库中某位艺人累计收听时长最长的一首歌曲。
  *
- * 优先比累计收听时长，时长打平再比播放次数；两者皆为零的曲目不参与。
+ * 先比较累计收听时长，相同时比较播放次数；两项都为 0 的曲目不参与。
  */
 fun topListenTrackForArtist(tracks: List<Track>, artistName: String): Track? {
     val key = artistKey(artistName)

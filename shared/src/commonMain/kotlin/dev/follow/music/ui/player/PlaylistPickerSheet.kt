@@ -1,11 +1,16 @@
 package dev.follow.music.ui.player
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -22,10 +27,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +37,15 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditorFromPicker
+import dev.follow.music.ui.state.closePlaylistDialog
+import dev.follow.music.ui.state.addTrackToPlaylist
 
 /**
  * 「加入歌单」选择面板。
  *
- * 已在目标歌单里的曲目会显示勾选，避免重复加入；面板底部可以直接新建歌单。
+ * 已在歌单中的曲目会勾选显示，且不会重复加入；列表底部提供新建歌单入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,25 +56,12 @@ fun PlaylistPickerSheet(
     val trackId = dialog.pickerTrackId ?: return
     if (!dialog.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val playlists = state.playlists()
 
-    // 面板本身仍铺到底，内容限宽居中
     val window = LocalWindowSize.current
 
-    ModalBottomSheet(
-        onDismissRequest = { state.closePlaylistDialog() },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+    FollowSheet(onDismiss = { state.closePlaylistDialog() }) {
+        SheetColumn {
             Text(
                 text = "加入歌单",
                 style = MaterialTheme.typography.titleLarge,
@@ -88,7 +82,7 @@ fun PlaylistPickerSheet(
                     Spacer(Modifier.width(6.dp))
                     Text("新建歌单")
                 }
-                return@Column
+                return@SheetColumn
             }
 
             LazyColumn(

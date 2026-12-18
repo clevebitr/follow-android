@@ -7,32 +7,33 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 
-/** 宽度断点，取 Material 的 compact / medium / expanded 分界。 */
+/** 宽度断点，按 Material 的 compact / medium / expanded 分界。 */
 private val MediumWidthBreakpoint = 600.dp
 private val ExpandedWidthBreakpoint = 840.dp
 
-/** 分区页内容的可读宽度上限：再宽，列表行与正文都会长到眼睛跟不上。 */
+/** 分区页内容的可读宽度上限，超过后列表行与正文过长，不易阅读。 */
 private val ContentMaxWidth = 840.dp
 
-/** 底部浮动条的宽度上限：导航与迷你播放条限宽后仍然浮在中轴线上。 */
+/** 底部浮动条的宽度上限，限制导航栏与迷你播放条的宽度，使其在窗口中居中。 */
 private val BarsMaxWidth = 560.dp
 
-/** 弹层内容的宽度上限：面板本身仍铺到底，内容居中。 */
+/** 弹层内容的宽度上限，面板本身铺满窗口，内容区域按此宽度居中。 */
 private val SheetMaxWidth = 640.dp
 
-/** 播放页内容的宽度上限：歌词单行再宽眼睛就跟不上了。 */
+/** 播放页内容的宽度上限，避免歌词单行过长而难以阅读。 */
 private val PlayerMaxWidth = 680.dp
 
 /** 窗口宽度档位。 */
 enum class WindowWidthClass { Compact, Medium, Expanded }
 
 /**
- * 当前窗口的可用尺寸与据此推出的布局令牌。
+ * 当前窗口的可用尺寸及其对应的布局尺寸上限。
  *
- * 根处读一次窗口信息，各页面读 [LocalWindowSize]，避免每个页面各自 `BoxWithConstraints`
- * 多出一层子组合；值不变时重组会被跳过，因此换屏、分屏、折叠才是唯一的重算时机。
+ * 在根部读取一次窗口信息，各页面通过 [LocalWindowSize] 读取，避免每个页面各自使用
+ * `BoxWithConstraints` 多出一层子组合。尺寸不变时重组会被跳过，只在换屏、分屏、
+ * 折叠时重新计算。
  *
- * 手机宽度下所有上限都大于可用宽度，令牌自然退化成「铺满」，页面不必写两套分支。
+ * 手机宽度下所有上限都大于可用宽度，因此返回值等于窗口宽度，页面不必写两套分支。
  */
 @Immutable
 data class WindowSize(
@@ -50,7 +51,7 @@ data class WindowSize(
     val contentMaxWidth: Dp
         get() = width.coerceAtMost(ContentMaxWidth)
 
-    /** 底部浮动条（导航胶囊、迷你播放条）的宽度上限。 */
+    /** 底部浮动条（导航栏与迷你播放条）的宽度上限。 */
     val barsMaxWidth: Dp
         get() = width.coerceAtMost(BarsMaxWidth)
 
@@ -62,11 +63,11 @@ data class WindowSize(
     val playerMaxWidth: Dp
         get() = width.coerceAtMost(PlayerMaxWidth)
 
-    /** 弹层里可滚动列表的高度上限：矮窗口不撑破，高窗口不空出一大片。 */
+    /** 弹层内可滚动列表的高度上限，较矮的窗口不超出窗口范围，较高的窗口不留出大片空白。 */
     val sheetListMaxHeight: Dp
         get() = (height.value * 0.6f).toInt().dp.coerceIn(240.dp, 520.dp)
 
-    /** 统计墙的列数：卡片以数据为主，宽屏多一列比把卡片拉长更好读。 */
+    /** 统计区的列数：宽屏使用三列，比把卡片横向拉长更容易阅读。 */
     val statsColumns: Int
         get() = when (widthClass) {
             WindowWidthClass.Compact -> 2
@@ -74,7 +75,7 @@ data class WindowSize(
             WindowWidthClass.Expanded -> 3
         }
 
-    /** 曲库网格的最小格宽：宽屏上格子跟着放大，避免缩略图变成一排小方块。 */
+    /** 曲库网格的最小格宽，宽屏时随之增大，避免缩略图过小。 */
     val libraryTileMinSize: Dp
         get() = when (widthClass) {
             WindowWidthClass.Compact -> 104.dp
@@ -83,7 +84,7 @@ data class WindowSize(
         }
 }
 
-/** 窗口信息给出的 dp 尺寸转成令牌；尚不可用时按手机档位兜底。 */
+/** 把窗口信息给出的 dp 尺寸转成 [WindowSize]；尺寸尚不可用时使用默认的手机尺寸。 */
 fun windowSizeOf(container: DpSize): WindowSize =
     if (container.width.isSpecified && container.height.isSpecified) {
         WindowSize(width = container.width, height = container.height)
@@ -94,7 +95,7 @@ fun windowSizeOf(container: DpSize): WindowSize =
 /**
  * 当前窗口尺寸。
  *
- * 默认值只在窗口信息还没给出 dp 尺寸时（预览、极早期的组合）顶上，
- * 正常运行时根处读到的就是真实窗口，不存在「先按手机排一次再重排」的跳变。
+ * 只有在窗口信息尚未给出 dp 尺寸时（预览或组合极早期）才使用默认值；
+ * 正常运行时根部读取到的是真实窗口尺寸，不会出现先按手机尺寸布局再重新排版的情况。
  */
 val LocalWindowSize = compositionLocalOf { WindowSize() }

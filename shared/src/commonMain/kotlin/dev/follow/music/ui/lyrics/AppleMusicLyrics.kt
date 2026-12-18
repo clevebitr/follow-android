@@ -1,9 +1,13 @@
 package dev.follow.music.ui.lyrics
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -11,50 +15,81 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LyricLine
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.pow
 
 /**
  * Apple Music 风格的逐字歌词。
  *
- * 三层视觉约定：当前行不透明、非当前行按距离衰减并轻微模糊、换行时整块按弹簧上移，
+ * 当前行不透明；其余行按与当前行的距离降低透明度并分级模糊。换行时整列按弹簧上移，
  * 当前行稳定停在视口上部三分之一处。
  *
- * 擦色只对带词级时间轴的行生效：有词级时间轴时按字符推进，没有时整行随行首一次性点亮，
- * 不使用下一行的起始时间反推当前唱到哪个字。
+ * 有词级时间轴的行按字符擦色；没有词级时间轴的行在行首整行点亮，
+ * 不用下一行的起始时间推算进度。唱到的词轻微上浮。
  *
- * 手动拖动会暂停自动跟随并临时取消模糊，停手一段时间后恢复。
+ * 前奏与间奏的圆点行插在当前句下方：圆点展开时将后续行下推，下一句开始时收起。
+ * 括号包裹的和声与对唱副行排在主行下方，主行成为当前行时展开滑入，离开后收起淡出。
+ * 手动拖动带惯性，停手后恢复自动跟随。
  */
 // 折行歌词按视觉行分带裁剪擦色
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐字擦色的绘制约束
+// 间奏圆点按间隔时间编排呼吸与点亮
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#前奏与间奏的等待圆点
+// 上浮的词先遮住原位置再重画
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#词级上浮的遮罩重画
+// 动效值在图层块读取，不触发整窗重组
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#动效值只写图层属性
+// 字重由内置可变字体 wght 轴控制
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
+// 逐行位置弹簧保留速度并按延迟入队
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#逐行位置弹簧与入场动效
+// 和声副行排在主行下方并展开占位
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#对唱和声副行的分组
+// 拖动松手后的惯性滚动按帧衰减
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#拖动惯性与回弹
+// 缩放不叠加延迟，句尾回落平滑
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#缩放同步与句尾回落
+// 句尾羽化铺在边界前方，重叠行继续高亮
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#句尾擦色与重叠行高亮
+// 大跳转整列慢弹簧，不逐行错峰
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#拖进度条大跳转的整列滚动
+// 首屏歌词在后台预热并预组合
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
+// 歌词测量器不得跨线程复用
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
+// 渲染带外跳过绘制并入单层图层
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#渲染带剔除与单层图层
 @Composable
 fun AppleMusicLyrics(
     lines: List<LyricLine>,
@@ -66,6 +101,16 @@ fun AppleMusicLyrics(
     litColor: Color = MaterialTheme.colorScheme.onSurface,
     baseColor: Color = MaterialTheme.colorScheme.onSurface,
     positionKey: Any? = null,
+    /** 播放器是否处于暂停状态；暂停时非当前行会轻微放大。 */
+    paused: Boolean = !isPlaying,
+    /** 当前行稳定后的中心纵坐标，相对本组件顶部；供外层在退出时把歌词视口高度居中。 */
+    onActiveAnchorChanged: (Float) -> Unit = {},
+    /** 进入组合时直接落到当前句，不播整列滑入动画；收起过程中切页时使用。 */
+    instantEntry: Boolean = false,
+    /** 页面是否处于可见状态；切到其他页时停止歌词时钟与弹簧帧循环。 */
+    activeProvider: () -> Boolean = { true },
+    /** 后台计算好的排版；与当前内容或尺寸不一致时返回 null，回退到主线程测量。 */
+    premeasuredLayout: () -> LyricLayout? = { null },
     emptyContent: (@Composable () -> Unit)? = null,
 ) {
     if (lines.isEmpty()) {
@@ -75,30 +120,48 @@ fun AppleMusicLyrics(
         return
     }
 
+    val lyricFontFamily = rememberLyricFontFamily()
+    val resolvedStyle = remember(style, lyricFontFamily) {
+        if (style.fontFamily == null) style.copy(fontFamily = lyricFontFamily) else style
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
         val density = LocalDensity.current
         val viewportWidthPx = constraints.maxWidth
         val viewportHeightPx = constraints.maxHeight.toFloat()
 
         val measurer = rememberTextMeasurer(cacheSize = 4)
-        val layout = remember(lines, viewportWidthPx, style, density) {
-            LyricLayout.measure(
+        val layout = remember(lines, viewportWidthPx, resolvedStyle, density) {
+            // 后台预热的结果只读，且与本次输入完全一致时直接复用；
+            // 避免首次进入歌词页时在主线程解包字体并逐行排版。
+            premeasuredLayout()?.takeIf { cached ->
+                cached.widthPx == viewportWidthPx &&
+                    cached.lines == lines &&
+                    cached.style == resolvedStyle &&
+                    cached.density == density
+            } ?: LyricLayout.measure(
                 measurer = measurer,
                 lines = lines,
                 widthPx = viewportWidthPx,
                 density = density,
-                style = style,
+                style = resolvedStyle,
             )
         }
 
-        val topSpacerPx = viewportHeightPx * style.alignFraction
+        val topSpacerPx = viewportHeightPx * resolvedStyle.alignFraction
         val bottomSpacerPx = viewportHeightPx - topSpacerPx
         val maxScrollPx = (topSpacerPx + layout.contentHeightPx + bottomSpacerPx - viewportHeightPx)
             .coerceAtLeast(0f)
+        val backingGapPx = with(density) { resolvedStyle.backingGap.toPx() }
 
-        val smoothPosition by rememberSmoothPosition(position, isPlaying, positionKey)
-        val currentIndex by remember(layout) {
-            derivedStateOf { layout.indexAtTime(smoothPosition) }
+        val smoothPosition by rememberSmoothPosition(
+            position = position,
+            isPlaying = isPlaying,
+            anchorKey = positionKey,
+            active = activeProvider,
+        )
+        val activeRowIndex by remember(layout) {
+            derivedStateOf { layout.rowAtTime(smoothPosition) }
         }
 
         val scroll = remember { Animatable(0f) }
@@ -106,323 +169,723 @@ fun AppleMusicLyrics(
         var dragging by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
-        fun scrollFor(index: Int): Float {
-            val spec = layout.specs.getOrNull(index) ?: return 0f
-            val anchor = viewportHeightPx * style.alignFraction
-            val desired = topSpacerPx + spec.topPx + spec.textHeightPx / 2f - anchor
+        fun scrollForRow(row: LyricLayout.RowSpec): Float {
+            val anchor = viewportHeightPx * resolvedStyle.alignFraction
+            val desired = topSpacerPx + row.topPx + row.contentHeightPx / 2f - anchor
             return desired.coerceIn(0f, maxScrollPx)
         }
 
-        LaunchedEffect(currentIndex, autoFollow, layout) {
-            if (!autoFollow) return@LaunchedEffect
-            scroll.animateTo(
-                targetValue = scrollFor(currentIndex),
-                animationSpec = spring(
-                    dampingRatio = FollowLyricSpring.dampingRatio,
-                    stiffness = FollowLyricSpring.stiffness,
-                ),
+        fun scrollFor(rowIndex: Int): Float {
+            val row = layout.rows.getOrNull(rowIndex) ?: return 0f
+            // 间奏圆点插在当前句下方时不改变滚动焦点：已唱句留在原位，由圆点把后续歌词向下推；
+            // 前奏没有已唱句，圆点仍停在焦点位置，首行下移。
+            if (row.isGap && row.gap?.isIntro == false) {
+                val previous = layout.rows.getOrNull(rowIndex - 1)
+                if (previous != null && !previous.isGap) return scrollForRow(previous)
+            }
+            return scrollForRow(row)
+        }
+
+        val rowContentTopsPx = remember(layout) { layout.rows.map { it.topPx } }
+        val rowHeightsPx = remember(layout) { layout.rows.map { it.heightPx } }
+        val rowScreenBases = remember(layout, topSpacerPx) {
+            layout.rows.map { topSpacerPx + it.topPx }
+        }
+        // 记录每行是否曾经进入高亮：页面不可见时预组合不显示，第一次可见时按当时的播放位置重写。
+        val everHighlighted = remember(layout) {
+            List(layout.rows.size) { mutableStateOf(false) }
+        }
+        fun activeIntervalMsAt(rowIndex: Int): Long? {
+            val row = layout.rows.getOrNull(rowIndex)
+            if (row == null || row.isGap) return null
+            var previous = rowIndex - 1
+            while (previous >= 0 && layout.rows[previous].isGap) previous--
+            val previousRow = layout.rows.getOrNull(previous) ?: return null
+            return (row.startMs - previousRow.startMs).takeIf { it > 0L }
+        }
+        val latestAnchorCallback = rememberUpdatedState(onActiveAnchorChanged)
+        LaunchedEffect(activeRowIndex, layout, viewportHeightPx, topSpacerPx, maxScrollPx) {
+            val row = layout.rows.getOrNull(activeRowIndex) ?: return@LaunchedEffect
+            val center = rowScreenBases[activeRowIndex] +
+                row.contentHeightPx / 2f -
+                scrollFor(activeRowIndex)
+            latestAnchorCallback.value(center)
+        }
+        val activeIsGap = layout.rows.getOrNull(activeRowIndex)?.isGap == true
+        val activeIntervalMs = remember(activeRowIndex, layout) {
+            activeIntervalMsAt(activeRowIndex)
+        }
+        val scrollEase = remember { CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f) }
+        val renderTopPx = -viewportHeightPx * LyricSpringRenderOverscanFraction
+        val renderBottomPx = viewportHeightPx * (1f + LyricSpringRenderOverscanFraction)
+
+        fun entryStartY(index: Int, activeRow: Int): Float {
+            val targetScroll = scrollFor(activeRow)
+            val initialY = viewportHeightPx * 2f
+            val activeFinalY = rowScreenBases.getOrNull(activeRow)?.minus(targetScroll) ?: 0f
+            val drop = initialY - activeFinalY
+            val finalY = rowScreenBases[index] - targetScroll
+            val spacedStart = finalY + drop
+            // 已经在视口上方很远的行直接停在终点，避免滑入途中横穿视口。
+            return if (spacedStart < 0f) finalY else spacedStart
+        }
+
+        // 每行独立持有屏幕纵坐标的弹簧：换行时按阶梯延迟更新目标并保留已有速度；
+        // 切歌或首次出词时整列从视口下方滑入，各行保持行间距整体上移，不能堆在同一点。
+        val rowMotions = remember(layout, viewportHeightPx) {
+            val spec = lyricScrollSpringSpec(isSeek = true, isInterlude = false, intervalMs = null)
+            val targetScroll = scrollFor(activeRowIndex)
+            if (instantEntry) {
+                // 收起过程中才进入组合时直接停在当前句，整列滑入会把无关歌词带入收起裁切区域。
+                List(layout.rows.size) { index ->
+                    val y = rowScreenBases[index] - targetScroll
+                    LyricRowMotion(y, spec, y in renderTopPx..renderBottomPx)
+                }
+            } else {
+                List(layout.rows.size) { index ->
+                    val y = entryStartY(index, activeRowIndex)
+                    LyricRowMotion(y, spec, y in renderTopPx..renderBottomPx)
+                }
+            }
+        }
+        val wakeSprings = remember(layout, viewportHeightPx) { Channel<Unit>(Channel.CONFLATED) }
+        val firstPass = remember(layout, viewportHeightPx) { booleanArrayOf(true) }
+
+        fun snapRowsTo(scrollValue: Float) {
+            for ((index, motion) in rowMotions.withIndex()) {
+                val y = rowScreenBases[index] - scrollValue
+                motion.spring.snapTo(y)
+                motion.screenY.floatValue = y
+                motion.visible.value = y >= renderTopPx && y <= renderBottomPx
+            }
+        }
+
+        suspend fun seedEntry(rowIndex: Int) {
+            val targetScroll = scrollFor(rowIndex)
+            for ((index, motion) in rowMotions.withIndex()) {
+                val y = if (instantEntry) {
+                    rowScreenBases[index] - targetScroll
+                } else {
+                    entryStartY(index, rowIndex)
+                }
+                motion.spring.snapTo(y)
+                motion.screenY.floatValue = y
+                motion.visible.value = y >= renderTopPx && y <= renderBottomPx
+            }
+            scroll.snapTo(targetScroll)
+        }
+
+        suspend fun applyScrollTarget(rowIndex: Int, forceInitial: Boolean = false) {
+            val target = scrollFor(rowIndex)
+            val initialPass = forceInitial || firstPass[0]
+            val jumpDistance = abs(target - scroll.value)
+            val isSeek = initialPass || !isPlaying || jumpDistance > viewportHeightPx * 0.6f
+            firstPass[0] = false
+            // 跨度超过阈值时直接到位，避免受速度限制后滚动过久；常规跳转仍使用限速弹簧。
+            if (!initialPass && jumpDistance > viewportHeightPx * LyricSnapJumpScreens) {
+                scroll.snapTo(target)
+                snapRowsTo(target)
+                return
+            }
+            val spec = lyricScrollSpringSpec(
+                isSeek = isSeek,
+                isInterlude = layout.rows.getOrNull(rowIndex)?.isGap == true,
+                intervalMs = activeIntervalMsAt(rowIndex),
             )
+            val seekMaxVelocity = viewportHeightPx * LyricSeekMaxVelocityScreens
+            val delays = if (isSeek) {
+                null
+            } else {
+                staggerDelaysMs(
+                    rowCount = rowMotions.size,
+                    activeRowIndex = rowIndex,
+                    rowTopsPx = rowContentTopsPx,
+                    rowHeightsPx = rowHeightsPx,
+                    scrollTargetPx = target,
+                    topSpacerPx = topSpacerPx,
+                )
+            }
+            for ((index, motion) in rowMotions.withIndex()) {
+                motion.spring.updateParams(spec)
+                // 暂停、拖动或大跳转时所有行共用同一个慢弹簧，不逐行错峰；
+                // 普通换行按行错峰，焦点之后的待唱句会稍晚到达目标位置。
+                val delay = delays?.get(index) ?: 0L
+                motion.spring.setTargetPosition(
+                    targetPosition = rowScreenBases[index] - target,
+                    delayMs = delay,
+                    // 大跳转时弹簧初速度较高，需要限制目标位置和最大速度，
+                    // 长距离滚动在限速下移动并逐步减速，避免过冲和速度过快。
+                    clampAtTarget = isSeek,
+                    maxVelocity = if (isSeek) seekMaxVelocity else Float.POSITIVE_INFINITY,
+                )
+            }
+            // 主滚动量只用于点击命中换算与跳转幅度判断，逐行位置由各自的弹簧推进。
+            scroll.snapTo(target)
+            wakeSprings.trySend(Unit)
         }
 
-        // 首次进入直接落位，避免从顶部长距离滚到当前行。
-        LaunchedEffect(layout) {
-            scroll.snapTo(scrollFor(currentIndex))
+        val entryGuardRow = remember(layout, viewportHeightPx) { intArrayOf(-1) }
+        LaunchedEffect(
+            activeRowIndex,
+            autoFollow,
+            layout,
+            viewportHeightPx,
+            maxScrollPx,
+            isPlaying,
+            activeIsGap,
+            activeIntervalMs,
+            topSpacerPx,
+            instantEntry,
+        ) {
+            if (!autoFollow) return@LaunchedEffect
+            if (firstPass[0]) {
+                // 页面不可见时处于预组合阶段：等第一次可见后再按当时的播放位置初始化入场，
+                // 否则整列滑入动画会在不可见时提前播完，真正可见时没有动效。
+                awaitVisible(activeProvider)
+                val pos = position()
+                val rowIndex = layout.rowAtTime(pos)
+                for (index in layout.rows.indices) {
+                    val row = layout.rows[index]
+                    val highlighted = !row.isGap &&
+                        (index == rowIndex || (pos >= row.startMs && pos <= row.endMs))
+                    everHighlighted[index].value = highlighted
+                }
+                seedEntry(rowIndex)
+                applyScrollTarget(rowIndex, forceInitial = true)
+                entryGuardRow[0] = rowIndex
+                return@LaunchedEffect
+            }
+            if (activeRowIndex == entryGuardRow[0]) {
+                // 初始化入场后 activeRowIndex 更新到同一行会再触发一次，跳过以免覆盖入场弹簧参数。
+                entryGuardRow[0] = -1
+                return@LaunchedEffect
+            }
+            entryGuardRow[0] = -1
+            applyScrollTarget(activeRowIndex)
         }
 
-        // 当前行加粗；折行数与基线不一致时退回基线字重，保证行高不跳动。
-        val activeTextLayout = remember(currentIndex, layout) {
-            layout.activeVariant(measurer, currentIndex, style)
+        // 播放推进到新行或重新播放时恢复自动跟随；暂停期间不把视口拉回焦点。
+        LaunchedEffect(activeRowIndex, isPlaying) {
+            if (!isPlaying || dragging) return@LaunchedEffect
+            if (!autoFollow) autoFollow = true
         }
 
-        val windowStart = (currentIndex - VISIBLE_BEFORE).coerceAtLeast(0)
-        val windowEnd = (currentIndex + VISIBLE_AFTER).coerceAtMost(lines.lastIndex)
+        // 帧循环只推进仍在运动的行；全部到位后挂起，等待下一次目标更新再唤醒。
+        LyricSpringFrameLoop(
+            activeProvider = activeProvider,
+            layout = layout,
+            viewportHeightPx = viewportHeightPx,
+            rowMotions = rowMotions,
+            wakeSprings = wakeSprings,
+            renderTopPx = renderTopPx,
+            renderBottomPx = renderBottomPx,
+        )
+
+        // 当前行加粗；折行数与基线不一致时退回基线字重，保证行高不变。
+        val activeTextLayout = remember(activeRowIndex, layout) {
+            layout.activeVariant(measurer, activeRowIndex, resolvedStyle)
+        }
+
+        // 圆点行与和声副行平时不占高度：成为当前行时展开，离开后收起，
+        // 只在需要显示时临时占据空间，歌词之间保持连续。
+        val rowExpand = remember(layout) { Animatable(0f) }
+        var expandedRow by remember(layout) { mutableStateOf(-1) }
+        // 直接切到下一个带副行的行时，旧副行转入独立的收起动画，结束后再移除，
+        // 否则旧副行会随 expandedRow 切换立即消失。
+        val collapseExpand = remember(layout) { Animatable(0f) }
+        var collapsingRow by remember(layout) { mutableStateOf(-1) }
+
+        fun openHeightAt(rowIndex: Int): Float {
+            val spec = layout.rows.getOrNull(rowIndex) ?: return 0f
+            return if (spec.isGap) spec.openHeightPx else spec.backingOpenHeightPx
+        }
+
+        /** 指定行上方已展开或正在收起的行占用的纵向位移，行偏移与副行绘制都要加上。 */
+        fun expandedShiftBefore(rowIndex: Int): Float {
+            var shift = 0f
+            if (expandedRow >= 0 && rowIndex > expandedRow) {
+                shift += rowExpand.value * openHeightAt(expandedRow)
+            }
+            if (collapsingRow >= 0 && rowIndex > collapsingRow) {
+                shift += collapseExpand.value * openHeightAt(collapsingRow)
+            }
+            return shift
+        }
+
+        LaunchedEffect(activeRowIndex, layout) {
+            // 预组合期间页面不可见，圆点与副行的展开动画等第一次可见后再开始。
+            val awaiting = !activeProvider()
+            if (awaiting) awaitVisible(activeProvider)
+            val rowIndex = if (awaiting) layout.rowAtTime(position()) else activeRowIndex
+            val row = layout.rows.getOrNull(rowIndex)
+            val expands = row != null && (row.isGap || row.hasBacking)
+            val previous = expandedRow
+            if (expands) {
+                if (previous != rowIndex) {
+                    if (previous >= 0 && rowExpand.value > 0.005f) {
+                        collapsingRow = previous
+                        collapseExpand.snapTo(rowExpand.value)
+                    }
+                    expandedRow = rowIndex
+                    rowExpand.snapTo(0f)
+                }
+                rowExpand.animateTo(targetValue = 1f, animationSpec = RowExpandSpring)
+            } else if (previous >= 0) {
+                rowExpand.animateTo(targetValue = 0f, animationSpec = RowExpandSpring)
+            }
+        }
+
+        LaunchedEffect(collapsingRow, layout) {
+            val outgoing = collapsingRow
+            if (outgoing < 0) return@LaunchedEffect
+            if (collapseExpand.value <= 0.001f) {
+                collapsingRow = -1
+                return@LaunchedEffect
+            }
+            collapseExpand.animateTo(targetValue = 0f, animationSpec = RowExpandSpring)
+            if (collapsingRow == outgoing) collapsingRow = -1
+        }
+
+        val dragLongPressMs = LyricDragLongPressMs
+        val latestIsPlaying = rememberUpdatedState(isPlaying)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(layout, maxScrollPx) {
+                .pointerInput(layout, maxScrollPx, topSpacerPx, viewportHeightPx) {
                     detectTapGestures { offset ->
                         val y = offset.y + scroll.value - topSpacerPx
-                        layout.indexAtY(y)?.let { index -> onSeek(lines[index].startMs) }
+                        layout.rowAtY(y)?.let { rowIndex ->
+                            val row = layout.rows[rowIndex]
+                            onSeek(row.gap?.endMs ?: lines[row.lineIndex].startMs)
+                        }
                     }
                 }
-                .pointerInput(layout, maxScrollPx) {
+                .pointerInput(layout, maxScrollPx, topSpacerPx, viewportHeightPx) {
+                    var velocityPxPerSec = 0f
+                    var lastUptimeMs = 0L
+                    var dragStartUptimeMs = 0L
+                    var dragGeneration = 0
                     detectVerticalDragGestures(
                         onDragStart = {
                             dragging = true
                             autoFollow = false
+                            velocityPxPerSec = 0f
+                            lastUptimeMs = 0L
+                            dragStartUptimeMs = 0L
+                            dragGeneration++
                         },
                         onDragEnd = {
                             dragging = false
+                            val flingVelocity = velocityPxPerSec
+                            val longDrag = dragStartUptimeMs > 0L && lastUptimeMs > 0L &&
+                                lastUptimeMs - dragStartUptimeMs >= dragLongPressMs
+                            val generation = dragGeneration
                             scope.launch {
-                                delay(style.resumeFollowDelayMs)
-                                autoFollow = true
+                                if (abs(flingVelocity) > FlingMinVelocityPxPerSec) {
+                                    flingScroll(scroll, flingVelocity, maxScrollPx) { value ->
+                                        snapRowsTo(value)
+                                    }
+                                }
+                                delay(resolvedStyle.resumeFollowDelayMs)
+                                // 暂停时和长时间拖动后不把视口拉回焦点；
+                                // 只有播放中的短暂滑动才恢复自动跟随。
+                                if (!longDrag && latestIsPlaying.value && !dragging &&
+                                    dragGeneration == generation
+                                ) {
+                                    autoFollow = true
+                                }
                             }
                         },
                         onDragCancel = {
                             dragging = false
+                            val generation = dragGeneration
                             scope.launch {
-                                delay(style.resumeFollowDelayMs)
-                                autoFollow = true
+                                delay(resolvedStyle.resumeFollowDelayMs)
+                                if (latestIsPlaying.value && !dragging && dragGeneration == generation) {
+                                    autoFollow = true
+                                }
                             }
                         },
                     ) { change, dragAmount ->
                         change.consume()
+                        val uptimeMs = change.uptimeMillis
+                        if (dragStartUptimeMs == 0L) dragStartUptimeMs = uptimeMs
+                        if (lastUptimeMs > 0L) {
+                            val dtMs = (uptimeMs - lastUptimeMs).coerceAtLeast(1L)
+                            // 手指拖动方向与滚动量相反：手指下拖时内容跟着下移、滚动量变小。
+                            val instant = -dragAmount * 1000f / dtMs
+                            velocityPxPerSec = velocityPxPerSec * 0.6f + instant * 0.4f
+                        }
+                        lastUptimeMs = uptimeMs
                         scope.launch {
                             val next = (scroll.value - dragAmount).coerceIn(0f, maxScrollPx)
                             scroll.snapTo(next)
+                            snapRowsTo(next)
                         }
                     }
                 },
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationY = -scroll.value },
-            ) {
-                // 只组合当前行附近的窗口；整份歌词同时参与组合会拖慢滚动。
-                for (index in windowStart..windowEnd) {
-                    val spec = layout.specs[index]
-                    val line = lines[index]
+            Box(modifier = Modifier.fillMaxSize()) {
+                for (rowIndex in 0 until layout.rows.size) {
+                    val row = layout.rows[rowIndex]
+                    val isFocused = rowIndex == activeRowIndex
+                    // 重叠行（对唱、叠句）仍在自己的时间区间内就继续高亮擦色。
+                    val singing by remember(rowIndex, layout) {
+                        derivedStateOf {
+                            !row.isGap && smoothPosition >= row.startMs && smoothPosition <= row.endMs
+                        }
+                    }
+                    val isHighlighted = isFocused || singing
+                    val isPast = rowIndex < activeRowIndex && !isHighlighted
+                    val rowDistance = abs(rowIndex - activeRowIndex)
+                    val distance = if (isHighlighted) 0 else if (isPast) -1 else 1
 
-                    val isActive = index == currentIndex
-                    val isPast = index < currentIndex
-                    val distance = if (isActive) 0 else if (isPast) -1 else 1
+                    val wasHighlighted = everHighlighted[rowIndex]
+                    SideEffect {
+                        if (isHighlighted && !wasHighlighted.value) wasHighlighted.value = true
+                    }
+                    // 离开高亮时冻结上浮进度，回落从画面上的当前位置开始，不再随播放时间继续升高。
+                    var pastPositionMs by remember(rowIndex, layout) { mutableLongStateOf(row.endMs) }
+                    LaunchedEffect(isPast) {
+                        if (isPast) pastPositionMs = smoothPosition
+                    }
+
+                    val motion = rowMotions[rowIndex]
+                    // 展开位移并入图层的平移值，在绘制阶段读取，不触发整列重新布局。
+                    val rowScreenY: () -> Float = {
+                        motion.screenY.floatValue + expandedShiftBefore(rowIndex)
+                    }
+
+                    val gap = row.gap
+                    if (gap != null) {
+                        // 圆点只在对应间隔内可见；展开高度由所在行的展开动画控制。
+                        val dotsAlpha = animateFloatAsState(
+                            targetValue = if (isFocused) 1f else 0f,
+                            animationSpec = tween(durationMillis = 400, easing = scrollEase),
+                            label = "lyric-dots-alpha",
+                        )
+                        val dotsTime: () -> Long = remember(isFocused) {
+                            if (isFocused) ({ smoothPosition }) else ({ 0L })
+                        }
+                        LyricDotsRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(with(density) { row.openHeightPx.toDp() }),
+                            gap = gap,
+                            active = isFocused,
+                            alpha = { dotsAlpha.value },
+                            contentHeightPx = row.contentHeightPx,
+                            style = resolvedStyle,
+                            color = litColor,
+                            timeProvider = dotsTime,
+                            screenY = rowScreenY,
+                            visible = { motion.visible.value },
+                        )
+                        continue
+                    }
+
+                    val textLayout = row.layout ?: continue
+                    val line = lines[row.lineIndex]
 
                     val alphaTarget = when {
-                        dragging -> style.scrubbingAlpha
-                        isActive -> 1f
-                        isPast -> style.pastAlpha
-                        else -> style.futureAlpha
+                        dragging -> resolvedStyle.scrubbingAlpha
+                        isFocused -> 1f
+                        isHighlighted -> 0.85f
+                        isPast -> resolvedStyle.pastAlpha
+                        else -> resolvedStyle.futureAlpha
                     }
-                    val scaleTarget = if (isActive) 1f else style.inactiveScale
+                    val scaleTarget = when {
+                        isHighlighted -> 1f
+                        paused -> resolvedStyle.pausedInactiveScale
+                        else -> resolvedStyle.inactiveScale
+                    }
+                    // 按离当前行的距离分级模糊：相邻行更轻、越远越模糊。
                     val blurTarget = when {
-                        dragging || isActive -> 0f
-                        else -> style.inactiveBlur.value
+                        dragging || isHighlighted -> 0f
+                        else -> resolvedStyle.inactiveBlur.value * (rowDistance.coerceAtMost(3) / 3f)
                     }
 
-                    val alpha by animateFloatAsState(
+                    // 进入高亮用 0.4s 的 ease 曲线，离开高亮用 0.45s 的 ease-out，与 AMLL 亮度层的交叉淡出一致。
+                    val alphaSpec = if (isHighlighted || dragging) {
+                        tween<Float>(durationMillis = 400, easing = scrollEase)
+                    } else {
+                        tween<Float>(durationMillis = LyricInactiveFadeMs, easing = LyricInactiveEase)
+                    }
+                    val alpha = animateFloatAsState(
                         targetValue = alphaTarget,
-                        animationSpec = spring(
-                            dampingRatio = 1f,
-                            stiffness = if (isActive) 1600f else 320f,
-                        ),
+                        animationSpec = alphaSpec,
                         label = "lyric-alpha",
                     )
-                    val scale by animateFloatAsState(
+                    val blurRadius = animateFloatAsState(
+                        targetValue = blurTarget,
+                        animationSpec = tween(durationMillis = 400, easing = scrollEase),
+                        label = "lyric-blur",
+                    )
+                    // 缩放与 AMLL 一致，不叠加阶梯延迟：所有行在同一帧启动，保留弹簧速度。
+                    val scale = animateFloatAsState(
                         targetValue = scaleTarget,
                         animationSpec = spring(
-                            dampingRatio = FollowLyricSpring.dampingRatio,
-                            stiffness = FollowLyricSpring.stiffness,
+                            dampingRatio = LyricScaleSpringSpec.dampingRatio,
+                            stiffness = LyricScaleSpringSpec.stiffness,
                         ),
+                        // 缩放值归一化到 0~1，对应 AMLL 在 0~100 刻度上的 0.01 到位阈值；
+                        // 传 0f 会让弹簧时长估算除零并丢失动画，传默认 0.01 又会消耗一半行程。
+                        visibilityThreshold = LyricFloatVisibilityThreshold,
                         label = "lyric-scale",
                     )
-                    val blurRadius by animateFloatAsState(
-                        targetValue = blurTarget,
-                        animationSpec = spring(dampingRatio = 1f, stiffness = 520f),
-                        label = "lyric-blur",
+                    // 翻译行跟随当前行淡入，高亮时延后 140ms 起步，避免早于主行出现。
+                    val translationAlpha = animateFloatAsState(
+                        targetValue = when {
+                            dragging -> 0.5f
+                            isFocused -> 0.86f
+                            isHighlighted -> 0.72f
+                            isPast -> 0.46f
+                            else -> 0.32f
+                        },
+                        animationSpec = tween(
+                            durationMillis = 240,
+                            delayMillis = if (isHighlighted) 140 else 0,
+                            easing = LinearOutSlowInEasing,
+                        ),
+                        label = "lyric-translation-alpha",
                     )
 
                     val charTimes = remember(line) { charProgressTimes(line) }
 
-                    // 只有当前行需要逐帧读位置，其余行给常量，避免整份歌词随进度重组。
-                    val timeProvider: () -> Long = remember(isActive) {
-                        if (isActive) ({ smoothPosition }) else ({ 0L })
+                    // 只有高亮行需要逐帧读位置，其余行使用常量，避免整份歌词随进度重组。
+                    val timeProvider: () -> Long = remember(isHighlighted) {
+                        if (isHighlighted) ({ smoothPosition }) else ({ 0L })
                     }
+
+                    // 离开高亮后，已上浮的词按同一进度平滑回到原位，不会瞬间跳回。
+                    val floatSettle = animateFloatAsState(
+                        targetValue = if (isPast) 0f else 1f,
+                        animationSpec = tween(
+                            durationMillis = LyricFloatSettleMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                        visibilityThreshold = LyricFloatVisibilityThreshold,
+                        label = "lyric-float-settle",
+                    )
 
                     LyricLineRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .offset(y = with(density) { (topSpacerPx + spec.topPx).toDp() })
-                            .height(with(density) { spec.heightPx.toDp() }),
-                        textLayout = if (isActive) (activeTextLayout ?: spec.layout) else spec.layout,
-                        translationLayout = spec.translation,
-                        active = isActive,
+                            .height(with(density) { row.heightPx.toDp() }),
+                        screenY = rowScreenY,
+                        line = line,
+                        textLayout = if (isFocused) (activeTextLayout ?: textLayout) else textLayout,
+                        translationLayout = row.translation,
+                        speakerLayout = row.speakerLayout,
+                        textTopPx = row.textTopPx,
+                        alignRight = row.alignRight,
+                        active = isHighlighted,
                         past = isPast,
                         distance = distance,
-                        alpha = alpha,
-                        scale = scale,
-                        blurRadius = blurRadius,
-                        style = style,
+                        alpha = { alpha.value },
+                        scale = { scale.value },
+                        blurRadius = { blurRadius.value },
+                        translationAlpha = { translationAlpha.value },
+                        floatSettle = { if (wasHighlighted.value) floatSettle.value else 0f },
+                        pastPositionMs = pastPositionMs,
+                        style = resolvedStyle,
                         litColor = litColor,
                         baseColor = baseColor,
-                        lineStartMs = line.startMs,
-                        lineEndMs = line.endMs,
                         charTimes = charTimes,
                         timeProvider = timeProvider,
+                        visible = { motion.visible.value },
                     )
-                }
-            }
-        }
-    }
-}
 
-/**
- * 单行歌词的绘制：先铺未唱的底色，再按演唱进度叠一层亮色。
- *
- * 亮色的范围来自 [CharSweep]；没有可用的字符时间表时整行点亮。
- */
-@Composable
-private fun LyricLineRow(
-    modifier: Modifier,
-    textLayout: TextLayoutResult,
-    translationLayout: TextLayoutResult?,
-    active: Boolean,
-    past: Boolean,
-    distance: Int,
-    alpha: Float,
-    scale: Float,
-    blurRadius: Float,
-    style: LyricStyle,
-    litColor: Color,
-    baseColor: Color,
-    lineStartMs: Long,
-    lineEndMs: Long,
-    charTimes: FloatArray?,
-    timeProvider: () -> Long,
-) {
-    val density = LocalDensity.current
-    val featherPx = with(density) { style.featherWidth.toPx() }
-    val unsungAlpha = when {
-        active -> 0.5f
-        past -> 1f
-        else -> 0.85f
-    }
-
-    val rowModifier = modifier
-        .graphicsLayer {
-            this.alpha = alpha
-            scaleX = scale
-            scaleY = scale
-            transformOrigin = TransformOrigin(0f, 0.35f)
-            translationY = if (active) -2.dp.toPx() else 0f
-        }
-        .then(if (blurRadius > 0.1f && distance != 0) Modifier.blur(blurRadius.dp) else Modifier)
-
-    Canvas(modifier = rowModifier) {
-        drawText(
-            textLayoutResult = textLayout,
-            color = baseColor.copy(alpha = unsungAlpha),
-            topLeft = Offset.Zero,
-        )
-
-        when {
-            // 已唱过的行整行点亮，不再做字符级区分。
-            past -> drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
-
-            active -> {
-                val times = charTimes
-                // 没有词级时间表的行在行首一次性点亮，画面不随时间变化；
-                // 这里不读 timeProvider，避免时间每帧推进都让这一行失效重画。
-                if (times == null) {
-                    drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
-                } else {
-                    val progress = lineProgress(timeProvider(), lineStartMs, lineEndMs)
-                    if (progress == null) {
-                        drawText(textLayoutResult = textLayout, color = litColor, topLeft = Offset.Zero)
-                    } else {
-                        val sweep = charSweep(times, progress)
-                        if (sweep != null) {
-                            val safeIndex = sweep.charIndex
-                                .coerceAtMost(textLayout.layoutInput.text.length - 1)
-                            if (safeIndex >= 0) {
-                                val box = textLayout.getBoundingBox(safeIndex)
-                                val right = box.left + box.width * sweep.fraction
-                                if (right > 0f) {
-                                    drawSweep(
-                                        layout = textLayout,
-                                        rowIndex = textLayout.getLineForOffset(safeIndex),
-                                        right = right,
-                                        color = litColor,
-                                        featherPx = featherPx,
-                                    )
-                                }
-                            }
+                    // 和声/对唱副行：主行成为当前行时滑入展开，离开后收起并淡出。
+                    val backingLine = lines.getOrNull(row.backingLineIndex)
+                    val backingLayout = row.backingLayout
+                    val isExpandedBacking = rowIndex == expandedRow
+                    val isCollapsingBacking = rowIndex == collapsingRow
+                    if ((isExpandedBacking || isCollapsingBacking) &&
+                        backingLine != null && backingLayout != null
+                    ) {
+                        val backingExpand: () -> Float = if (isExpandedBacking) {
+                            { rowExpand.value }
+                        } else {
+                            { collapseExpand.value }
                         }
+                        val backingTime: () -> Long = remember(isHighlighted) {
+                            if (isHighlighted) ({ smoothPosition }) else ({ 0L })
+                        }
+                        LyricBackingRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    val y = motion.screenY.floatValue +
+                                        expandedShiftBefore(rowIndex) +
+                                        row.contentHeightPx + backingGapPx
+                                    translationY = y
+                                    this.alpha = if (y >= renderTopPx && y <= renderBottomPx) 1f else 0f
+                                }
+                                .height(with(density) { backingLayout.size.height.toDp() }),
+                            line = backingLine,
+                            layout = backingLayout,
+                            leftPx = row.backingLeftPx,
+                            active = isHighlighted,
+                            expand = backingExpand,
+                            style = resolvedStyle,
+                            litColor = litColor,
+                            baseColor = baseColor,
+                            timeProvider = backingTime,
+                        )
                     }
                 }
             }
         }
+    }
+}
 
-        translationLayout?.let { translation ->
-            drawText(
-                textLayoutResult = translation,
-                color = baseColor.copy(alpha = 0.62f),
-                topLeft = Offset(
-                    x = 0f,
-                    y = textLayout.size.height.toFloat() + with(density) { style.translationGap.toPx() },
-                ),
-            )
-        }
+/** 页面不可见时挂起，直到第一次变为可见。 */
+private suspend fun awaitVisible(activeProvider: () -> Boolean) {
+    if (!activeProvider()) {
+        snapshotFlow { activeProvider() }.first { it }
     }
 }
 
 /**
- * 按视觉行分带绘制已唱部分。
+ * 歌词行弹簧的帧循环。
  *
- * 已唱完的视觉行整行填色；正在唱的视觉行再加一道右边界裁剪，
- * 边界处用横向渐变羽化，避免出现硬边。
+ * 在独立组合作用域内读取可见性：切到其他页时只停止这一层循环，
+ * 不重新组合整页歌词行。
  */
-private fun DrawScope.drawSweep(
-    layout: TextLayoutResult,
-    rowIndex: Int,
-    right: Float,
-    color: Color,
-    featherPx: Float,
+@Composable
+private fun LyricSpringFrameLoop(
+    activeProvider: () -> Boolean,
+    layout: LyricLayout,
+    viewportHeightPx: Float,
+    rowMotions: List<LyricRowMotion>,
+    wakeSprings: Channel<Unit>,
+    renderTopPx: Float,
+    renderBottomPx: Float,
 ) {
-    val widthPx = size.width.coerceAtLeast(1f)
-    val brush = sweepBrush(right = right, color = color, featherPx = featherPx, widthPx = widthPx)
-    val bands = sweepBands(
-        rowTops = List(layout.lineCount) { layout.getLineTop(it) },
-        rowBottoms = List(layout.lineCount) { layout.getLineBottom(it) },
-        rowIndex = rowIndex,
-    )
-
-    for (band in bands) {
-        clipRect(top = band.topPx, bottom = band.bottomPx, left = 0f, right = size.width) {
-            if (band.fullRow) {
-                drawText(textLayoutResult = layout, color = color, topLeft = Offset.Zero)
-            } else {
-                clipRect(right = right) {
-                    drawText(textLayoutResult = layout, brush = brush, topLeft = Offset.Zero)
+    val latestActive = rememberUpdatedState(activeProvider)
+    LaunchedEffect(layout, viewportHeightPx) {
+        // 用 snapshotFlow 监听可见性，不在组合阶段读取；切页时只停止帧循环，不重组歌词行。
+        snapshotFlow { latestActive.value() }
+            .distinctUntilChanged()
+            .collectLatest { active ->
+                if (!active) return@collectLatest
+                var lastFrameNanos = 0L
+                while (true) {
+                    val anyMoving = rowMotions.any { !it.spring.arrived() }
+                    if (!anyMoving) {
+                        wakeSprings.tryReceive()
+                        wakeSprings.receive()
+                        lastFrameNanos = 0L
+                        continue
+                    }
+                    var frameNanos = 0L
+                    withFrameNanos { frameNanos = it }
+                    if (lastFrameNanos == 0L) {
+                        lastFrameNanos = frameNanos
+                        continue
+                    }
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f)
+                        .coerceIn(0f, LyricSpringMaxFrameDeltaSec)
+                    lastFrameNanos = frameNanos
+                    for (motion in rowMotions) {
+                        if (motion.spring.arrived()) continue
+                        motion.spring.update(dtSec)
+                        val screenY = motion.spring.position
+                        // 渲染带外的行只推进弹簧、不写图层状态，避免上百行同时刷新 RenderNode；到位时补写一次。
+                        // 原本在视野内、当前帧跳到视野外的行也要补写新位置，否则会停在旧屏幕位置，
+                        // 快速跳转时大量歌词会重叠在顶部或底部。
+                        val drawnY = motion.screenY.floatValue
+                        val visibleNext = screenY >= renderTopPx && screenY <= renderBottomPx
+                        val visibleDrawn = drawnY >= renderTopPx && drawnY <= renderBottomPx
+                        if (visibleNext != motion.visible.value) {
+                            motion.visible.value = visibleNext
+                        }
+                        if ((visibleNext || visibleDrawn || motion.spring.arrived()) &&
+                            abs(drawnY - screenY) > 0.01f
+                        ) {
+                            motion.screenY.floatValue = screenY
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
-/** 擦色渐变：从行首到边界为纯色，边界前的一段羽化到透明。 */
-private fun sweepBrush(
-    right: Float,
-    color: Color,
-    featherPx: Float,
-    widthPx: Float,
-): Brush {
-    val rightStop = (right / widthPx).coerceIn(0f, 1f)
-    val edgeStop = ((right - featherPx).coerceAtLeast(0f) / widthPx).coerceIn(0f, rightStop)
+/** 拖动松手后的惯性滚动：按帧衰减速度，越界即停。 */
+private suspend fun flingScroll(
+    scroll: Animatable<Float, AnimationVector1D>,
+    initialVelocityPxPerSec: Float,
+    maxScrollPx: Float,
+    onStep: suspend (Float) -> Unit,
+) {
+    var velocity = initialVelocityPxPerSec
+    var lastNanos = -1L
+    withFrameNanos { lastNanos = it }
 
-    return if (edgeStop <= 0f) {
-        Brush.horizontalGradient(
-            0f to color,
-            rightStop to Color.Transparent,
-            startX = 0f,
-            endX = widthPx,
-        )
-    } else {
-        Brush.horizontalGradient(
-            0f to color,
-            edgeStop to color,
-            rightStop to Color.Transparent,
-            startX = 0f,
-            endX = widthPx,
-        )
+    while (abs(velocity) > FlingStopVelocityPxPerSec) {
+        var frameNanos = 0L
+        withFrameNanos { frameNanos = it }
+        val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        lastNanos = frameNanos
+        if (dtSec <= 0f) continue
+
+        val raw = scroll.value + velocity * dtSec
+        val clamped = raw.coerceIn(0f, maxScrollPx)
+        scroll.snapTo(clamped)
+        onStep(clamped)
+        if (clamped != raw) break
+        velocity *= FlingDecayPerFrame.pow(dtSec * 60f)
     }
 }
 
-private object FollowLyricSpring {
-    const val dampingRatio = 0.86f
-    const val stiffness = 220f
+/** 间隔圆点与副行展开、收起使用的弹簧：临界阻尼，到位时不过冲，避免歌词行抖动。 */
+private val RowExpandSpring = spring<Float>(dampingRatio = 1f, stiffness = 240f)
+
+/** 大跳转滚动时的最大速度：每秒钟最多滚动多少个视口高度。 */
+private const val LyricSeekMaxVelocityScreens = 5f
+
+/** 超过这个屏数的跳转直接到位，避免受速度限制后滚动过久。 */
+private const val LyricSnapJumpScreens = 9f
+
+/**
+ * 归一化到 0~1 的浮点弹簧到位阈值。
+ *
+ * 对应 AMLL 在 0~100 刻度上的 0.01；必须大于 0，Compose 弹簧用它做归一化除数。
+ */
+private const val LyricFloatVisibilityThreshold = 0.0001f
+
+/** 手动按住拖动超过这个时长就视为浏览而非短暂滑动，松手后不自动拉回焦点。 */
+private const val LyricDragLongPressMs = 450L
+
+/** 句尾离开高亮时的亮度淡出时长，对齐 AMLL 亮度层的 0.45s 交叉淡出。 */
+private const val LyricInactiveFadeMs = 450
+
+/** 句尾词级上浮回落的时长。 */
+private const val LyricFloatSettleMs = 450
+
+/** CSS ease-out 曲线：离开高亮时亮度先快后慢地下降。 */
+private val LyricInactiveEase = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
+/** 单帧最大时间步长，避免页面挂起后恢复时把多帧间隔一次算入弹簧。 */
+private const val LyricSpringMaxFrameDeltaSec = 0.1f
+
+/** 视口上下各多远的行仍需刷新图层状态：留半屏缓冲，避免行刚进视野就出现旧位置。 */
+private const val LyricSpringRenderOverscanFraction = 0.5f
+
+/** 每行独立的屏幕纵坐标弹簧与对应的图层状态。 */
+private class LyricRowMotion(
+    initialScreenY: Float,
+    spec: LyricSpringSpec,
+    initialVisible: Boolean,
+) {
+    val spring = LyricSpring(initialScreenY, spec)
+    val screenY = mutableFloatStateOf(initialScreenY)
+    /** 行是否落在渲染带内；只在跨越边界时更新，绘制层据此跳过带外行的绘制。 */
+    val visible = mutableStateOf(initialVisible)
 }
 
-private const val VISIBLE_BEFORE = 10
-private const val VISIBLE_AFTER = 14
+private const val FlingMinVelocityPxPerSec = 250f
+private const val FlingStopVelocityPxPerSec = 60f
+private const val FlingDecayPerFrame = 0.95f

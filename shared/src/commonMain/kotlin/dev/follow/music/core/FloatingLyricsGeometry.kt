@@ -2,7 +2,7 @@ package dev.follow.music.core
 
 import kotlin.math.roundToInt
 
-/** 浮层窗口左上角在屏幕坐标系里的像素位置。 */
+/** 浮层窗口左上角在屏幕坐标系中的像素位置。 */
 data class FloatingLyricsOffsets(
     val x: Int,
     val y: Int,
@@ -11,14 +11,14 @@ data class FloatingLyricsOffsets(
 // 分数是窗口中心，窗口坐标是左上角
 // agents see: .agents/memories/codes/core-FloatingLyricsGeometry.md#位置分数是窗口中心
 /**
- * 把「窗口中心的屏幕分数」换算成窗口左上角像素。
+ * 把窗口中心的屏幕比例坐标换算为窗口左上角的像素坐标。
  *
- * 位置存分数是为了转屏与分屏之后仍落在相对同一处；而带 `Gravity.TOP|START`
- * 的 `WindowManager.LayoutParams` 取的是左上角，两者相差半个窗口。
- * 差的是窗口，不是屏幕：窗口被 `WRAP_CONTENT` 收到一两百像素宽时，
- * 按半个屏幕去减会把浮层整个送出屏幕，看起来就是「浮层不显示」。
+ * 位置以屏幕比例保存，转屏或分屏后仍落在相对同一位置；而使用
+ * `Gravity.TOP|START` 的 `WindowManager.LayoutParams` 需要左上角坐标，
+ * 两者相差半个窗口宽高。相减的是窗口宽高的一半，不是屏幕宽高的一半：
+ * 窗口使用 `WRAP_CONTENT` 时宽高只有一两百像素，减半个屏幕会使窗口移出屏幕。
  *
- * 换算结果整体钳进屏幕：分数由拖拽落盘，越界的历史数据也不该让浮层消失。
+ * 换算结果限制在屏幕范围内，因此拖拽保存到文件的越界数据也不会使浮层不可见。
  */
 fun floatingLyricsOffsets(
     placement: FloatingLyricsPlacement,

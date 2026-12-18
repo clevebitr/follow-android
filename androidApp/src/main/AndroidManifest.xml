@@ -12,9 +12,14 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
+    <!-- 局域网 NAS 自建的 WebDAV 多为 HTTP。系统开关必须是 true 才能让该地址出网，
+         运行时由设置页的「允许不加密的 HTTP 连接」选项把关，默认拒绝明文地址。 -->
     <application
         android:name=".FollowApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"

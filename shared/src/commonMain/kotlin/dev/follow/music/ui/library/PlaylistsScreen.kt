@@ -1,5 +1,11 @@
 package dev.follow.music.ui.library
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -40,13 +45,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +57,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,28 +71,47 @@ import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
 import dev.follow.music.core.formatDate
 import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.playableOnly
 import dev.follow.music.core.playlistCoverOf
 import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.ExpandSource
 import dev.follow.music.ui.components.InfoCard
 import dev.follow.music.ui.components.LocalBottomBarsInset
+import dev.follow.music.ui.components.LocalExpandOrigins
 import dev.follow.music.ui.components.MediaActionSheet
 import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.MetricCell
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
+import dev.follow.music.ui.state.back
+import dev.follow.music.ui.state.closePlaylistExport
+import dev.follow.music.ui.state.confirmPlaylistExport
+import dev.follow.music.ui.state.deletePlaylist
+import dev.follow.music.ui.state.navigateTo
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.pickSharedPlaylist
+import dev.follow.music.ui.state.playFromPlaylist
+import dev.follow.music.ui.state.playPlaylist
+import dev.follow.music.ui.state.playlistById
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.removeTrackFromPlaylist
+import dev.follow.music.ui.state.resolvePlaylistMetadata
+import dev.follow.music.ui.state.setPlaylistCover
+import dev.follow.music.ui.state.togglePlaylistExport
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
- * 歌单页：自建歌单列表。
+ * 歌单页，展示自建歌单列表。
  *
- * 它是曲库分区里的一页，与曲目页通过顶部分类徽章和左右滑动切换，
- * 因此不再自带顶栏；新建与导入导出入口由曲库页的顶栏给出。
- * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护；
- * 分享导入的歌单先以「预处理」形式存在，获取元数据后才转为普通歌单。
+ * 该页是曲库分区中的一页，与曲目页通过顶部分类徽章和左右滑动切换，
+ * 因此不自带顶栏；新建与导入导出入口位于曲库页顶栏。
+ * 歌单只保存曲目 id，曲目信息与播放进度仍由曲库统一维护。
+ * 分享导入的歌单先以 `pendingMetadata` 状态存在，获取元数据后才转为普通歌单。
  */
 @Composable
 fun PlaylistsPage(
@@ -93,7 +120,7 @@ fun PlaylistsPage(
 ) {
     val playlists = state.playlists()
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
-    // 封面与预览行提前算好，避免在列表项里反复线性查找曲目。
+    // 预先计算封面与预览文字，避免在每个列表项中重复线性查找曲目。
     val covers = remember(playlists, tracksById) {
         playlists.associate { playlist -> playlist.id to playlistCoverOf(playlist, tracksById) }
     }
@@ -116,12 +143,14 @@ fun PlaylistsPage(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .topEdgeFade(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 4.dp,
-            bottom = LocalBottomBarsInset.current + 24.dp,
+            top = 16.dp,
+            bottom = LocalBottomBarsInset.current.value + 24.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -139,7 +168,7 @@ fun PlaylistsPage(
     }
 }
 
-/** 歌单页顶栏的更多菜单：导入与导出分享文件。 */
+/** 歌单页顶栏的更多菜单，提供导入与导出分享文件操作。 */
 @Composable
 fun PlaylistsMoreMenu(
     hasPlaylists: Boolean,
@@ -191,11 +220,33 @@ private fun PlaylistRow(
         if (createdLabel != null) append(" · 创建于 $createdLabel")
     }
 
+    // 进入歌单详情时从这一行展开、封面变形到详情页大封面，需要行与封面在根坐标中的位置
+    val origins = LocalExpandOrigins.current
+    val density = LocalDensity.current
+    val rowCornerPx = with(density) { FollowRadius.largeIncreased.toPx() }
+    val coverCornerPx = with(density) { FollowRadius.large.toPx() }
+    var rowRect by remember { mutableStateOf<Rect?>(null) }
+    var coverRect by remember { mutableStateOf<Rect?>(null) }
+    fun reportBounds() {
+        val row = rowRect ?: return
+        origins?.record(
+            playlist.id,
+            ExpandSource(row, rowCornerPx, coverRect ?: Rect.Zero, coverCornerPx),
+        )
+    }
     Surface(
-        onClick = onClick,
+        onClick = {
+            origins?.request(playlist.id)
+            onClick()
+        },
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coordinates ->
+                rowRect = coordinates.boundsInRoot()
+                reportBounds()
+            },
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -203,7 +254,12 @@ private fun PlaylistRow(
         ) {
             CoverArt(
                 url = coverUrl,
-                modifier = Modifier.size(60.dp),
+                modifier = Modifier
+                    .size(60.dp)
+                    .onGloballyPositioned { coordinates ->
+                        coverRect = coordinates.boundsInRoot()
+                        reportBounds()
+                    },
                 cornerRadius = FollowRadius.large,
             )
 
@@ -306,10 +362,10 @@ private fun EmptyPlaylists(
 }
 
 /**
- * 导出选择面板：勾选要分享的歌单后合成一份 JSON。
+ * 导出选择面板，勾选要分享的歌单后合成一份 JSON 文件。
  *
- * 分享文件里只有歌单名、简介与每首歌的标题、作者、专辑，界面在此明示，
- * 避免用户误以为会带音频或收听统计。
+ * 导出文件只包含歌单名、简介及每首歌的标题、作者、专辑；
+ * 界面在此说明这一点，避免用户误以为会包含音频或收听统计。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -317,24 +373,12 @@ fun PlaylistExportSheet(state: FollowAppState) {
     val dialog = state.playlistExport
     if (!dialog.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val playlists = state.playlists()
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
     val window = LocalWindowSize.current
 
-    ModalBottomSheet(
-        onDismissRequest = { state.closePlaylistExport() },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+    FollowSheet(onDismiss = { state.closePlaylistExport() }) {
+        SheetColumn {
             Text(
                 text = "导出歌单",
                 style = MaterialTheme.typography.titleLarge,
@@ -418,17 +462,19 @@ fun PlaylistExportSheet(state: FollowAppState) {
 }
 
 /**
- * 歌单详情：头部是封面与信息区，下面是曲目列表。
+ * 歌单详情页，顶部为封面与信息区，下方为曲目列表。
  *
- * 封面默认取歌单里第一首带封面的曲目，点封面可从歌单内曲目的封面里另选一张；
- * 没有音频源的占位曲目（分享导入留下的空站位）只显示标题、作者与专辑，
- * 点开走通用操作面板提示自行准备音频，不在应用内提供来源。
+ * 封面默认取歌单中第一首带封面的曲目，点击封面可从歌单内曲目的封面中另选一张。
+ * 没有音频源的占位曲目（分享导入遗留）只显示标题、作者与专辑，
+ * 点击后打开通用操作面板，提示用户自行准备音频；应用内不提供音频来源。
  */
 @Composable
 fun PlaylistDetailScreen(
     state: FollowAppState,
     playlistId: String,
     modifier: Modifier = Modifier,
+    /** 展开动效期间封面由变形层接管，页内的封面先隐藏，避免同一张图出现两份。 */
+    hideHeaderCover: Boolean = false,
 ) {
     val playlist = state.playlistById(playlistId)
 
@@ -445,7 +491,7 @@ fun PlaylistDetailScreen(
     }
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
     val coverUrl = remember(playlist, tracksById) { playlistCoverOf(playlist, tracksById) }
-    val playableTracks = tracks.filterNot { it.pendingSource }
+    val playableTracks = tracks.playableOnly()
     val pendingCount = tracks.size - playableTracks.size
 
     val clipboard = LocalClipboardManager.current
@@ -453,12 +499,9 @@ fun PlaylistDetailScreen(
     var coverPickerOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
-        // 顶栏只放返回与更多：返回箭头显式跟主题，避免落在默认的纯黑上。
+    // 歌单详情是曲库分区的下级页，不铺不透明底色，让整窗的环境色场透出来
+    Column(modifier = modifier.fillMaxSize()) {
+        // 顶栏只放返回与更多按钮；返回箭头显式使用主题色，避免显示为默认的纯黑色。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -495,12 +538,14 @@ fun PlaylistDetailScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .topEdgeFade(),
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
                 top = 4.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
+                bottom = LocalBottomBarsInset.current.value + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -513,6 +558,7 @@ fun PlaylistDetailScreen(
                     metadataBusy = state.playlistMetadataBusy == playlist.id,
                     metadataEnabled = state.playlistMetadataBusy == null,
                     hasPlayable = playableTracks.isNotEmpty(),
+                    hideCover = hideHeaderCover,
                     onPickCover = { coverPickerOpen = true },
                     onResolveMetadata = { state.resolvePlaylistMetadata(playlist.id) },
                     onPlay = { state.playPlaylist(playlist) },
@@ -614,7 +660,7 @@ fun PlaylistDetailScreen(
     }
 }
 
-/** 歌单详情头部：封面、名称、简介、指标与操作按钮。 */
+/** 歌单详情头部，展示封面、名称、简介、指标与操作按钮。 */
 @Composable
 private fun PlaylistHeader(
     playlist: Playlist,
@@ -624,10 +670,14 @@ private fun PlaylistHeader(
     metadataBusy: Boolean,
     metadataEnabled: Boolean,
     hasPlayable: Boolean,
+    hideCover: Boolean,
     onPickCover: () -> Unit,
     onResolveMetadata: () -> Unit,
     onPlay: () -> Unit,
 ) {
+    // 上报封面矩形作为条目展开动效的终点
+    val origins = LocalExpandOrigins.current
+    val coverCornerPx = with(LocalDensity.current) { FollowRadius.extraLarge.toPx() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -643,7 +693,15 @@ private fun PlaylistHeader(
             Box {
                 CoverArt(
                     url = coverUrl,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { coordinates ->
+                            origins?.recordTarget(
+                                playlist.id,
+                                ExpandSource(coordinates.boundsInRoot(), coverCornerPx),
+                            )
+                        }
+                        .graphicsLayer { alpha = if (hideCover) 0f else 1f },
                     cornerRadius = FollowRadius.extraLarge,
                 )
                 Surface(
@@ -747,7 +805,7 @@ private fun PlaylistHeader(
     }
 }
 
-/** 封面选择面板：从歌单内已有曲目的封面里挑一张，或改回自动。 */
+/** 封面选择面板，从歌单内已有曲目的封面中选择一张，或改回自动选择。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaylistCoverSheet(
@@ -756,25 +814,14 @@ private fun PlaylistCoverSheet(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val window = LocalWindowSize.current
     val candidates = remember(tracks) { tracks.filter { !it.coverUrl.isNullOrBlank() } }
     val autoCover = remember(tracks) { tracks.firstNotNullOfOrNull { it.coverUrl?.takeIf { url -> url.isNotBlank() } } }
     val selectedCover = playlist.coverUrl
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+    val window = LocalWindowSize.current
+
+    FollowSheet(onDismiss = onDismiss) {
+        SheetColumn {
             Text(
                 text = "歌单封面",
                 style = MaterialTheme.typography.titleLarge,
@@ -874,7 +921,7 @@ private fun CoverOptionRow(
     }
 }
 
-/** 歌单详情里的一行，与曲库行同形但不带菜单。 */
+/** 歌单详情中的曲目行，布局与曲库曲目行相同，但不带菜单。 */
 @Composable
 private fun PlaylistTrackRow(
     track: Track,
@@ -925,7 +972,7 @@ private fun PlaylistTrackRow(
     }
 }
 
-/** 占位曲目的一行：只显示标题、作者与专辑，并按歌单阶段提示下一步做什么。 */
+/** 占位曲目行，只显示标题、作者与专辑，并按歌单状态提示下一步操作。 */
 @Composable
 private fun PlaceholderTrackRow(
     track: Track,
@@ -944,7 +991,7 @@ private fun PlaceholderTrackRow(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 占位用空封面位，与正式行保持同样的左边界。
+            // 占位行使用空封面，以与正式曲目行保持相同的左边界。
             CoverArt(
                 url = null,
                 modifier = Modifier.size(52.dp),
@@ -987,7 +1034,7 @@ private fun PlaceholderTrackRow(
     }
 }
 
-/** 新建 / 编辑歌单对话框；编辑既有歌单时一并改简介。 */
+/** 新建或编辑歌单的对话框，编辑既有歌单时可以同时修改简介。 */
 @Composable
 fun PlaylistNameDialog(
     dialog: PlaylistDialogState,

@@ -71,7 +71,7 @@ class ArtistCatalogTest {
         val other = song.copy(id = 101L, title = "完全不同的歌名")
 
         assertEquals(tracks[0], matchLocalTrack(tracks, song))
-        // 标题对不上时不匹配；艺人栏位只做优先项，不强制，与榜单匹配规则一致。
+        // 标题不一致时不匹配；艺人字段只作为优先匹配项，不是必需条件，与榜单匹配规则相同。
         assertNull(matchLocalTrack(tracks, other))
     }
 
@@ -90,7 +90,7 @@ class ArtistCatalogTest {
         assertTrue(RemoteCatalogStore.isFresh(now, now))
         assertTrue(RemoteCatalogStore.isFresh(now - RemoteCatalogStore.TTL_MS, now))
         assertFalse(RemoteCatalogStore.isFresh(now - RemoteCatalogStore.TTL_MS - 1L, now))
-        // 系统调时把写入时间抬到未来时仍按有效处理。
+        // 写入时间晚于当前时间（系统时钟被调慢）时仍视为有效。
         assertTrue(RemoteCatalogStore.isFresh(now + 60_000L, now))
     }
 

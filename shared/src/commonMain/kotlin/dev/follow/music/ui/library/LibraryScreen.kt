@@ -1,17 +1,16 @@
 package dev.follow.music.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,14 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,29 +41,27 @@ import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ViewList
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -78,56 +74,95 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.LibrarySort
 import dev.follow.music.core.Track
+import dev.follow.music.data.LibraryState
+import dev.follow.music.core.filterTracks
+import dev.follow.music.core.formatListenDuration
+import dev.follow.music.core.sortTracks
+import dev.follow.music.core.playableOnly
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowTopBarState
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.LocalTabContentVisible
+import dev.follow.music.ui.components.rememberFollowTopBarState
+import dev.follow.music.ui.components.rememberPlaybackFraction
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
-import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.TagBadge
 import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.PlayingUi
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.state.LibraryPage
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.openPlaylistPicker
+import dev.follow.music.ui.state.openPlaylistExport
+import dev.follow.music.ui.state.pickSharedPlaylist
+import dev.follow.music.ui.state.openEditTrack
+import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.startBatchResolve
+import dev.follow.music.ui.state.startBatchMetadata
+import dev.follow.music.ui.state.cancelBatch
+import dev.follow.music.ui.state.dismissBatch
+import dev.follow.music.ui.state.openImportSheet
+import dev.follow.music.ui.state.importFromClipboard
+import dev.follow.music.ui.state.chooseLocalAudioFiles
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.resumeFrom
+import dev.follow.music.ui.state.resumePointOf
+import dev.follow.music.ui.state.playAll
+import dev.follow.music.ui.state.moveTrack
+import dev.follow.music.ui.state.removeTrack
+import dev.follow.music.ui.state.selectLibraryPage
+import dev.follow.music.ui.state.libraryGrid
+import dev.follow.music.ui.state.toggleLibraryGrid
+import dev.follow.music.ui.state.librarySort
+import dev.follow.music.ui.state.selectLibrarySort
 
 /**
  * 曲库分区：曲目与歌单两页。
  *
  * 顶部分类徽章与左右滑动都能换页，页内各自滚动；多选与批量任务的横条固定在曲目页顶部。
- * 歌单不再是独立分区，也不再有自己的顶栏，避免出现「分区里套分区」的导航层级。
+ * 歌单页属于本分区，没有独立顶栏，避免出现分区嵌套的导航层级。
  *
- * 行组件只接收曲目与一组稳定的回调，任意一首曲目变化时其余行都能跳过重组。
+ * 行组件只接收曲目与一组稳定的回调，单首曲目变化时其余行可以跳过重组。
  */
 @Composable
 fun LibraryScreen(
     state: FollowAppState,
-    playingTrackId: String?,
-    isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val page = state.libraryPage
     val pagerState = rememberPagerState(initialPage = page.ordinal, pageCount = { LibraryPage.entries.size })
     val topBar = rememberFollowTopBarState()
+    // 搜索词不保存到文件，切页时清空
+    // agents see: .agents/memories/codes/ui-HomeHeader.md#首次进入页面的搜索与导入入口
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
 
-    // 外部状态（返回自歌单详情、点徽章）与滑动互相同步，避免两边各记一份页码。
+    // 外部状态（从歌单详情返回、点击分类徽章）与左右滑动互相同步，避免两处各自保存页码。
     LaunchedEffect(page) {
         if (pagerState.currentPage != page.ordinal) pagerState.animateScrollToPage(page.ordinal)
     }
@@ -135,60 +170,126 @@ fun LibraryScreen(
         val target = LibraryPage.entries[pagerState.currentPage]
         if (state.libraryPage != target) state.selectLibraryPage(target)
     }
+    // 搜索仅用于曲目页：离开时收起并清空，返回时不会残留过滤条件。
+    LaunchedEffect(page) {
+        if (page != LibraryPage.Tracks) {
+            searchOpen = false
+            query = ""
+        }
+    }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        FollowTopBar(
-            title = "Follow",
-            state = topBar,
-            actions = {
-                when (page) {
-                    LibraryPage.Tracks -> LibraryViewToggle(
-                        grid = state.libraryGrid,
-                        onToggle = { state.toggleLibraryGrid() },
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            FollowTopBar(
+                title = "Follow",
+                state = topBar,
+                actions = {
+                    when (page) {
+                        LibraryPage.Tracks -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) query = ""
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = if (searchOpen) "关闭搜索" else "搜索曲库",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { state.openImportSheet() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddLink,
+                                    contentDescription = "导入音乐",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { state.openPlaylistEditor() }) {
+                                Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
+                            }
+                            PlaylistsMoreMenu(
+                                hasPlaylists = state.playlists().isNotEmpty(),
+                                onImport = { state.pickSharedPlaylist() },
+                                onExport = { state.openPlaylistExport() },
+                            )
+                        }
+                    }
+                },
+            )
+
+            AnimatedVisibility(
+                visible = page == LibraryPage.Tracks && searchOpen,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                LibrarySearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                )
+            }
+
+            LibraryPageChips(
+                current = page,
+                onSelect = { target -> state.selectLibraryPage(target) },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) { index ->
+                when (LibraryPage.entries[index]) {
+                    LibraryPage.Tracks -> TracksPage(
+                        state = state,
+                        playing = state.playingUi,
+                        topBar = topBar,
+                        gridMode = state.libraryGrid,
+                        query = query,
                     )
 
-                    LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { state.openPlaylistEditor() }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "新建歌单")
-                        }
-                        PlaylistsMoreMenu(
-                            hasPlaylists = state.playlists().isNotEmpty(),
-                            onImport = { state.pickSharedPlaylist() },
-                            onExport = { state.openPlaylistExport() },
-                        )
-                    }
+                    LibraryPage.Playlists -> PlaylistsPage(state = state)
                 }
-            },
-        )
-
-        LibraryPageChips(
-            current = page,
-            onSelect = { target -> state.selectLibraryPage(target) },
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
-
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) { index ->
-            when (LibraryPage.entries[index]) {
-                LibraryPage.Tracks -> TracksPage(
-                    state = state,
-                    playingTrackId = playingTrackId,
-                    isPlaying = isPlaying,
-                    topBar = topBar,
-                    gridMode = state.libraryGrid,
-                )
-
-                LibraryPage.Playlists -> PlaylistsPage(state = state)
             }
         }
     }
 }
 
-/** 曲库分区的分类徽章：曲名与歌单两枚，带条目数量。 */
+/** 顶栏展开的搜索框：输入内容直接作为过滤条件，清空后重新显示聚合头部。 */
+@Composable
+private fun LibrarySearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text("搜索曲名、艺人或专辑") },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
+                }
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        singleLine = true,
+        shape = RoundedCornerShape(FollowRadius.large),
+        textStyle = MaterialTheme.typography.bodyLarge,
+    )
+}
+
+/** 曲库分区的分类徽章，点击切换曲目页与歌单页。 */
 @Composable
 private fun LibraryPageChips(
     current: LibraryPage,
@@ -209,22 +310,39 @@ private fun LibraryPageChips(
     }
 }
 
-/** 曲目页：导入面板、曲目列表或网格，以及多选批量横条。 */
+/** 曲目页：聚合头部、搜索过滤与排序结果、列表或网格，以及多选与批量横条。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TracksPage(
     state: FollowAppState,
-    playingTrackId: String?,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     topBar: FollowTopBarState,
     gridMode: Boolean,
+    query: String,
 ) {
-    val clipboard = LocalClipboardManager.current
-    val importState = state.importState
-    // 分享导入的占位曲目只在所属歌单里出现，曲目页不拿它充数。
-    val tracks = remember(state.library.tracks) {
-        state.library.tracks.filterNot { it.pendingSource }
+    // 播放页盖住曲库时不订阅曲库快照：起播与进度写入会替换整份 library，
+    // 离屏列表随之重组会占用播放页展开动画的渲染时间。离开播放页后重新读取最新快照。
+    // agents see: .agents/memories/codes/ui-HomeHeader.md#被播放页遮挡时的快照冻结
+    val visible = LocalTabContentVisible.current
+    val cachedLibrary = remember { arrayOfNulls<LibraryState>(1) }
+    val library = if (visible) {
+        state.library.also { cachedLibrary[0] = it }
+    } else {
+        cachedLibrary[0] ?: state.library
     }
+    // 分享导入的占位曲目只在所属歌单中显示，曲目页将其排除。
+    val tracks = remember(library.tracks) {
+        library.tracks.playableOnly()
+    }
+    // 过滤与排序合并在一次计算中，搜索条件变化时重新生成列表。
+    val sort = library.librarySort
+    val visibleTracks = remember(tracks, query, sort) {
+        sortTracks(filterTracks(tracks, query), sort)
+    }
+    val searching = query.isNotBlank()
+    val visibleDurationMs = remember(visibleTracks) { visibleTracks.sumOf { it.durationMs } }
+    // 聚合块的入场动画只在首次进入曲目页时播放，滚动或切页后返回不重播。
+    var homeEntered by rememberSaveable { mutableStateOf(false) }
     val batch = state.batch
     val window = LocalWindowSize.current
 
@@ -254,98 +372,110 @@ private fun TracksPage(
                 state = state,
                 batch = batch,
                 selectedIds = selectedIds,
-                totalCount = tracks.size,
-                onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
+                totalCount = visibleTracks.size,
+                onSelectAll = { selectedIds = visibleTracks.map { it.id }.toSet() },
                 onClearSelection = { selectedIds = emptySet() },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
 
-        if (gridMode) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = window.libraryTileMinSize),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(topBar.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 4.dp,
-                    bottom = LocalBottomBarsInset.current + 24.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+        // 列表与网格共用同一个懒网格，切换排列方式只改列数，滚动位置不会丢失。
+        val gridState = rememberLazyGridState()
+        LazyVerticalGrid(
+            columns = if (gridMode) {
+                GridCells.Adaptive(minSize = window.libraryTileMinSize)
+            } else {
+                GridCells.Fixed(1)
+            },
+            state = gridState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(topBar.nestedScrollConnection)
+                .topEdgeFade(),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (gridMode) 10.dp else 6.dp),
+        ) {
+            if (tracks.isEmpty()) {
+                item(key = "guide", span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyLibraryGuide(state = state)
+                }
+            } else {
+                if (!searching) {
+                    item(key = "home", span = { GridItemSpan(maxLineSpan) }) {
+                        HomeHeader(
+                            state = state,
+                            tracks = tracks,
+                            playEntrance = !homeEntered,
+                            onEntranceEnd = { homeEntered = true },
+                        )
+                    }
+                }
+
                 item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-                    LibraryHeaderBlock(
-                        state = state,
-                        importState = importState,
-                        clipboard = clipboard,
-                        tracks = tracks,
+                    LibraryHeader(
+                        count = visibleTracks.size,
+                        totalDurationMs = visibleDurationMs,
+                        sort = sort,
+                        onSort = { state.selectLibrarySort(it) },
+                        grid = gridMode,
+                        onToggleGrid = { state.toggleLibraryGrid() },
+                        onPlayAll = { state.playAll() },
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
 
-                if (tracks.isEmpty()) {
-                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { EmptyLibraryHint() }
+                if (visibleTracks.isEmpty()) {
+                    item(key = "no-match", span = { GridItemSpan(maxLineSpan) }) {
+                        NoMatchHint()
+                    }
                 } else {
-                    items(tracks, key = { it.id }) { track ->
-                        LibraryGridCell(
-                            track = track,
-                            active = track.id == playingTrackId,
-                            isPlaying = isPlaying,
-                            selectionMode = selectionMode,
-                            selected = track.id in selectedIds,
-                            actions = actions,
-                            onToggleSelect = { toggleSelection(track) },
-                            modifier = Modifier.animateItem(),
-                        )
+                    items(visibleTracks, key = { it.id }) { track ->
+                        if (gridMode) {
+                            LibraryGridCell(
+                                track = track,
+                                playing = playing,
+                                selectionMode = selectionMode,
+                                selected = track.id in selectedIds,
+                                actions = actions,
+                                onToggleSelect = { toggleSelection(track) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        } else {
+                            TrackRow(
+                                track = track,
+                                playing = playing,
+                                selectionMode = selectionMode,
+                                selected = track.id in selectedIds,
+                                actions = actions,
+                                onToggleSelect = { toggleSelection(track) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(topBar.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 4.dp,
-                    bottom = LocalBottomBarsInset.current + 24.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item(key = "header") {
-                    LibraryHeaderBlock(
-                        state = state,
-                        importState = importState,
-                        clipboard = clipboard,
-                        tracks = tracks,
-                    )
-                }
-
-                if (tracks.isEmpty()) {
-                    item(key = "empty") { EmptyLibraryHint() }
-                } else {
-                    items(tracks, key = { it.id }) { track ->
-                        TrackRow(
-                            track = track,
-                            active = track.id == playingTrackId,
-                            isPlaying = isPlaying,
-                            selectionMode = selectionMode,
-                            selected = track.id in selectedIds,
-                            actions = actions,
-                            onToggleSelect = { toggleSelection(track) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                }
+            // 底栏留白放在钶表末尾的独立项里：底栏高度状态变化时只重组这一项，
+            // 不把整张列表与聚合头部一起重组。
+            item(key = "bottom-clearance", span = { GridItemSpan(maxLineSpan) }) {
+                BottomBarsClearance(extra = 24.dp - if (gridMode) 10.dp else 6.dp)
             }
         }
     }
 }
 
-/** 顶栏里的列表 / 网格切换按钮。 */
+/** 钶表末尾的底栏留白：高度在自身组合内读取，不订阅在外层列表里。 */
+@Composable
+private fun BottomBarsClearance(extra: Dp) {
+    val inset = LocalBottomBarsInset.current.value
+    Spacer(Modifier.height((inset + extra).coerceAtLeast(0.dp)))
+}
+
+/** 列表与网格视图的切换按钮。 */
 @Composable
 private fun LibraryViewToggle(grid: Boolean, onToggle: () -> Unit) {
     IconButton(onClick = onToggle) {
@@ -358,42 +488,9 @@ private fun LibraryViewToggle(grid: Boolean, onToggle: () -> Unit) {
 }
 
 /**
- * 列表与网格共用的头部：说明、导入面板、导入结果与曲库标题。
+ * 多选与批量操作横条。
  *
- * 两种视图都把它当作一个整体项插入，避免同一块内容写两遍。
- */
-@Composable
-private fun LibraryHeaderBlock(
-    state: FollowAppState,
-    importState: ImportState,
-    clipboard: ClipboardManager,
-    tracks: List<Track>,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ImportPanel(
-            value = state.input,
-            onValueChange = { state.input = it },
-            loading = importState is ImportState.Loading,
-            localImporting = state.localImportBusy,
-            hasTracks = tracks.isNotEmpty(),
-            onSubmit = { state.submitInput(state.input) },
-            onPaste = { state.importFromClipboard(clipboard.getText()?.text) },
-            onImportLocal = { state.chooseLocalAudioFiles() },
-        )
-
-        ImportStatusLine(importState = importState)
-
-        LibraryHeader(
-            count = tracks.size,
-            onPlayAll = { state.playAll() },
-        )
-    }
-}
-
-/**
- * 多选与批量操作的横条。
- *
- * 选中态下给全选与两个批量动作；任务执行期间只留取消，进度条走真实完成比例。
+ * 选中状态下提供全选与两个批量操作；任务执行期间只保留取消操作，进度显示实际完成比例。
  */
 @Composable
 private fun BatchBar(
@@ -457,7 +554,7 @@ private fun BatchBar(
 }
 
 /**
- * 网格里的一个曲目格：封面在上、标题在下，右上角叠选中标记。
+ * 网格里的一个曲目格：封面在上、标题在下，右上角显示选中标记。
  *
  * 与列表行共用同一组回调，点击行为随多选状态切换。
  */
@@ -465,14 +562,16 @@ private fun BatchBar(
 @Composable
 private fun LibraryGridCell(
     track: Track,
-    active: Boolean,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     selectionMode: Boolean,
     selected: Boolean,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val snapshot = playing.value
+    val active = track.id == snapshot.trackId
+    val isPlaying = snapshot.isPlaying
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -490,7 +589,7 @@ private fun LibraryGridCell(
                     .fillMaxWidth()
                     .aspectRatio(1f),
                 cornerRadius = FollowRadius.large,
-                // 网格格子在宽屏上会放大，用中等边长而不是列表小缩略图。
+                // 宽屏下网格格子会被放大，因此使用中等缩略图尺寸。
                 thumbnailSizePx = ImageThumbMedium,
             )
 
@@ -541,7 +640,7 @@ private fun LibraryGridCell(
     }
 }
 
-/** 多选标记：未选中时是空心圆，选中后填强调色并显示勾。 */
+/** 多选标记：未选中时为空心圆，选中后填充强调色并显示勾。 */
 @Composable
 private fun SelectionMark(selected: Boolean, visible: Boolean) {
     if (!visible) return
@@ -567,7 +666,7 @@ private fun SelectionMark(selected: Boolean, visible: Boolean) {
     }
 }
 
-/** 曲库行的回调集合。用 @Stable 包住，行组件才能稳定跳过重组。 */
+/** 曲库行的回调集合；标注 @Stable 后行组件才能稳定跳过重组。 */
 @Stable
 private class LibraryActions(
     val play: (Track) -> Unit,
@@ -581,168 +680,10 @@ private class LibraryActions(
 )
 
 /**
- * 解析面板。
+ * 导入失败时就地显示的提示。
  *
- * 曲库为空时保持展开；已有曲目时收成一行，点开才出现输入框。
- * 收起状态用 rememberSaveable 记住，滚动或切分区回来不会莫名展开。
- */
-@Composable
-private fun ImportPanel(
-    value: String,
-    onValueChange: (String) -> Unit,
-    loading: Boolean,
-    localImporting: Boolean,
-    hasTracks: Boolean,
-    onSubmit: () -> Unit,
-    onPaste: () -> Unit,
-    onImportLocal: () -> Unit,
-) {
-    var userExpanded by rememberSaveable(hasTracks) { mutableStateOf(false) }
-    val expanded = !hasTracks || userExpanded
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(FollowRadius.extraLarge),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(modifier = Modifier.animateContentSize()) {
-            if (expanded) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("粘贴哔哩哔哩分享链接或 BV 号") },
-                        trailingIcon = {
-                            if (value.isNotEmpty()) {
-                                IconButton(onClick = { onValueChange("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空")
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-                        shape = RoundedCornerShape(FollowRadius.large),
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilledTonalButton(onClick = onPaste) {
-                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("粘贴")
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        if (loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "解析中",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            FilledIconButton(
-                                onClick = onSubmit,
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            ) {
-                                Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "解析")
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilledTonalButton(
-                            onClick = onImportLocal,
-                            enabled = !localImporting,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LibraryMusic,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (localImporting) "正在导入本地歌曲" else "导入本地歌曲")
-                        }
-                        if (hasTracks) {
-                            TextButton(onClick = { userExpanded = false }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ExpandLess,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("收起")
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { userExpanded = true }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AddLink,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "导入新歌",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "支持分享链接、BV 号与本地音频文件",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * 导入失败的就地提示。
- *
- * 解析进度与成功结果都在底部导入面板里呈现；失败除了面板提示，也在输入区下方留在原地，
- * 用户往往要对照输入框重试。
+ * 解析进度与成功结果由底部导入面板显示；失败信息另外留在输入区下方，
+ * 便于用户对照输入内容重试。
  */
 @Composable
 private fun ImportStatusLine(importState: ImportState) {
@@ -762,34 +703,91 @@ private fun ImportStatusLine(importState: ImportState) {
     }
 }
 
+/**
+ * 曲库标题区：标题、数量与总时长摘要，以及排序菜单、视图切换与全部播放按钮。
+ *
+ * 全部播放放在第二行与摘要同行，标题行只放排序与视图切换两个图标，窄屏下标题不会被挤断。
+ */
 @Composable
 private fun LibraryHeader(
     count: Int,
+    totalDurationMs: Long,
+    sort: LibrarySort,
+    onSort: (LibrarySort) -> Unit,
+    grid: Boolean,
+    onToggleGrid: () -> Unit,
     onPlayAll: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 6.dp, end = 2.dp, top = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = "曲库",
-            style = FollowTypeEmphasized.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = "$count 首",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.weight(1f))
-        if (count > 0) {
-            TextButton(onClick = onPlayAll) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("全部播放")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "曲库",
+                style = FollowTypeEmphasized.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            LibrarySortMenu(sort = sort, onSort = onSort)
+            LibraryViewToggle(grid = grid, onToggle = onToggleGrid)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = librarySummary(count, totalDurationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (count > 0) {
+                TextButton(onClick = onPlayAll) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("全部播放")
+                }
+            }
+        }
+    }
+}
+
+/** 曲库摘要：曲目数量与总时长；总时长缺失时只显示数量。 */
+private fun librarySummary(count: Int, totalDurationMs: Long): String =
+    if (totalDurationMs > 0L) "$count 首 · ${formatListenDuration(totalDurationMs)}" else "$count 首"
+
+/** 排序菜单入口：图标按钮加下拉菜单，当前排序方式用勾标记。 */
+@Composable
+private fun LibrarySortMenu(
+    sort: LibrarySort,
+    onSort: (LibrarySort) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(
+                imageVector = Icons.Rounded.SwapVert,
+                contentDescription = "排序：${sort.label}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            LibrarySort.entries.forEach { entry ->
+                DropdownMenuItem(
+                    text = { Text(entry.label) },
+                    trailingIcon = if (entry == sort) {
+                        { Icon(Icons.Rounded.Check, contentDescription = "当前排序") }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        open = false
+                        onSort(entry)
+                    },
+                )
             }
         }
     }
@@ -799,22 +797,37 @@ private fun LibraryHeader(
 @Composable
 private fun TrackRow(
     track: Track,
-    active: Boolean,
-    isPlaying: Boolean,
+    playing: State<PlayingUi>,
     selectionMode: Boolean,
     selected: Boolean,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val snapshot = playing.value
+    val active = track.id == snapshot.trackId
     var menuOpen by remember { mutableStateOf(false) }
+
+    // 当前播放行使用 primaryContainer，多选行使用 secondaryContainer，两种高亮不会叠加。
+    val rowColor = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        active -> MaterialTheme.colorScheme.primaryContainer
+        else -> Color.Transparent
+    }
+    val titleColor = when {
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer
+        active -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val detailColor = when {
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.76f)
+        active -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.76f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Surface(
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
-        color = when {
-            selected || active -> MaterialTheme.colorScheme.secondaryContainer
-            else -> Color.Transparent
-        },
+        color = rowColor,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
@@ -822,137 +835,172 @@ private fun TrackRow(
                 onLongClick = onToggleSelect,
             ),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SelectionMark(selected = selected, visible = selectionMode)
-
-            if (selectionMode) {
-                Spacer(Modifier.width(10.dp))
+        Box {
+            // 进度底色绘制在内容背后：已播放部分从左向右填充强调色，圆角由外层 Surface 裁剪。
+            if (active) {
+                PlaybackFill(
+                    durationMs = track.durationMs,
+                    modifier = Modifier.matchParentSize(),
+                )
             }
 
-            CoverArt(
-                url = track.coverUrl,
-                modifier = Modifier.size(52.dp),
-                cornerRadius = FollowRadius.medium,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SelectionMark(selected = selected, visible = selectionMode)
 
-            Spacer(Modifier.width(12.dp))
+                if (selectionMode) {
+                    Spacer(Modifier.width(10.dp))
+                }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                CoverArt(
+                    url = track.coverUrl,
+                    modifier = Modifier.size(if (active) 56.dp else 52.dp),
+                    cornerRadius = FollowRadius.medium,
+                )
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // 标题不占满剩余宽度，使本地徽章紧跟标题；标题过长时优先截断标题。
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (track.isLocal) {
+                            Spacer(Modifier.width(8.dp))
+                            // 选中或播放时行底色变深，徽章改用 surface 背景以保持可见。
+                            val highlighted = active || selected
+                            TagBadge(
+                                text = "本地",
+                                containerColor = if (highlighted) {
+                                    MaterialTheme.colorScheme.surface
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                contentColor = if (highlighted) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (active) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        text = listOfNotNull(
+                            track.displayArtist.ifBlank { "未知来源" },
+                            track.album.takeIf { it.isNotBlank() },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = detailColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        // 不填满剩余宽度：徽标紧跟标题，不漂到行尾；标题过长时先截断标题。
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (track.isLocal) {
-                        Spacer(Modifier.width(8.dp))
-                        // 行被选中或正在播放时底色也是 secondaryContainer，徽章需要换色才看得出来。
-                        val highlighted = active || selected
-                        TagBadge(
-                            text = "本地",
-                            containerColor = if (highlighted) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                            contentColor = if (highlighted) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                if (active) {
+                    PlayingBars(
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                    )
+                } else {
+                    Text(
+                        text = formatDuration(track.durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "更多",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = listOfNotNull(
-                        track.displayArtist.ifBlank { "未知来源" },
-                        track.album.takeIf { it.isNotBlank() },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
 
-            Spacer(Modifier.width(8.dp))
-
-            if (active && isPlaying) {
-                PlayingBars(color = MaterialTheme.colorScheme.primary)
-            } else {
-                Text(
-                    text = formatDuration(track.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    // 续播不再自动发生，暂停过的曲目在这里给一个明确入口。
-                    val resumePoint = actions.resumePoint(track)
-                    if (resumePoint > 0L) {
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        // 续播不再自动发生，暂停过的曲目在这里给一个明确入口。
+                        val resumePoint = actions.resumePoint(track)
+                        if (resumePoint > 0L) {
+                            DropdownMenuItem(
+                                text = { Text("继续上次 · ${formatDuration(resumePoint)}") },
+                                onClick = { menuOpen = false; actions.resume(track) },
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text("继续上次 · ${formatDuration(resumePoint)}") },
-                            onClick = { menuOpen = false; actions.resume(track) },
+                            text = { Text("编辑歌曲信息") },
+                            onClick = { menuOpen = false; actions.edit(track) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("匹配元数据") },
+                            onClick = { menuOpen = false; actions.match(track) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("加入歌单") },
+                            onClick = { menuOpen = false; actions.addToPlaylist(track) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("上移一位") },
+                            onClick = { menuOpen = false; actions.move(track, -1) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("下移一位") },
+                            onClick = { menuOpen = false; actions.move(track, 1) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("移出曲库") },
+                            onClick = { menuOpen = false; actions.remove(track) },
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("编辑歌曲信息") },
-                        onClick = { menuOpen = false; actions.edit(track) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("匹配元数据") },
-                        onClick = { menuOpen = false; actions.match(track) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("加入歌单") },
-                        onClick = { menuOpen = false; actions.addToPlaylist(track) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("上移一位") },
-                        onClick = { menuOpen = false; actions.move(track, -1) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("下移一位") },
-                        onClick = { menuOpen = false; actions.move(track, 1) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("移出曲库") },
-                        onClick = { menuOpen = false; actions.remove(track) },
-                    )
                 }
             }
         }
     }
 }
 
+// 进度订阅只影响底色，不让整行重组
+// agents see: .agents/memories/codes/ui-HomeHeader.md#聚合块的入场与高度约束
+/** 当前播放行的进度底色，已播放部分从左向右填充强调色。 */
+@Composable
+private fun PlaybackFill(
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val visible = LocalTabContentVisible.current
+    val fraction = rememberPlaybackFraction(durationMs = durationMs, enabled = { visible })
+    val color = MaterialTheme.colorScheme.primary.copy(alpha = PlaybackFillAlpha)
+    Box(
+        modifier = modifier.drawBehind {
+            if (fraction > 0f) {
+                drawRect(color = color, size = Size(size.width * fraction, size.height))
+            }
+        },
+    )
+}
+
+/** 进度底色的不透明度：既能分辨已播放部分，又不影响文字可读性。 */
+private const val PlaybackFillAlpha = 0.22f
+
 /**
  * 正在播放的律动条。
  *
- * 只在绘制阶段推进相位，不逐帧触发布局；分区不可见时停掉帧循环，
- * 否则它会在被播放页盖住时仍以屏幕帧率重绘。
+ * 只在绘制阶段推进相位，不触发布局；分区不可见时停止帧循环，
+ * 避免被播放页覆盖时仍按屏幕帧率重绘。
  */
 @Composable
 private fun PlayingBars(
@@ -1017,34 +1065,106 @@ private const val PlayingBarPeriodMs = 1_040L
 private const val PlayingBarMinScale = 0.35f
 private const val BarsFrameIntervalNanos = 33_000_000L
 
+/**
+ * 空库引导：三步说明与两个主要按钮。
+ *
+ * 曲库为空时显示在首屏顶部；导入失败提示也放在这里，
+ * 让剪贴板没有链接时也能看到失败原因。
+ */
 @Composable
-private fun EmptyLibraryHint() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 48.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun EmptyLibraryGuide(
+    state: FollowAppState,
+    modifier: Modifier = Modifier,
+) {
+    val clipboard = LocalClipboardManager.current
+    Surface(
+        shape = RoundedCornerShape(FollowRadius.extraLarge),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.GraphicEq,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-            modifier = Modifier.size(44.dp),
-        )
-        Spacer(Modifier.height(14.dp))
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(
+                text = "曲库还是空的",
+                style = FollowTypeEmphasized.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            GuideStep(index = 1, text = "在哔哩哔哩里复制分享链接或 BV 号")
+            GuideStep(index = 2, text = "回到这里粘贴，解析完成后自动加入曲库")
+            GuideStep(index = 3, text = "点曲目即可播放，歌词会自动匹配")
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { state.importFromClipboard(clipboard.getText()?.text) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("粘贴链接")
+                }
+                FilledTonalButton(
+                    onClick = { state.chooseLocalAudioFiles() },
+                    enabled = !state.localImportBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (state.localImportBusy) "正在导入" else "导入本地")
+                }
+            }
+            ImportStatusLine(importState = state.importState)
+        }
+    }
+}
+
+/** 引导里的一步：圆形序号加一句说明。 */
+@Composable
+private fun GuideStep(index: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(22.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "$index",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
         Text(
-            text = "曲库还是空的",
-            style = FollowTypeEmphasized.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "在哔哩哔哩里复制分享链接，回到这里粘贴即可开始播放。",
+            text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+/** 搜索无结果时的提示。 */
+@Composable
+private fun NoMatchHint() {
+    Text(
+        text = "没有匹配的曲目，换个关键词试试",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 40.dp),
+    )
 }

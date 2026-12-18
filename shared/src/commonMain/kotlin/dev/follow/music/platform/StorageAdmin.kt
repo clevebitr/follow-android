@@ -1,6 +1,6 @@
 package dev.follow.music.platform
 
-/** 一类占用：标题、字节数与补充说明。 */
+/** 一项存储占用，包含标题、字节数与补充说明。 */
 data class StorageUsage(
     val label: String,
     val bytes: Long,
@@ -8,10 +8,10 @@ data class StorageUsage(
 )
 
 /**
- * 缓存与文件系统的运维入口。
+ * 缓存与文件系统的管理接口。
  *
- * 需要访问应用私有目录与图片库的磁盘缓存，因此由平台实现；
- * 共享层只负责展示数字与触发清理。
+ * 需要访问应用私有目录与图片库的磁盘缓存，因此由平台实现并提供实际路径；
+ * 共享层只负责展示数据与触发清理。
  */
 expect object StorageAdmin {
     fun rootPath(): String

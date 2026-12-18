@@ -1,16 +1,16 @@
 package dev.follow.music.data
 
-import dev.follow.music.platform.AppContextHolder
+import dev.follow.music.platform.StoragePaths
 import java.io.File
 
 /**
- * Android 侧实现：文件统一放在 `filesDir/follow` 下，
- * 名字里带 `/` 的路径（例如 `lyrics/xxx.json`）会自动建子目录。
+ * Android 侧实现：文件统一放在 `filesDir/follow` 下；
+ * 路径中包含 `/` 时（例如 `lyrics/xxx.json`），写入前会自动创建子目录。
  */
 actual object LocalFiles {
 
     private val root: File
-        get() = File(AppContextHolder.context.filesDir, "follow").apply { mkdirs() }
+        get() = StoragePaths.root().apply { mkdirs() }
 
     actual fun read(name: String): String? {
         val file = resolve(name)
@@ -31,7 +31,7 @@ actual object LocalFiles {
         runCatching {
             temp.writeText(text)
             if (!temp.renameTo(file)) {
-                // 极少数文件系统不支持覆盖式改名，退回普通写。
+                // 少数文件系统不支持覆盖式重命名，改为直接写入目标文件。
                 file.writeText(text)
                 temp.delete()
             }
@@ -46,6 +46,11 @@ actual object LocalFiles {
 
     actual fun remove(name: String) {
         runCatching { resolve(name).delete() }
+    }
+
+    actual fun byteSize(name: String): Long {
+        val file = resolve(name)
+        return if (file.isFile) runCatching { file.length() }.getOrDefault(0L) else 0L
     }
 
     actual fun list(prefix: String): List<String> {

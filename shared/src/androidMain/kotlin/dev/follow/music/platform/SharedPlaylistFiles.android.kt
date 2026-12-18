@@ -7,37 +7,25 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 /**
- * 文件选择器的结果桥。
+ * 文件选择器的回调入口。
  *
- * 系统文件选择器必须在 Activity 进入 STARTED 之前注册，因此由 MainActivity 注册后挂到这里；
- * 共享层的按钮只发起一次选择并收一个文本回调，拿不到选择器时直接按取消处理。
+ * 系统文件选择器必须在 Activity 进入 STARTED 之前注册，因此由 MainActivity 注册后保存到这里；
+ * 共享层的按钮只发起一次选择并接收文本回调，无法取得选择器时按取消处理。
  */
 object SharedPlaylistPicker {
-    private var launcher: ActivityResultLauncher<Array<String>>? = null
-    private var pending: ((String?) -> Unit)? = null
+    private val gate = ActivityResultGate<String>()
 
     fun attach(launcher: ActivityResultLauncher<Array<String>>) {
-        this.launcher = launcher
+        gate.attach(launcher)
     }
 
     fun launch(onLoaded: (String?) -> Unit) {
-        val target = launcher
-        if (target == null) {
-            onLoaded(null)
-            return
-        }
-        pending = onLoaded
-        runCatching { target.launch(arrayOf("application/json", "text/plain")) }
-            .onFailure {
-                pending = null
-                onLoaded(null)
-            }
+        gate.launch(arrayOf("application/json", "text/plain")) { text -> onLoaded(text) }
     }
 
     /** 选择器返回后取出文本；[uri] 为空表示用户取消。 */
     fun deliver(uri: Uri?) {
-        val callback = pending ?: return
-        pending = null
+        val callback = gate.takePending() ?: return
         callback(uri?.let { readText(it) })
     }
 
@@ -53,7 +41,7 @@ actual fun pickSharedPlaylistFile(onLoaded: (String?) -> Unit) = SharedPlaylistP
 actual fun shareSharedPlaylistFile(fileName: String, content: String): Boolean {
     val context = AppContextHolder.context
     return runCatching {
-        // 分享面板读文件是异步的：先落到缓存目录，再经 FileProvider 授权读权限。
+        // 分享面板异步读取文件：先把内容写入缓存目录，再通过 FileProvider 授予读权限。
         val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
         val file = File(dir, fileName)
         file.writeText(content)
@@ -73,5 +61,5 @@ actual fun shareSharedPlaylistFile(fileName: String, content: String): Boolean {
     }.getOrDefault(false)
 }
 
-/** 与 file_paths.xml 里的 cache-path 保持一致。 */
+/** 与 file_paths.xml 中的 cache-path 保持一致。 */
 private const val SHARE_DIR = "share"

@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * 外观设置序列化：旧版本文件没有明暗字段时按跟随系统补齐，其余字段照旧读回。
+ * 外观设置序列化测试：缺少 `themeMode` 字段的旧数据会按跟随系统补齐，其余字段保持不变。
  */
 class AppearanceSettingsTest {
 
@@ -27,7 +27,7 @@ class AppearanceSettingsTest {
         assertEquals(ColorSource.Preset, settings.colorSource)
         assertEquals(PresetPalette.Ocean, settings.preset)
         assertEquals(BackdropStyle.Fluid, settings.backdrop)
-        // 老文件也没有律动背景字段，按默认开启、标准强度补齐。
+        // 旧数据同样缺少律动背景字段时，按默认开启和标准强度补齐。
         assertEquals(true, settings.panelRhythmEnabled)
         assertEquals(0.5f, settings.panelRhythmIntensity)
     }

@@ -21,7 +21,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 歌单分享：导出文件只带元数据，导入先建占位，匹配与认领按标题与作者判断。 */
+/** 歌单分享测试：导出文件只包含元数据，导入时先创建占位曲目，匹配与认领按标题和作者判断。 */
 class PlaylistShareTest {
 
     private fun realTrack(
@@ -54,7 +54,7 @@ class PlaylistShareTest {
         assertTrue(text.contains("夜に駆ける"))
         assertTrue(text.contains("YOASOBI"))
         assertTrue(text.contains("THE BOOK"))
-        // 播放地址、曲目 id 与来源页都不应出现在分享文件里。
+        // 分享文件中不应包含播放地址、曲目 id 与来源页。
         assertFalse(text.contains("bilibili"))
         assertFalse(text.contains("BV"))
         assertFalse(text.contains("pageUrl"))
@@ -132,7 +132,7 @@ class PlaylistShareTest {
         )
 
         assertEquals("a", matched?.id)
-        // 曲库里只有占位时不算命中，避免两条占位互相顶替。
+        // 曲库中只有占位曲目时不算匹配，避免占位曲目之间相互匹配。
         assertNull(findLibraryMatchFor(SharedPlaylistTrack(title = "夜に駆ける", artist = "YOASOBI"), listOf(placeholder)))
     }
 
@@ -143,7 +143,7 @@ class PlaylistShareTest {
         val real = realTrack("r", title = "曲目甲", artist = "A / B")
 
         assertEquals("p1", findPlaceholderToClaim(listOf(real, byArtist, byTitle), "曲目甲", "A")?.id)
-        // 哔哩哔哩返回的作者是 UP 主名，对不上时退到只比标题（与趋势页同一口径）。
+        // 哔哩哔哩返回的作者为 UP 主名，不一致时改为只比较标题，与趋势页规则相同。
         assertEquals("p2", findPlaceholderToClaim(listOf(byArtist, byTitle), "曲目乙", "某 UP 主")?.id)
         assertNull(findPlaceholderToClaim(listOf(byArtist), "另一首", "A"))
     }

@@ -30,10 +30,10 @@ import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
- * 详情页内的分组标题与状态占位。
+ * 详情页的分组标题与状态占位。
  *
  * 艺术家页与专辑页共用同一套标题缩进、加载与失败样式，
- * 视觉上与趋势页的 `InfoCard` 占位保持一致。
+ * 占位区域与趋势页的 [InfoCard] 保持一致。
  */
 @Composable
 fun DetailSectionTitle(text: String, modifier: Modifier = Modifier) {
@@ -45,7 +45,7 @@ fun DetailSectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 分组内的加载占位。 */
+/** 分组内容加载中的占位。 */
 @Composable
 fun DetailLoadingRow(text: String, modifier: Modifier = Modifier) {
     InfoCard(modifier = modifier) {
@@ -65,7 +65,7 @@ fun DetailLoadingRow(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 分组内的失败占位，带重试入口。 */
+/** 分组内容加载失败的占位，提供重试入口。 */
 @Composable
 fun DetailFailureRow(
     message: String,
@@ -100,7 +100,7 @@ fun DetailFailureRow(
     }
 }
 
-/** 空分组说明。 */
+/** 分组为空时的说明文字。 */
 @Composable
 fun DetailEmptyCaption(text: String, modifier: Modifier = Modifier) {
     Text(
@@ -112,10 +112,9 @@ fun DetailEmptyCaption(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * 可展开的长文本（简介、专辑说明）。
+ * 可展开的长文本，用于简介和专辑说明。
  *
- * 超过 [collapsedLines] 行时先折起，点击正文或「展开」都能切换；
- * 文本本身不放进可滚动的点击区，避免与页面滚动抢手势。
+ * 超过 [collapsedLines] 行时截断显示，点击正文或「展开」按钮切换展开与收起。
  */
 @Composable
 fun ExpandableDescription(

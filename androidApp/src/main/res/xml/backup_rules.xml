@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下的自动备份规则：网盘凭据以明文保存，不上传云端备份。 -->
+<full-backup-content>
+    <exclude
+        domain="file"
+        path="follow/webdav.json" />
+</full-backup-content>

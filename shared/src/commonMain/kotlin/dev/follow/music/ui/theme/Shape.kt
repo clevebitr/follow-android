@@ -5,9 +5,9 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 /**
- * M3 Expressive 圆角标度共十档：0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 / full。
+ * M3 Expressive 的圆角档位：0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 dp，以及 [CapsuleShape] 的全圆角档。
  *
- * 嵌套容器不得复用外层的圆角值，内圆角须等于外圆角减去内边距，否则转角处会显得失衡。
+ * 嵌套容器不要复用外层的圆角值：内圆角应为外圆角减去内边距，否则两层转角宽度不一致。
  */
 object FollowRadius {
     val none = 0.dp
@@ -29,5 +29,5 @@ val FollowShapes = Shapes(
     extraLarge = RoundedCornerShape(FollowRadius.extraLarge),
 )
 
-/** 全圆角容器，等价于 M3 的 corner-full 档。 */
+/** 全圆角形状，对应 M3 的 corner-full 档。 */
 val CapsuleShape = RoundedCornerShape(percent = 50)

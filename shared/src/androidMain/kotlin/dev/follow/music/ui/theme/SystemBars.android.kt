@@ -14,10 +14,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Android 侧：重设系统栏样式与窗口底色。
+ * Android 侧实现：更新系统栏样式与窗口底色。
  *
- * 只有上下文能追溯到 Activity 时才执行；预览等没有 Activity 的场景直接跳过。
- * 窗口底色只随明暗切换同步：取色板换曲时会轻微变化，跟着改会每次换曲都重设系统栏。
+ * 仅当上下文能追溯到 Activity 时执行；预览等没有 Activity 的场景直接跳过。
+ * 窗口底色只在明暗切换时更新：换曲时取色板会有轻微变化，若每次都更新会反复重设系统栏。
  */
 @Composable
 actual fun systemBars(isDark: Boolean, background: Color) {

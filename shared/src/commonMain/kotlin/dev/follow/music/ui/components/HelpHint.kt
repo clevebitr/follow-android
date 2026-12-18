@@ -1,24 +1,17 @@
 package dev.follow.music.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -28,15 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
-import dev.follow.music.ui.theme.LocalWindowSize
 
 /**
  * 一页帮助的内容：标题与若干段说明。
  *
- * 界面上只留操作本身，解释性文字（数据存在哪、清理会删什么、接口怎么用）
- * 收进这里，需要时点问号再看。
+ * 界面上只保留操作本身，说明性文字（数据存放位置、清理时会删除什么、接口用法等）
+ * 集中放在这里，用户点击问号后可查看。
  */
 @Immutable
 data class HelpContent(
@@ -44,13 +35,13 @@ data class HelpContent(
     val paragraphs: List<String>,
 )
 
-// 解释性文字收进帮助面板，界面上只留操作
+// 说明文字放入帮助面板，界面只保留操作
 // agents see: .agents/memories/codes/ui-ListSection.md#帮助收进面板
 /**
  * 帮助入口。
  *
- * 一个问号按钮，点开从底部弹出说明面板：面板内容限宽居中，与其它弹层一致，
- * 关掉后不留任何占位，页面排版因此不会被一段说明文字撑开。
+ * 一个问号按钮，点击后从底部弹出说明面板：面板内容限宽居中，与其他弹层一致；
+ * 关闭后不保留占位，页面排版不会被说明文字额外占用空间。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,7 +50,6 @@ fun HelpHint(
     modifier: Modifier = Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     IconButton(onClick = { visible = true }, modifier = modifier.size(40.dp)) {
         Icon(
@@ -72,19 +62,9 @@ fun HelpHint(
 
     if (!visible) return
 
-    ModalBottomSheet(
-        onDismissRequest = { visible = false },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = LocalWindowSize.current.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 12.dp),
+    FollowSheet(onDismiss = { visible = false }, shape = FollowSheetTopShape) {
+        SheetColumn(
+            bottomPadding = 12.dp,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(

@@ -6,10 +6,10 @@ import android.net.Uri
 import dev.follow.music.core.AppLog
 
 /**
- * Android 侧：优先打开哔哩哔哩客户端的搜索页，装不了再退回浏览器。
+ * Android 侧实现：优先打开哔哩哔哩客户端的搜索页，无法打开时改用浏览器。
  *
- * 目标进程可能不存在（未安装、被停用），因此每一步都要能失败后继续兜底，
- * 全部失败时只写日志，不打断用户当前操作。
+ * 客户端可能未安装或被停用，因此每一步失败后继续尝试下一种方式；
+ * 全部失败时只记录日志，不中断用户当前操作。
  */
 actual fun openBilibiliSearch(keyword: String) {
     val query = keyword.trim()
@@ -28,9 +28,9 @@ actual fun openBilibiliSearch(keyword: String) {
             context.startActivity(intent)
             return
         } catch (error: ActivityNotFoundException) {
-            // 换下一种方式
+            // 当前方式失败，继续尝试下一种。
         } catch (error: SecurityException) {
-            // 换下一种方式
+            // 当前方式失败，继续尝试下一种。
         }
     }
 

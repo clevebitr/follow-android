@@ -22,8 +22,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 通用加载指示器。
  *
- * 一枚圆形进度加一行主文案，需要时再带一行说明；横向排布，放进卡片或面板里都成立。
- * 颜色默认跟随主题的 primary 与 onSurface，需要压在其他背景上时由调用方指定。
+ * 由一个圆形进度指示器和一行主文案组成，需要时增加一行说明；横向排列，可用于卡片或面板。
+ * 颜色默认使用主题的 primary 与 onSurface，需要覆盖其他背景时由调用方指定。
  */
 @Composable
 fun LoadingIndicator(

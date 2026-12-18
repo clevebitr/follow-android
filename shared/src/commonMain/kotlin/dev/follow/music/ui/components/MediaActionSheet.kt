@@ -6,17 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,15 +20,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
  * 媒体条目操作面板。
  *
- * 浏览类页面（趋势榜单等）点条目后从底部弹出：上方是条目信息，下方是一组动作。
- * 面板本身不发请求，也不决定能做什么；能力由调用方按条目给，
- * 例如「在哔哩哔哩上搜索」只是把关键词交给对方应用。
+ * 浏览类页面（如趋势榜单）点击条目后从底部弹出，上方显示条目信息，下方列出一组动作。
+ * 面板本身不发请求，可执行的动作由调用方传入；
+ * 例如「在哔哩哔哩上搜索」只把关键词交给对应应用。
  */
 data class MediaSheetAction(
     val label: String,
@@ -54,27 +49,14 @@ fun MediaActionSheet(
     modifier: Modifier = Modifier,
     badge: String? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    // 面板本身仍铺到底，内容限宽居中
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    // 面板宽度仍铺满屏幕，内容区限制最大宽度并居中。
+    FollowSheet(
+        onDismiss = onDismiss,
         modifier = modifier,
-        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = FollowSheetTopShape,
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        SheetColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(
                     url = coverUrl,

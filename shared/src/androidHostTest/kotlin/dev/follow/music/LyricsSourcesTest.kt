@@ -6,10 +6,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * QQ 音乐搜索结果的字段解析。
+ * QQ 音乐搜索结果的字段解析测试。
  *
- * 搜索接口带 `new_json=1` 时字段名与老接口不同，
- * 这里锁住两套字段名都能读出来，避免候选条目带着空 id 进列表、取词时全变成「没有歌词」。
+ * 搜索接口带 `new_json=1` 时字段名与旧接口不同；
+ * 这里验证两套字段名都能解析，避免空 id 的候选条目进入列表，导致获取歌词时都失败。
  */
 class LyricsSourcesTest {
 

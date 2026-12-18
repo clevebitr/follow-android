@@ -23,13 +23,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
 
-// 搜索结果候选条目两处共用，时长前留固定间距
+// 候选条目由两处共用，时长前留固定间距
 // agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
 /**
- * 搜索结果候选条目（元数据匹配、歌词筛选共用）。
+ * 搜索结果候选条目，元数据匹配与歌词筛选共用。
  *
- * 左侧方形封面，中间标题、标签行与副标题，右侧等宽数字的时长；
- * 时长与正文之间留出固定间距并靠右对齐，避免贴住文字看不清。
+ * 左侧方形封面，中间标题、标签行与副标题，右侧为等宽数字的时长；
+ * 时长与正文之间留出固定间距并靠右对齐，避免与文字贴紧。
  * 标签行由调用方传入，例如数据来源与「逐字歌词」徽标。
  */
 @Composable

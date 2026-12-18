@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 多作者识别：分隔符、乐队名保护、展示串与统计口径。 */
+/** 多位艺人的识别与拆分测试：分隔符、乐队名保护、展示文本与统计规则。 */
 class ArtistNamesTest {
 
     @Test
@@ -27,7 +27,7 @@ class ArtistNamesTest {
     @Test
     fun 纯英文无空格的斜杠串当乐队名保留() {
         assertEquals(listOf("AC/DC"), ArtistNames.parse("AC/DC"))
-        // 带空格说明是并列写法，照常切。
+        // 斜杠两侧带空格时按并列写法处理，正常拆分。
         assertEquals(listOf("Dua Lipa", "Angèle"), ArtistNames.parse("Dua Lipa/Angèle"))
     }
 
@@ -58,7 +58,7 @@ class ArtistNamesTest {
         assertEquals(listOf("周杰伦", "费玉清"), track.artistNames)
         assertEquals("周杰伦 / 费玉清", track.displayArtist)
         assertEquals("周杰伦 / 费玉清 · 千里之外", track.displayName)
-        // 原始串保留，用户改回整串也不会丢信息。
+        // 原始艺人串保留在 `artist` 中，用户改回整串时不会丢失信息。
         assertEquals("周杰伦/费玉清", track.artist)
     }
 
@@ -90,7 +90,7 @@ class ArtistNamesTest {
 
         assertEquals(3, top["周杰伦"])
         assertEquals(2, top["费玉清"])
-        // 整串不会再单独占一行。
+        // 拆分后整串不再作为单独艺人统计。
         assertTrue("周杰伦/费玉清" !in top)
     }
 }

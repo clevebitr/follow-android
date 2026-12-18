@@ -8,16 +8,22 @@ import kotlin.time.Clock
 /**
  * 轻量运行日志。
  *
- * 只记录导入、解析、取词、播放这几条主链路的失败与关键节点，
- * 用于用户反馈问题后定位；超过上限时丢弃最早的四成，避免无限增长。
+ * 只记录导入、解析、获取歌词、播放这几条主链路的失败与关键节点，
+ * 用于用户反馈问题后定位。日志超过上限时丢弃最早的约四成，防止文件无限增长。
  */
 object AppLog {
 
     private const val FILE = "logs/follow.log"
     private const val MAX_BYTES = 256 * 1024
 
-    /** 单条堆栈的上限：极端递归会把日志刷爆。 */
+    /** 单条堆栈的长度上限，防止异常递归写满日志文件。 */
     private const val MAX_STACK_CHARS = 8_000
+
+    /**
+     * 日志文件的近似字节数，避免每次写入都读取整份文件判断长度。
+     * 首次写入时按文件实际长度初始化，已有日志可能接近上限。
+     */
+    private var approxBytes: Long = -1L
 
     fun info(tag: String, message: String) = write("I", tag, message)
 
@@ -32,14 +38,21 @@ object AppLog {
         write("E", tag, detail)
     }
 
-    /** 完整堆栈：崩溃现场需要行号，只记类名与消息不够定位。 */
+    /** 写入完整堆栈；定位崩溃需要行号，只记录类名与消息不足以定位。 */
     fun stack(tag: String, message: String, throwable: Throwable) {
         write("E", tag, "$message\n${throwable.stackTraceToString().take(MAX_STACK_CHARS)}")
     }
 
-    fun read(): String = LocalFiles.read(FILE).orEmpty()
+    fun read(): String = synchronizedLog {
+        runCatching { LocalFiles.read(FILE) }.getOrNull().orEmpty()
+    }
 
-    fun clear() = LocalFiles.remove(FILE)
+    fun clear() {
+        synchronizedLog {
+            approxBytes = -1L
+            runCatching { LocalFiles.remove(FILE) }
+        }
+    }
 
     fun path(): String = FILE
 
@@ -54,17 +67,36 @@ object AppLog {
         }
 
         val line = "$stamp $level/$tag: ${message.replace('\n', ' ')}\n"
-        LocalFiles.append(FILE, line)
-        trimIfNeeded()
+        // 日志失败不影响业务流程，例如宿主单测没有可用的应用上下文。
+        synchronizedLog {
+            runCatching {
+                if (approxBytes < 0L) approxBytes = LocalFiles.byteSize(FILE)
+                // 累计长度判断超限，避免逐行读取日志
+                // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+                LocalFiles.append(FILE, line)
+                approxBytes += line.encodeToByteArray().size
+                if (approxBytes > MAX_BYTES) trimIfNeeded()
+            }
+        }
     }
 
     private fun trimIfNeeded() {
-        val text = LocalFiles.read(FILE) ?: return
-        if (text.length <= MAX_BYTES) return
+        val text = LocalFiles.read(FILE) ?: run {
+            approxBytes = 0L
+            return
+        }
+        val fileBytes = LocalFiles.byteSize(FILE)
+        if (fileBytes <= MAX_BYTES) {
+            approxBytes = fileBytes
+            return
+        }
 
         val keepFrom = (text.length * 0.4).toInt()
         val newline = text.indexOf('\n', keepFrom)
-        val kept = if (newline >= 0) text.substring(newline + 1) else text.takeLast(MAX_BYTES / 2)
+        val kept = if (newline >= 0) text.substring(newline + 1) else text.substring(keepFrom)
         LocalFiles.write(FILE, kept)
+        // 按写入后的实际文件长度更新；中文日志的字节数约为字符数的三倍，
+        // 按字符数估算会延后下一次裁剪判断。
+        approxBytes = LocalFiles.byteSize(FILE)
     }
 }

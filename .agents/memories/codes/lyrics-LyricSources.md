@@ -11,10 +11,12 @@
 
 # 搜索封面与逐字探测
 
-- 网易云歌曲搜索结果里的 album 只有 `picId` 没有 `picUrl`，候选封面为空；搜完后用
-  `api/song/detail/?ids=[...]` 一次批量查回当前页全部封面（按歌曲 id 对应），不要每条各发一次。
+- 曲库搜索接口（`/api/cloudsearch/pc`）直接给出 `al.picUrl`，只有回退到旧搜索接口时
+  结果里只有 `picId`，那部分候选用 `api/song/detail/?ids=[...]` 一次批量查回封面。
+  正文里不要无条件再查一次详情，那会让手动搜歌词每次都多一条请求。
 - 网易云是否能逐字只有取回歌词才知道：`hasWordSync` 用与取词相同的 `api/song/lyric/v1`
-  （带 `yv=-1`）看 `yrc` 是否非空且含 `(`；QQ 只有整行 LRC，默认返回 false。
+  （带 `yv=-1`）看 `yrc` 是否非空且含 `(`；QQ 的 `hasWordSync` 走 `loadQrcPayload`，
+  解密 QRC 后看解析结果是否含词级时间轴，没有则返回 false。
 - `LyricsRepository.search(markWordSync = true)` 会并发探测候选的逐字情况，仅供手动筛选歌词；
   元数据匹配不需要逐字标记，不要多花这组请求。
 

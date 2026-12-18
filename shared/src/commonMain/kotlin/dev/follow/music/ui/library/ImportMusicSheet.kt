@@ -1,5 +1,14 @@
 package dev.follow.music.ui.library
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheetTopShape
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,33 +20,41 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.Track
@@ -48,18 +65,31 @@ import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.LoadingIndicator
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.ImportSessionState
+import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
-import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditorFromPicker
+import dev.follow.music.ui.state.addTrackToPlaylist
+import dev.follow.music.ui.state.removeTrackFromPlaylist
+import dev.follow.music.ui.state.openEditTrack
+import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.submitInput
+import dev.follow.music.ui.state.dismissImportSheet
+import dev.follow.music.ui.state.retryImport
+import dev.follow.music.ui.state.retryImportLyrics
+import dev.follow.music.ui.state.importFromClipboard
+import dev.follow.music.ui.state.chooseLocalAudioFiles
+import dev.follow.music.ui.state.play
 
-// 导入面板不自动跳页，解析与歌词重试靠世代号守卫
+// 导入面板不自动跳页，重试由请求编号校验
 // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#导入面板与加载指示器
 /**
  * 导入音乐面板。
  *
- * 粘贴或系统分享触发解析后从底部弹出：解析中显示通用加载指示器与原始链接；
- * 解析成功后停在面板里管理这首曲目——播放、编辑信息、匹配元数据、加入歌单与歌词匹配。
- * 面板不再强行跳页或自动播放，退出后曲目已经在曲库里。
+ * 粘贴链接或通过系统分享开始解析后从底部弹出。解析中显示加载指示器与原始链接；
+ * 解析成功后留在面板内管理曲目，包括播放、编辑信息、匹配元数据、加入歌单和歌词匹配。
+ * 面板不会自动跳转或播放，关闭面板后曲目已保存在曲库中。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,23 +97,13 @@ fun ImportMusicSheet(state: FollowAppState) {
     val session = state.importSession
     if (!session.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = { state.dismissImportSheet() },
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
+    FollowSheet(
+        onDismiss = { state.dismissImportSheet() },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = FollowSheetTopShape,
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+        SheetColumn(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ImportSheetHeader(session = session, onClose = { state.dismissImportSheet() })
@@ -95,6 +115,9 @@ fun ImportMusicSheet(state: FollowAppState) {
                     onRetry = { state.retryImport() },
                     onClose = { state.dismissImportSheet() },
                 )
+
+                // 尚未提交链接时显示输入区，提供链接输入、粘贴、解析与本地导入。
+                session.trackId == null -> ImportInputSection(state = state)
 
                 else -> {
                     val track = state.trackById(session.trackId)
@@ -109,6 +132,91 @@ fun ImportMusicSheet(state: FollowAppState) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** 尚未提交链接时的输入区：链接输入框、粘贴、解析与本地音频导入入口。 */
+@Composable
+private fun ImportInputSection(state: FollowAppState) {
+    val clipboard = LocalClipboardManager.current
+    val loading = state.importState is ImportState.Loading
+    val failure = state.importState as? ImportState.Failure
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = state.input,
+            onValueChange = { state.input = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("粘贴哔哩哔哩分享链接或 BV 号") },
+            trailingIcon = {
+                if (state.input.isNotEmpty()) {
+                    IconButton(onClick = { state.input = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清空")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { state.submitInput(state.input) }),
+            shape = RoundedCornerShape(FollowRadius.large),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalButton(onClick = { state.importFromClipboard(clipboard.getText()?.text) }) {
+                Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("粘贴")
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "解析中",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FilledIconButton(
+                    onClick = { state.submitInput(state.input) },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "解析")
+                }
+            }
+        }
+
+        if (failure != null) {
+            Text(
+                text = failure.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        FilledTonalButton(
+            onClick = { state.chooseLocalAudioFiles() },
+            enabled = !state.localImportBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (state.localImportBusy) "正在导入本地歌曲" else "导入本地歌曲")
         }
     }
 }
@@ -143,7 +251,7 @@ private fun ImportSheetHeader(session: ImportSessionState, onClose: () -> Unit) 
     }
 }
 
-/** 解析中：内嵌通用加载指示器，同时把待解析的原文摆出来。 */
+/** 解析中：显示通用加载指示器，同时显示待解析的原始输入。 */
 @Composable
 private fun ParsingSection(session: ImportSessionState) {
     Surface(
@@ -300,7 +408,7 @@ private fun ImportedTrackCard(session: ImportSessionState, track: Track) {
     }
 }
 
-/** 面板内嵌的歌单选择：直接勾选/取消，不跳去别的面板。 */
+/** 面板内的歌单选择：直接勾选或取消，不跳转到其他面板。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaylistPickerCard(state: FollowAppState, trackId: String) {
@@ -360,7 +468,7 @@ private fun PlaylistPickerCard(state: FollowAppState, trackId: String) {
     }
 }
 
-/** 面板里的歌词状态：自动匹配中、已就绪或失败后可重试。 */
+/** 面板内的歌词状态：显示匹配中、已就绪或匹配失败后可重试。 */
 @Composable
 private fun ImportLyricsCard(
     session: ImportSessionState,

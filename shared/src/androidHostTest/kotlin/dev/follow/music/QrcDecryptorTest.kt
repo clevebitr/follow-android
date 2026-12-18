@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** QRC 解密：用固定密文验证定制三重 DES 与 zlib 解压的链路。 */
+/** QRC 解密测试：使用固定密文验证定制三重 DES 与 zlib 解压流程。 */
 class QrcDecryptorTest {
 
     @Test
@@ -27,7 +27,7 @@ class QrcDecryptorTest {
         assertNull(QrcDecryptor.decrypt(""))
         assertNull(QrcDecryptor.decrypt("zz"))
         assertNull(QrcDecryptor.decrypt("00"))
-        // 无逐字歌词的占位密文解压不出 zlib 数据，按没有处理。
+        // 没有逐字歌词时返回的占位密文解压不出 zlib 数据，应按解密失败处理。
         assertNull(QrcDecryptor.decrypt("0011223344556677"))
     }
 }

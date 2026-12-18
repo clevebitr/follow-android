@@ -31,8 +31,8 @@ import dev.follow.music.ui.theme.CapsuleShape
 /**
  * 应用内的一次性提示。
  *
- * 与迷你播放条、导航栏同一套胶囊语言：一颗小圆点加一句文案，浮在底部控件之上，
- * 自动消失，不做操作按钮。系统通知栏不受它影响。
+ * 外形与迷你播放条、导航栏一致，由圆点和一行文案组成，显示在底部控件上方。
+ * [message] 为空时不显示，不提供操作按钮，不影响系统通知栏。
  */
 @Composable
 fun NoticeBar(
@@ -51,7 +51,7 @@ fun NoticeBar(
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 3.dp,
             modifier = Modifier
-                // 限宽必须在 fillMaxWidth 之前，否则平板上的提示条会被撑到整屏宽。
+                // 限宽必须在 fillMaxWidth 之前，否则提示条会被拉伸到整屏宽度。
                 .widthIn(max = 460.dp)
                 .fillMaxWidth(),
         ) {

@@ -23,11 +23,11 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /**
  * 信息卡片。
  *
- * 播放页信息区、趋势页与统计页共用同一种容器：可选的分组标题加一块内容，
- * 圆角与内边距统一，避免每处各写一遍 Surface 与留白。
+ * 播放页信息区、趋势页与统计页共用此容器：可选的分组标题加一块内容，
+ * 圆角与内边距统一，避免每处重复书写 Surface 与留白。
  *
- * 配色由调用方给出：播放页铺在封面模糊层上，需要半透明白；
- * 普通页面用默认的容器色即可。
+ * 配色由调用方给出：播放页显示在封面模糊层之上，需要半透明白色；
+ * 普通页面使用默认容器色即可。
  */
 @Composable
 fun InfoCard(
@@ -63,7 +63,7 @@ fun InfoCard(
 /**
  * 卡片内的一格指标：数值在上、说明在下。
  *
- * 三格并排时等宽交给外层 `Row` 的 `weight` 分配，这里只保证内部对齐一致。
+ * 多个单元格并排时的等宽由外层 `Row` 的 `weight` 分配。
  */
 @Composable
 fun MetricCell(
@@ -91,7 +91,7 @@ fun MetricCell(
     }
 }
 
-/** 等宽排列的指标行，每格按相同权重分配宽度。 */
+/** 指标行容器，横向排列子项并统一间距与顶部对齐；各子项宽度由调用方决定。 */
 @Composable
 fun MetricRow(
     modifier: Modifier = Modifier,

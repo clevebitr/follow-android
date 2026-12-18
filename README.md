@@ -11,46 +11,29 @@
 
 ## 概述
 
-Follow 是一款本地优先的 Android 音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建。
-曲库、歌词、封面与收听统计保存在设备本地，界面采用 Material 3 Expressive 设计。
+Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建。  
+界面采用 Material 3 Expressive 设计。
 
 应用不提供或分发任何音视频内容，音频源由使用者自行准备。
-
-## 功能
-
-- **曲库与导入**：支持批量导入本地音频、粘贴链接导入；解析曲目元数据与内嵌封面，提供列表/网格视图与歌单 JSON 分享。
-- **播放与队列**：基于 Media3 的媒体会话，通知栏、锁屏与耳机按键统一控制；队列支持拖动排序、随机播放与 Android 16 状态栏实时活动。
-- **歌词**：自动匹配网易云 / QQ 音乐逐字歌词（yrc / QRC），回退整行 LRC；支持逐字擦色、翻译、手动滚动与按曲目保存偏移。
-- **悬浮歌词**：桌面歌词浮层，单行焦点样式，可调字号、字重、颜色、底板与对齐，支持位置锁定与触摸穿透。
-- **趋势榜单**：内置网易云中国大陆只读榜单，可跳转到哔哩哔哩搜索对应视频。
-- **统计与同步**：记录播放次数、累计时长与艺人统计；配置 WebDAV 后可双向同步歌单与统计。
-- **外观与音频**：支持封面取色、系统取色与动态流体背景；内置音量均衡与歌曲交叉淡化。
 
 ## 技术栈
 
 - Kotlin Multiplatform + Compose Multiplatform
-- 当前启用 Android 目标：`commonMain` 承载业务与界面，`androidMain` 实现 Media3 播放、文件、取色与 HTTP 能力
 - Gradle 9.9.4 / AGP 9.4.0 / Kotlin 2.4.21 / Compose Multiplatform 1.13.0
 - compileSdk 37.2 / minSdk 26 / targetSdk 37 / JDK 17+
 
 ## 构建
 
 ```sh
-./gradlew :androidApp:assembleDebug      # 产物在 androidApp/build/outputs/apk/debug/
-./gradlew :shared:testAndroidHostTest    # 歌词解析、链接识别与擦色几何的单元测试
+./gradlew :androidApp:assembleDebug      # 产物： androidApp/build/outputs/apk/debug/
+./gradlew :shared:testAndroidHostTest    # 单元测试
 ```
 
-需配置 JDK 与 Android SDK，`local.properties` 中的 `sdk.dir` 指向本机 SDK。
-联网冒烟测试默认跳过，可通过 `FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.music.NetworkSmokeTest"` 启用。
-
-CI 发布、缓存维护与代码评审说明见 [.agents/docs/ci-pipeline.md](.agents/docs/ci-pipeline.md)，
-应用分层与已知限制见 [.agents/docs/app-architecture.md](.agents/docs/app-architecture.md)。
-
-## 项目结构
-
-- `androidApp/`：Activity、清单、应用图标与主题资源
-- `shared/`：KMP 模块，`commonMain` 承载业务与界面，`androidMain` 承载平台实现
-- `docs/`：品牌资源与版本说明
+需配置 JDK 与 Android SDK，`local.properties` 中的 `sdk.dir` 指向本机 SDK。  
+联网冒烟测试默认跳过，使用环境变量启用。
+```sh
+FOLLOW_NET_TESTS=1 ./gradlew :shared:testAndroidHostTest --tests "dev.follow.music.NetworkSmokeTest"
+```
 
 ## 许可证
 
