@@ -7,6 +7,8 @@ import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.QueueMode
 import dev.follow.music.core.Track
 import dev.follow.music.core.artistKey
+import dev.follow.music.data.AudioCache
+import dev.follow.music.data.AudioSourceStore
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackProgress
@@ -66,6 +68,9 @@ internal fun FollowAppState.onPlaybackEvent(snapshot: PlaybackState) {
 
     snapshot.error?.let { message ->
         AppLog.error("player", message)
+        // 播放失败可能是直链过期或缓存文件被清掉：清掉会话内地址与直链缓存，下次重新解析
+        resolved.remove(id)
+        AudioSourceStore.invalidate(id)
     }
 
     if (snapshot.queueIds.lastOrNull() == id) prepareNext(id)
@@ -234,12 +239,24 @@ internal fun FollowAppState.prepareNext(currentId: String) {
         return
     }
 
+    // 已有缓存地址时直接入队，不重复请求解析接口
+    val cachedAudio = AudioCache.cachedUri(nextId) ?: AudioSourceStore.loadUrl(nextId)
+    if (cachedAudio != null) {
+        val playable = PlayableTrack(next, cachedAudio)
+        resolved[nextId] = playable
+        Playback.controller.appendQueue(listOf(playable))
+        AudioCache.ensureCached(nextId, cachedAudio)
+        return
+    }
+
     scope.launch {
         runCatching { BilibiliApi.resolve(next.pageUrl) }.onSuccess { result ->
             if (token != queuePrefetchToken) return@onSuccess
             val playable = result.playable.copy(track = mergeMetadata(result.playable.track, next))
             resolved[nextId] = playable
             subtitleUrls[nextId] = result.subtitleUrl
+            AudioSourceStore.save(nextId, playable.audioUrl)
+            AudioCache.ensureCached(nextId, playable.audioUrl)
             Playback.controller.appendQueue(listOf(playable))
         }.onFailure { error ->
             if (token != queuePrefetchToken) return@onFailure

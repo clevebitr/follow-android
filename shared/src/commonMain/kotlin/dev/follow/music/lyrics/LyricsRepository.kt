@@ -2,18 +2,19 @@ package dev.follow.music.lyrics
 
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.SEVEN_DAYS_MS
+import dev.follow.music.core.Track
 import dev.follow.music.core.isWithinTtl
 import dev.follow.music.core.secureImageUrl
-import dev.follow.music.core.Track
+import dev.follow.music.data.FollowDatabase
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
+import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlin.time.Clock
 
 // 缓存七天后过期，过期先重试再使用旧缓存
 // agents see: .agents/memories/codes/lyrics-LyricsRepository.md#七天缓存与过期回退
@@ -97,8 +98,21 @@ class LyricsRepository(
     }
 
     private fun readCache(track: Track): CachedLyric? {
-        val text = LocalFiles.read(cacheName(track.id)) ?: return null
+        val text = FollowDatabase.query(
+            "SELECT payload FROM lyrics WHERE track_id = ?",
+            listOf(track.id),
+        ).firstOrNull()?.stringOrNull("payload") ?: migrateLegacyCache(track) ?: return null
         return runCatching { FollowJson.decodeFromString<CachedLyric>(text) }.getOrNull()
+    }
+
+    /** 旧版歌词缓存是 lyrics/<id>.json，读到后写进数据库并删掉旧文件。 */
+    private fun migrateLegacyCache(track: Track): String? {
+        val legacy = LocalFiles.read(cacheName(track.id)) ?: return null
+        LocalFiles.remove(cacheName(track.id))
+        val cached = runCatching { FollowJson.decodeFromString<CachedLyric>(legacy) }.getOrNull()
+            ?: return null
+        save(track, cached)
+        return legacy
     }
 
     private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
@@ -116,8 +130,17 @@ class LyricsRepository(
         if (term.isBlank()) return emptyList()
 
         val merged = mutableListOf<LyricCandidate>()
+        val errors = mutableListOf<String>()
         for (provider in providers) {
-            merged += runCatching { provider.search(term, limit = 6) }.getOrDefault(emptyList())
+            runCatching { provider.search(term, limit = 6) }
+                .onSuccess { merged += it }
+                .onFailure { error ->
+                    errors += "${provider.displayName} 搜索失败：${error.message}"
+                }
+        }
+        // 全部歌词源都失败时交出失败原因，避免界面显示成「没有搜到结果」
+        if (merged.isEmpty() && errors.isNotEmpty()) {
+            throw IllegalStateException(errors.first())
         }
         if (!markWordSync || merged.isEmpty()) return merged
 
@@ -159,12 +182,20 @@ class LyricsRepository(
 
     /** 换源时清除旧缓存，避免下次启动读到旧歌词。 */
     fun invalidate(track: Track) {
+        FollowDatabase.exec("DELETE FROM lyrics WHERE track_id = ?", listOf(track.id))
         LocalFiles.remove(cacheName(track.id))
     }
 
     private fun save(track: Track, cached: CachedLyric) {
         val stamped = cached.copy(savedAtMs = nowMs())
-        LocalFiles.write(cacheName(track.id), FollowJson.encodeToString(CachedLyric.serializer(), stamped))
+        FollowDatabase.exec(
+            "INSERT OR REPLACE INTO lyrics (track_id, saved_at, payload) VALUES (?, ?, ?)",
+            listOf(
+                track.id,
+                stamped.savedAtMs.toString(),
+                FollowJson.encodeToString(CachedLyric.serializer(), stamped),
+            ),
+        )
     }
 
     private fun cacheName(trackId: String): String = "lyrics/$trackId.json"

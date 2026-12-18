@@ -10,6 +10,7 @@ import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.QueueStore
+import dev.follow.music.data.RemoteCatalogStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.ui.theme.AppearanceSettings
@@ -70,6 +71,8 @@ internal object StartupPreload {
     private fun load(): StartupSnapshot {
         // 先把上次封面配色读入内存，首帧取色可以直接命中缓存。
         ArtworkPaletteCache.preload()
+        // 旧版远端目录缓存是 remote/ 下的 JSON 文件，启动时一次性导入数据库。
+        RemoteCatalogStore.importLegacyFiles()
         return StartupSnapshot(
             library = LibraryStore.load(),
             syncConfig = WebDavStore.load(),

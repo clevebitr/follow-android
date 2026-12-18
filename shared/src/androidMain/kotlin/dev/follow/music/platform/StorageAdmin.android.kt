@@ -1,7 +1,10 @@
 package dev.follow.music.platform
 
 import coil3.SingletonImageLoader
+import dev.follow.music.data.AudioCache
+import dev.follow.music.data.FollowDatabase
 import dev.follow.music.data.LocalFiles
+import dev.follow.music.data.RemoteCatalogStore
 import java.io.File
 
 /**
@@ -20,9 +23,9 @@ actual object StorageAdmin {
 
     actual fun usage(): List<StorageUsage> = listOf(
         StorageUsage(
-            label = "歌词缓存",
-            bytes = directorySize(File(root, StoragePaths.LYRICS_DIR)),
-            detail = "每首曲目一份解析结果",
+            label = "音频缓存",
+            bytes = AudioCache.totalBytes(),
+            detail = "已下载的曲目音频，离线可播",
         ),
         StorageUsage(
             label = "封面缓存",
@@ -36,17 +39,29 @@ actual object StorageAdmin {
         ),
         StorageUsage(
             label = "曲库数据",
-            bytes = File(root, StoragePaths.LIBRARY_FILE).takeIf { it.isFile }?.length() ?: 0L,
-            detail = "曲目、歌单与播放进度",
+            bytes = listOf("follow.db", "follow.db-wal", "follow.db-shm")
+                .map { File(root, it) }
+                .filter { it.isFile }
+                .sumOf { it.length() },
+            detail = "曲目、歌单、缓存与设置都在数据库里",
+        ),
+        StorageUsage(
+            label = "旧版缓存文件",
+            bytes = legacyCacheBytes(),
+            detail = "升级后残留的 JSON 缓存",
         ),
     )
 
     actual fun clearMediaCaches(): Long {
-        val before = directorySize(File(root, StoragePaths.LYRICS_DIR)) + imageCacheSize() + remoteCatalogSize()
+        val before = AudioCache.totalBytes() + imageCacheSize() + legacyCacheBytes()
+        AudioCache.clear()
+        SingletonImageLoader.get(AppContextHolder.context).diskCache?.clear()
+        RemoteCatalogStore.clear()
+        FollowDatabase.exec("DELETE FROM lyrics")
+        FollowDatabase.exec("DELETE FROM audio_source")
         File(root, StoragePaths.LYRICS_DIR).deleteRecursively()
         File(root, StoragePaths.REMOTE_DIR).deleteRecursively()
-        SingletonImageLoader.get(AppContextHolder.context).diskCache?.clear()
-        val after = directorySize(File(root, StoragePaths.LYRICS_DIR)) + imageCacheSize() + remoteCatalogSize()
+        val after = AudioCache.totalBytes() + imageCacheSize() + legacyCacheBytes()
         return (before - after).coerceAtLeast(0L)
     }
 
@@ -64,8 +79,9 @@ actual object StorageAdmin {
         runCatching { SingletonImageLoader.get(AppContextHolder.context).diskCache?.size ?: 0L }
             .getOrDefault(0L)
 
-    /** 歌手、专辑与歌曲目录的缓存，随媒体缓存一并清除，不在占用列表中单独显示。 */
-    private fun remoteCatalogSize(): Long = directorySize(File(root, StoragePaths.REMOTE_DIR))
+    /** 升级前留下的歌词与远端目录 JSON 文件，导入后会被删除，残留部分可一次清掉。 */
+    private fun legacyCacheBytes(): Long =
+        directorySize(File(root, StoragePaths.LYRICS_DIR)) + directorySize(File(root, StoragePaths.REMOTE_DIR))
 
     private fun directorySize(directory: File): Long {
         if (!directory.exists()) return 0L

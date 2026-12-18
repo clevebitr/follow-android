@@ -4,6 +4,8 @@ import dev.follow.music.core.AppLog
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
 import dev.follow.music.core.resumePointMs
+import dev.follow.music.data.AudioCache
+import dev.follow.music.data.AudioSourceStore
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.player.Playback
 import kotlinx.coroutines.launch
@@ -71,6 +73,20 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
         return
     }
 
+    // 音频文件已缓存时直接播本地文件，离线也能重放
+    val cachedFileUri = AudioCache.cachedUri(track.id)
+    if (cachedFileUri != null) {
+        playResolved(track, cachedFileUri, startPositionMs)
+        return
+    }
+    // 直链仍在有效期内时无需重新解析
+    val cachedUrl = AudioSourceStore.loadUrl(track.id)
+    if (cachedUrl != null) {
+        AudioCache.ensureCached(track.id, cachedUrl)
+        playResolved(track, cachedUrl, startPositionMs)
+        return
+    }
+
     importState = ImportState.Loading
     // 歌词获取与音轨解析互不依赖，提前开始以便播放页展开时已有歌词可排版；
     // 解析成功后再次调用会在仍失败时带上站内字幕地址重试。
@@ -85,6 +101,8 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
                 )
                 resolved[track.id] = playable
                 subtitleUrls[track.id] = result.subtitleUrl
+                AudioSourceStore.save(track.id, playable.audioUrl)
+                AudioCache.ensureCached(track.id, playable.audioUrl)
 
                 if (track.id != playback.value.trackId) pendingTrackId = track.id
                 Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
@@ -98,4 +116,13 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
                 importState = ImportState.Failure(error.message ?: "音轨解析失败")
             }
     }
+}
+
+/** 用已得到的音频地址开始播放，并接上歌词与下一首预处理。 */
+private fun FollowAppState.playResolved(track: Track, audioUrl: String, startPositionMs: Long) {
+    val playable = resolved[track.id]?.takeIf { it.audioUrl == audioUrl } ?: PlayableTrack(track, audioUrl)
+    resolved[track.id] = playable
+    Playback.controller.playQueue(listOf(playable), 0, startPositionMs)
+    loadLyrics(track, subtitleUrls[track.id])
+    prepareNext(track.id)
 }

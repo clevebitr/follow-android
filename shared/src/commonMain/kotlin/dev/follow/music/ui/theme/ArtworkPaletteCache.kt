@@ -2,6 +2,7 @@ package dev.follow.music.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import dev.follow.music.data.FollowDatabase
 import dev.follow.music.data.LocalFiles
 import dev.follow.music.net.FollowJson
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +31,7 @@ private data class CachedArtworkPalette(
  */
 object ArtworkPaletteCache {
 
-    private const val FILE = "artwork-palette.json"
+    private const val LEGACY_FILE = "artwork-palette.json"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
@@ -43,9 +44,7 @@ object ArtworkPaletteCache {
     @Synchronized
     fun preload() {
         if (loaded) return
-        cached = runCatching {
-            LocalFiles.read(FILE)?.let { FollowJson.decodeFromString(CachedArtworkPalette.serializer(), it) }
-        }.getOrNull()
+        cached = runCatching { readLatest() }.getOrNull()
         loaded = true
     }
 
@@ -75,8 +74,36 @@ object ArtworkPaletteCache {
         cached = record
         scope.launch {
             runCatching {
-                LocalFiles.writeAtomic(FILE, FollowJson.encodeToString(CachedArtworkPalette.serializer(), record))
+                FollowDatabase.exec(
+                    "INSERT OR REPLACE INTO artwork_palette (url, payload, saved_at) VALUES (?, ?, ?)",
+                    listOf(
+                        record.url,
+                        FollowJson.encodeToString(CachedArtworkPalette.serializer(), record),
+                        FollowDatabase.nowMs().toString(),
+                    ),
+                )
             }
         }
+    }
+
+    /** 取最近一次写入的配色；旧版整份缓存是一个 JSON 文件，首次读取时导入后删除。 */
+    private fun readLatest(): CachedArtworkPalette? {
+        val row = FollowDatabase.query("SELECT payload FROM artwork_palette ORDER BY saved_at DESC LIMIT 1")
+            .firstOrNull()
+        if (row != null) {
+            return runCatching {
+                FollowJson.decodeFromString(CachedArtworkPalette.serializer(), row.string("payload"))
+            }.getOrNull()
+        }
+        val legacy = LocalFiles.read(LEGACY_FILE) ?: return null
+        LocalFiles.remove(LEGACY_FILE)
+        val record = runCatching {
+            FollowJson.decodeFromString(CachedArtworkPalette.serializer(), legacy)
+        }.getOrNull() ?: return null
+        store(record.url, ArtworkPalette(
+            seed = Color(record.seedArgb),
+            swatches = record.swatchesArgb.map { Color(it) },
+        ))
+        return record
     }
 }

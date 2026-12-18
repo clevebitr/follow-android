@@ -37,13 +37,21 @@ data class WebDavConfig(
         }
 }
 
-private const val WEBDAV_FILE = "webdav.json"
+private const val WEBDAV_KEY = "settings.webdav"
+
+/** 旧版保存设置的文件名，首次读取时导入数据库后删除。 */
+private const val WEBDAV_LEGACY_FILE = "webdav.json"
 
 object WebDavStore {
     fun load(): WebDavConfig =
-        readJsonFile(WEBDAV_FILE, WebDavConfig.serializer(), WebDavConfig())
+        readDbJson(
+            WEBDAV_KEY,
+            WebDavConfig.serializer(),
+            WebDavConfig(),
+            legacyFile = WEBDAV_LEGACY_FILE,
+        )
 
     fun save(config: WebDavConfig) {
-        writeJsonFile(WEBDAV_FILE, WebDavConfig.serializer(), config)
+        writeDbJson(WEBDAV_KEY, WebDavConfig.serializer(), config)
     }
 }

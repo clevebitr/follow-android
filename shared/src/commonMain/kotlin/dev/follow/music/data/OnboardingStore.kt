@@ -8,14 +8,22 @@ data class OnboardingState(
     val completed: Boolean = false,
 )
 
-private const val ONBOARDING_FILE = "onboarding.json"
+private const val ONBOARDING_KEY = "settings.onboarding"
+
+/** 旧版保存设置的文件名，首次读取时导入数据库后删除。 */
+private const val ONBOARDING_LEGACY_FILE = "onboarding.json"
 
 object OnboardingStore {
 
     fun load(): OnboardingState =
-        readJsonFile(ONBOARDING_FILE, OnboardingState.serializer(), OnboardingState())
+        readDbJson(
+            ONBOARDING_KEY,
+            OnboardingState.serializer(),
+            OnboardingState(),
+            legacyFile = ONBOARDING_LEGACY_FILE,
+        )
 
     fun save(state: OnboardingState) {
-        writeJsonFile(ONBOARDING_FILE, OnboardingState.serializer(), state)
+        writeDbJson(ONBOARDING_KEY, OnboardingState.serializer(), state)
     }
 }

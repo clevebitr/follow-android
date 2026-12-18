@@ -2,6 +2,7 @@ package dev.follow.music.net
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
@@ -58,6 +59,20 @@ val FollowHttp: HttpClient by lazy {
 
         install(ContentNegotiation) {
             json(FollowJson)
+        }
+
+        // 同一域名的请求排队限速，避免密集访问触发风控
+        // agents see: .agents/memories/codes/net-FollowRateLimit.md#节流规则与参数
+        install(FollowRateLimitPlugin)
+
+        // 被服务端限流或临时故障时退避重试，重试前先等一段时间再回到节流队列
+        install(HttpRequestRetry) {
+            retryOnServerErrors(maxRetries = 2)
+            retryIf(maxRetries = 2) { _, response ->
+                val code = response.status.value
+                code == 429 || code == 503
+            }
+            exponentialDelay()
         }
 
         install(HttpTimeout) {

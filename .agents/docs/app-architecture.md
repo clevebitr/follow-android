@@ -27,7 +27,7 @@ shared/src/commonMain/kotlin/dev/follow/music/
   core/                         曲目、歌词、链接识别的纯数据与纯函数
   net/                          Ktor 客户端、哔哩哔哩解析
   lyrics/                       LRC/yrc 解析、歌词源、匹配与缓存
-  data/                         曲库持久化、平台文件读写接口
+  data/                         曲库与缓存持久化（SQLite）、平台文件读写接口
   player/                       播放状态模型与控制器接口
   ui/theme                      M3E 令牌：类型、圆角、弹簧、动态配色、窗口断点
   ui/components                 封面、时长格式化等通用件
@@ -174,7 +174,7 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 ### 播放队列
 
-- 队列分三种模式并保存在 `queue.json`：常规只播来源队列，播完按循环设置停止或从头回绕；
+- 队列分三种模式并保存在数据库的 `kv` 表：常规只播来源队列，播完按循环设置停止或从头回绕；
   智能推荐在来源播完后按当前曲目与收听口味持续追加批次；无限模式在待播不足时
   按最少播放、最久未播与口味权重轮换整个曲库。
 - 队列是「来源顺序 + 本次播放的调整」：`playContext` 保存 id 顺序，
@@ -239,7 +239,7 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   统计墙与曲库网格的列数跟着档位走，不写死。
 - 配色：三套来源可选——封面取色（Material Color Utilities 的 TonalSpot 现算）、
   系统取色（Android 12 起的 `dynamicDarkColorScheme`）、五组预制调色板；
-  低版本没有系统取色时自动回落到封面取色，设置存 `appearance.json`。
+  低版本没有系统取色时自动回落到封面取色，设置存数据库的 `kv` 表。
 - 背景：`FollowBackdrop` 统一出图。静态档是「模糊封面 + 厚遮罩」；
   流体档是「三团缓慢漂移的柔光 + 薄遮罩」，颜色来自封面调色板的三个色相，
   与配色的来源设置无关（选系统取色或预制方案时背景仍跟着封面）。
@@ -248,7 +248,8 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 ### 关键约定
 
-- 磁盘上只有元数据、歌词与偏移，不出现任何播放地址。
+- 磁盘上主要是元数据、歌词与偏移；解析出的音频直链只做 20 分钟的短期缓存，
+  音频文件本体做容量受限的缓存（详见 `data-FollowDatabase.md`）。
 - 网络请求失败一律转成面向用户的中文提示，不向上抛原始异常。
 - 共享层不引用 Android 类；需要平台能力时用 expect/actual。
 
@@ -456,3 +457,23 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 详情页顶栏只留返回与更多（编辑信息、删除歌单）；返回箭头显式指定 `onSurface`，
   因为详情页不在 `Surface` 之内，不指定就会落到默认的纯黑，深色主题下看不清。
 - 编辑歌单对话框在既有歌单上多出一个简介输入框，新建时仍只填名称。
+
+## 附录：2026-12 增补（存储与网络）
+
+### 持久化改用 SQLite
+
+- 曲库、歌单、播放记录、艺人统计、设置、远端目录缓存、歌词缓存、响度、配色缓存全部存进
+  `filesDir/follow/follow.db`，底层用系统自带的 SQLite（`FollowDb` 的 expect/actual 三方法接口），
+  不引入 ORM 与构建插件；旧版 JSON 文件在首次读取时导入后删除。
+- 曲库按表分行存储，写回时只改变化过的行，不再每次重写整库。
+  表结构与迁移约定见 `.agents/memories/codes/data-FollowDatabase.md`。
+
+### 网络限流与缓存
+
+- `FollowHttp` 装了按域名的节流插件（最小间隔 + 并发上限）与退避重试（5xx、429、503 重试两次），
+  所有接口调用自动受限流约束，参数见 `.agents/memories/codes/net-FollowRateLimit.md`。
+- 网易云搜索统一走 `NeteaseSearch`：主用 `/api/cloudsearch/pc`，失败回退 `/api/search/get`，
+  请求串行且相邻间隔不小于 400ms，失败原因写日志并通过提示条告知用户。
+  网页端搜索接口 `/api/search/get/web` 风控后长期返回 405，不要再使用。
+- 音频数据两级缓存：直链解析结果存 SQLite（20 分钟）；音频本体在后台下载到
+  `audio-cache/`，512MB 上限、按最久未使用淘汰，已缓存曲目可离线播放。

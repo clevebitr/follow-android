@@ -13,17 +13,21 @@ data class QueueSettings(
     val mode: QueueMode = QueueMode.Normal,
 )
 
-private const val QUEUE_FILE = "queue.json"
+private const val QUEUE_KEY = "settings.queue"
+
+/** 旧版保存设置的文件名，首次读取时导入数据库后删除。 */
+private const val QUEUE_LEGACY_FILE = "queue.json"
 
 object QueueStore {
 
-    fun load(): QueueSettings = readJsonFile(
-        QUEUE_FILE,
+    fun load(): QueueSettings = readDbJson(
+        QUEUE_KEY,
         QueueSettings.serializer(),
         QueueSettings(),
+        legacyFile = QUEUE_LEGACY_FILE,
     )
 
     fun save(settings: QueueSettings) {
-        writeJsonFile(QUEUE_FILE, QueueSettings.serializer(), settings)
+        writeDbJson(QUEUE_KEY, QueueSettings.serializer(), settings)
     }
 }

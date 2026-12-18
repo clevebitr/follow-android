@@ -7,6 +7,8 @@ import dev.follow.music.core.findPlaceholderToClaim
 import dev.follow.music.core.localTrackId
 import dev.follow.music.core.replacePlaylistTrackId
 import dev.follow.music.core.withParsedArtists
+import dev.follow.music.data.AudioCache
+import dev.follow.music.data.AudioSourceStore
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.platform.pickLocalAudioFiles
 import dev.follow.music.platform.readLocalAudioMetadata
@@ -67,6 +69,8 @@ fun FollowAppState.submitInput(raw: String) {
                     }
                 }
                 resolved[id] = playable.copy(track = finalTrack)
+                AudioSourceStore.save(id, playable.audioUrl)
+                AudioCache.ensureCached(id, playable.audioUrl)
                 if (existing == null) persistLibrary()
                 AppLog.info("import", "解析成功：${finalTrack.title}")
 
