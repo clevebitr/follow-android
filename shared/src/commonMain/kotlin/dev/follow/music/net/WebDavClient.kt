@@ -30,6 +30,7 @@ class WebDavClient(private val config: WebDavConfig) {
     // 重定向由本类手动处理，引擎不跟随；否则 PUT 与 PROPFIND 可能被改成 GET。
     private val http = HttpClient(httpEngine(followRedirects = false)) {
         expectSuccess = false
+        install(NetworkLogPlugin)
         install(HttpTimeout) {
             requestTimeoutMillis = SYNC_TIMEOUT_MS
             connectTimeoutMillis = CONNECT_TIMEOUT_MS

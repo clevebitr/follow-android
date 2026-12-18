@@ -27,9 +27,11 @@ internal val FollowJson = Json {
     explicitNulls = false
 }
 
+// 移动端 UA 会被哔哩哔哩音轨 CDN 拒绝
+// agents see: .agents/memories/codes/net-BilibiliApi.md#音轨CDN拒绝移动端UA
 const val FOLLOW_USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
-        "Chrome/124.0 Mobile Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/131.0.0.0 Safari/537.36"
 
 /** 网易云接口要求的来源页地址。 */
 const val NETEASE_REFERER = "https://music.163.com/"
@@ -60,6 +62,10 @@ val FollowHttp: HttpClient by lazy {
         install(ContentNegotiation) {
             json(FollowJson)
         }
+
+        // 所有请求在传输层记录摘要与失败，覆盖业务接口、下载、播放与图片
+        // agents see: .agents/memories/codes/net-NetworkLog.md#统一出口与脱敏
+        install(NetworkLogPlugin)
 
         // 同一域名的请求排队限速，避免密集访问触发风控
         // agents see: .agents/memories/codes/net-FollowRateLimit.md#节流规则与参数

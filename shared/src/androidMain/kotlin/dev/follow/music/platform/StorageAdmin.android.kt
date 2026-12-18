@@ -3,7 +3,8 @@ package dev.follow.music.platform
 import coil3.SingletonImageLoader
 import dev.follow.music.data.AudioCache
 import dev.follow.music.data.FollowDatabase
-import dev.follow.music.data.LocalFiles
+import dev.follow.music.core.AppLog
+import dev.follow.music.net.flushNetworkLogs
 import dev.follow.music.data.RemoteCatalogStore
 import java.io.File
 
@@ -72,7 +73,8 @@ actual object StorageAdmin {
     }
 
     actual fun clearLogs() {
-        LocalFiles.remove(StoragePaths.LOG_FILE)
+        flushNetworkLogs()
+        AppLog.clear()
     }
 
     private fun imageCacheSize(): Long =

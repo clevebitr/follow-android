@@ -48,6 +48,7 @@ private fun resolve(current: String, location: String): String =
 
 private val RedirectClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
+        .addInterceptor(NetworkLogInterceptor())
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(6, TimeUnit.SECONDS)

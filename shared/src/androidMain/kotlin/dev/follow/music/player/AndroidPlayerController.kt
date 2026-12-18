@@ -10,6 +10,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
 import dev.follow.music.platform.AppContextHolder
@@ -64,6 +65,12 @@ private class AndroidPlayerController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            val detail = listOfNotNull(
+                error.errorCodeName,
+                error.message,
+                error.cause?.message,
+            ).distinct().filter { it.isNotBlank() }.joinToString(" / ")
+            AppLog.error("player", "播放器错误：$detail")
             mutableState.value = mutableState.value.copy(error = error.message ?: "播放失败")
         }
 

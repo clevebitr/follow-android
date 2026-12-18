@@ -34,6 +34,7 @@ import dev.follow.music.data.AudioProcessingRuntime
 import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.LoudnessStore
 import dev.follow.music.net.FOLLOW_USER_AGENT
+import dev.follow.music.net.NetworkLogInterceptor
 import dev.follow.music.platform.AppContextHolder
 import dev.follow.music.platform.NotificationIds
 import kotlinx.coroutines.CoroutineScope
@@ -176,6 +177,7 @@ class FollowPlaybackService : MediaSessionService() {
         setMediaNotificationProvider(buildMediaNotificationProvider())
 
         val httpClient = OkHttpClient.Builder()
+            .addInterceptor(NetworkLogInterceptor())
             .followRedirects(true)
             .build()
         this.httpClient = httpClient

@@ -43,11 +43,15 @@ object AppLog {
         write("E", tag, "$message\n${throwable.stackTraceToString().take(MAX_STACK_CHARS)}")
     }
 
-    fun read(): String = LocalFiles.read(FILE).orEmpty()
+    fun read(): String = synchronizedLog {
+        runCatching { LocalFiles.read(FILE) }.getOrNull().orEmpty()
+    }
 
     fun clear() {
-        approxBytes = -1L
-        LocalFiles.remove(FILE)
+        synchronizedLog {
+            approxBytes = -1L
+            runCatching { LocalFiles.remove(FILE) }
+        }
     }
 
     fun path(): String = FILE
@@ -63,12 +67,17 @@ object AppLog {
         }
 
         val line = "$stamp $level/$tag: ${message.replace('\n', ' ')}\n"
-        if (approxBytes < 0L) approxBytes = LocalFiles.byteSize(FILE)
-        // 累计长度判断超限，避免逐行读取日志
-        // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
-        LocalFiles.append(FILE, line)
-        approxBytes += line.encodeToByteArray().size
-        if (approxBytes > MAX_BYTES) trimIfNeeded()
+        // 日志失败不影响业务流程，例如宿主单测没有可用的应用上下文。
+        synchronizedLog {
+            runCatching {
+                if (approxBytes < 0L) approxBytes = LocalFiles.byteSize(FILE)
+                // 累计长度判断超限，避免逐行读取日志
+                // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
+                LocalFiles.append(FILE, line)
+                approxBytes += line.encodeToByteArray().size
+                if (approxBytes > MAX_BYTES) trimIfNeeded()
+            }
+        }
     }
 
     private fun trimIfNeeded() {
