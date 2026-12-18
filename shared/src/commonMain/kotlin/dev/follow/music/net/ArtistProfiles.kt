@@ -1,5 +1,6 @@
 package dev.follow.music.net
 
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.secureImageUrl
 import io.ktor.client.request.get
@@ -7,6 +8,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
  * 网易云的歌手资料。
@@ -16,9 +18,6 @@ import kotlinx.serialization.Serializable
  * 因此详情失败不算整体失败。
  */
 object ArtistProfiles {
-
-    @Serializable
-    private data class SearchRoot(val result: SearchResult? = null)
 
     @Serializable
     private data class SearchResult(val artists: List<SearchArtist> = emptyList())
@@ -153,17 +152,13 @@ object ArtistProfiles {
     }
 
     private suspend fun search(artistName: String): List<SearchArtist> {
-        val body = FollowHttp.get("https://music.163.com/api/search/get/web") {
-            header("Referer", NETEASE_REFERER)
-            parameter("csrf_token", "")
-            parameter("s", artistName)
-            parameter("type", 100)
-            parameter("limit", 5)
-            parameter("offset", 0)
-        }.bodyAsText()
+        val result = NeteaseSearch.search(artistName, NeteaseSearch.TYPE_ARTIST, limit = 5)
 
-        return runCatching { FollowJson.decodeFromString<SearchRoot>(body) }
-            .getOrNull()?.result?.artists.orEmpty()
+        return runCatching { FollowJson.decodeFromJsonElement<SearchResult>(result) }
+            .getOrElse { error ->
+                AppLog.warn("artist", "歌手搜索结果解析失败：$artistName / ${error.message}")
+                null
+            }?.artists.orEmpty()
     }
 
     private suspend fun detail(artistId: Long): InfoArtist? {

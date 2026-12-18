@@ -185,6 +185,7 @@ private suspend fun FollowAppState.runArtistDetailLoad(page: DetailPage.Artist, 
             val message = fetched.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                 ?: "没有找到这位歌手的资料"
             AppLog.warn("artist", "艺术家详情拉取失败：$name / $message")
+            notify(message)
             artistDetail = artistDetail.copy(
                 artistId = id,
                 profileLoading = false,
@@ -320,6 +321,8 @@ private suspend fun FollowAppState.runAlbumDetailLoad(page: DetailPage.Album, fo
             if (resolved == null) {
                 val message = resolvedResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                     ?: "没有找到这张专辑"
+                AppLog.warn("album", "专辑解析失败：${page.artist} / ${page.name} / $message")
+                notify(message)
                 albumDetail = albumDetail.copy(loading = false, refreshing = false, failure = message)
                 return
             }
@@ -365,6 +368,7 @@ private suspend fun FollowAppState.runAlbumDetailLoad(page: DetailPage.Album, fo
             if (!isCurrentDetail(page, token)) return
             val message = error.message?.takeIf { it.isNotBlank() } ?: "专辑详情拉取失败"
             AppLog.warn("album", "专辑详情拉取失败：$albumId / $message")
+            notify(message)
             albumDetail = albumDetail.copy(
                 albumId = albumId,
                 loading = false,

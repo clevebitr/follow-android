@@ -14,7 +14,6 @@ import dev.follow.music.core.sharedPlaylistFileOf
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.platform.pickSharedPlaylistFile
 import dev.follow.music.platform.shareSharedPlaylistFile
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -256,6 +255,7 @@ fun FollowAppState.resolvePlaylistMetadata(playlistId: String) {
     playlistMetadataJob = scope.launch {
         var matched = 0
         var enriched = 0
+        val pacer = BatchPacer(baseMs = METADATA_BATCH_INTERVAL_MS)
 
         try {
             for (placeholder in placeholders) {
@@ -275,7 +275,9 @@ fun FollowAppState.resolvePlaylistMetadata(playlistId: String) {
                 }
 
                 val term = "${placeholder.artists.firstOrNull().orEmpty()} ${placeholder.title}".trim()
-                val candidates = runCatching { lyricsRepository.search(term) }.getOrDefault(emptyList())
+                val outcome = runCatching { lyricsRepository.search(term) }
+                pacer.record(success = outcome.isSuccess, reason = outcome.exceptionOrNull()?.message)
+                val candidates = outcome.getOrDefault(emptyList())
                 val best = pickMetadataCandidate(candidates, placeholder)
                 if (best != null) {
                     val cover = runCatching { lyricsRepository.coverFor(best) }.getOrNull()
@@ -291,7 +293,13 @@ fun FollowAppState.resolvePlaylistMetadata(playlistId: String) {
                     )
                     enriched++
                 }
-                delay(BATCH_INTERVAL_MS)
+                if (pacer.shouldAbort) {
+                    val reason = pacer.failureReason ?: "连续失败"
+                    AppLog.warn("playlist", "获取歌单元数据中止：$reason")
+                    notify("获取元数据已中止：$reason")
+                    break
+                }
+                pacer.pause()
             }
 
             library = library.copy(

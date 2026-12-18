@@ -1,6 +1,7 @@
 package dev.follow.music.net
 
 import dev.follow.music.core.AlbumDetail
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.RemoteSong
@@ -11,6 +12,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.decodeFromJsonElement
 
 // 解析歌手目录需同时识别新旧字段
 // agents see: .agents/memories/codes/net-NeteaseCatalog.md#接口字段与专辑解析
@@ -94,9 +96,6 @@ object NeteaseCatalog {
     )
 
     @Serializable
-    private data class AlbumSearchRoot(val result: AlbumSearchResult? = null)
-
-    @Serializable
     private data class AlbumSearchResult(val albums: List<AlbumItem> = emptyList())
 
     /** 分页结果：当前页条目以及是否还有下一页。 */
@@ -173,22 +172,19 @@ object NeteaseCatalog {
      *
      * 本地曲目只保存了专辑名；优先选专辑名规范化后相等的候选，其次要求艺人名匹配。
      * 没有命中时返回 null，避免打开同名的翻唱专辑。
+     * 搜索接口不可用时抛出 [NeteaseSearchException]，由调用方提示用户。
      */
     suspend fun resolveAlbumId(artistName: String, albumName: String): Long? {
         val query = "$artistName $albumName".trim()
         if (albumName.isBlank()) return null
 
-        val body = FollowHttp.get("https://music.163.com/api/search/get/web") {
-            header("Referer", NETEASE_REFERER)
-            parameter("csrf_token", "")
-            parameter("s", query)
-            parameter("type", 10)
-            parameter("limit", 6)
-            parameter("offset", 0)
-        }.bodyAsText()
-
-        val albums = runCatching { FollowJson.decodeFromString<AlbumSearchRoot>(body) }
-            .getOrNull()?.result?.albums.orEmpty()
+        val result = NeteaseSearch.search(query, NeteaseSearch.TYPE_ALBUM, limit = 6)
+        val parsed = runCatching { FollowJson.decodeFromJsonElement<AlbumSearchResult>(result) }
+            .getOrElse { error ->
+                AppLog.warn("album", "专辑搜索结果解析失败：$query / ${error.message}")
+                null
+            }
+        val albums = parsed?.albums.orEmpty()
         return pickAlbumId(albums.map { item ->
             Triple(item.id, item.name, item.artists.map { it.name })
         }, artistName, albumName)

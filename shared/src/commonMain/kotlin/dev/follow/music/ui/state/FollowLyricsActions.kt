@@ -90,13 +90,22 @@ fun FollowAppState.runSearch(term: String) {
     search = search.copy(loading = true, message = null)
 
     scope.launch {
-        val results = runCatching { lyricsRepository.search(term, markWordSync = true) }
-            .getOrDefault(emptyList())
+        val outcome = runCatching { lyricsRepository.search(term, markWordSync = true) }
         if (token != searchRequestToken) return@launch
+        outcome
+            .onFailure { error ->
+                AppLog.warn("lyrics", "歌词搜索失败：$term / ${error.message}")
+            }
+        val results = outcome.getOrDefault(emptyList())
+        val failure = outcome.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
         search = search.copy(
             loading = false,
             results = results,
-            message = if (results.isEmpty()) "没有搜到结果，换一组关键词试试" else null,
+            message = when {
+                failure != null -> failure
+                results.isEmpty() -> "没有搜到结果，换一组关键词试试"
+                else -> null
+            },
         )
     }
 }

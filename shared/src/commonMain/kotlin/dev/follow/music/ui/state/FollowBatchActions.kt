@@ -4,9 +4,10 @@ import dev.follow.music.core.AppLog
 import dev.follow.music.core.Track
 import dev.follow.music.core.normalizeMatchText
 import dev.follow.music.core.withParsedArtists
+import dev.follow.music.data.AudioCache
+import dev.follow.music.data.AudioSourceStore
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.net.BilibiliApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 /** 逐首重新解析音轨；串行执行并留出间隔，避免被接口限流。 */
@@ -35,7 +36,8 @@ fun FollowAppState.dismissBatch() {
 /**
  * 批量任务的统一入口：串行处理队列，逐首更新进度，结束后给出汇总。
  *
- * 每首之间间隔 [BATCH_INTERVAL_MS]，避免短时间密集请求被接口限流。
+ * 每首之间的基准间隔按类型区分：元数据匹配每首要搜两个歌词源，
+ * 间隔比音轨解析长；连续失败时由 [BatchPacer] 放慢并最终中止，不继续消耗接口配额。
  */
 private fun FollowAppState.startBatch(kind: BatchKind, queue: List<Track>) {
     if (batch.running) return
@@ -51,13 +53,19 @@ private fun FollowAppState.startBatch(kind: BatchKind, queue: List<Track>) {
     batchJob = scope.launch {
         var succeeded = 0
         var failed = 0
+        val pacer = BatchPacer(
+            baseMs = if (kind == BatchKind.Metadata) METADATA_BATCH_INTERVAL_MS else BATCH_INTERVAL_MS,
+        )
 
         try {
             for (track in queue) {
                 ensureActive()
                 batch = batch.copy(currentTitle = track.title)
 
-                val ok = runCatching { processOne(kind, track) }.getOrDefault(false)
+                val outcome = runCatching { processOne(kind, track) }
+                val ok = outcome.getOrDefault(false)
+                val error = outcome.exceptionOrNull()
+                pacer.record(success = error == null, reason = error?.message)
                 if (ok) succeeded++ else failed++
 
                 batch = batch.copy(
@@ -66,7 +74,14 @@ private fun FollowAppState.startBatch(kind: BatchKind, queue: List<Track>) {
                     failed = failed,
                     currentTitle = track.title,
                 )
-                delay(BATCH_INTERVAL_MS)
+                if (pacer.shouldAbort) {
+                    val reason = pacer.failureReason ?: "连续失败"
+                    AppLog.warn("batch", "批量${kind.label}中止：$reason")
+                    batch = batch.copy(running = false, message = "已中止：$reason")
+                    notify("${kind.label}已中止：$reason")
+                    return@launch
+                }
+                pacer.pause()
             }
 
             batch = batch.copy(
@@ -93,6 +108,8 @@ private suspend fun FollowAppState.processOne(kind: BatchKind, track: Track): Bo
             val playable = result.playable.copy(track = mergeMetadata(result.playable.track, track))
             resolved[track.id] = playable
             subtitleUrls[track.id] = result.subtitleUrl
+            AudioSourceStore.save(track.id, playable.audioUrl)
+            AudioCache.ensureCached(track.id, playable.audioUrl)
             prepared.remove(track.id)
             replaceTrack(playable.track, persist = false)
             true
