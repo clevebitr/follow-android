@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -33,6 +34,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
@@ -95,6 +99,7 @@ fun SettingsScreen(
     // 存储统计在切到设置页时由 `App` 统一刷新，这里不再重复触发。
 
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var logVisible by remember { mutableStateOf(false) }
     var copiedPath by remember { mutableStateOf<String?>(null) }
@@ -208,7 +213,7 @@ fun SettingsScreen(
                     )
                     ListSectionItem(
                         title = "查看日志",
-                        detail = "最近一次运行到最后的关键节点",
+                        detail = "搜索、筛选、复制、分享或导出运行日志",
                         icon = Icons.Rounded.Description,
                         divider = true,
                         onClick = { logVisible = true },
@@ -219,8 +224,13 @@ fun SettingsScreen(
                         icon = Icons.Rounded.SaveAlt,
                         divider = true,
                         onClick = {
-                            exportedPath = exportLogToDownloads("follow-log.txt", state.readLog())
-                            exportFailed = exportedPath == null
+                            scope.launch {
+                                val path = withContext(Dispatchers.Default) {
+                                    exportLogToDownloads("follow-log.txt", state.readLog())
+                                }
+                                exportedPath = path
+                                exportFailed = path == null
+                            }
                         },
                     )
                     ListSectionItem(
@@ -273,31 +283,9 @@ fun SettingsScreen(
     }
 
     if (logVisible) {
-        AlertDialog(
-            onDismissRequest = { logVisible = false },
-            title = { Text("运行日志") },
-            text = {
-                val content = state.readLog()
-                Text(
-                    text = content.ifBlank { "暂无日志" },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { logVisible = false }) { Text("关闭") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        // 支持复制日志，便于反馈问题时提供内容。
-                        clipboard.setText(AnnotatedString(state.readLog().ifBlank { "暂无日志" }))
-                    },
-                ) { Text("复制") }
-            },
+        LogViewerSheet(
+            state = state,
+            onDismiss = { logVisible = false },
         )
     }
 

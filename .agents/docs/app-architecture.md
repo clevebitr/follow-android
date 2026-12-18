@@ -304,6 +304,9 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 - `StorageAdmin` 负责统计与清理：歌词缓存、封面缓存、日志、曲库文件，并给出绝对路径。
 - `AppLog` 记录导入、解析、取词、播放的关键节点与失败，超过 256KB 自动截断。
+- 设置页的「查看日志」打开底部面板：行号虚拟列表、自动换行开关、警告/错误按级别着色、
+  默认收起的级别/标签筛选、搜索高亮与上下跳转、实时跟随末尾、长按多选后复制/分享/导出选中、
+  单行/全部/筛选复制、导出下载与确认清空；实现约束见 `.agents/memories/codes/ui-LogViewer.md`。
 - 设置页可查看日志、清空日志、清空续播位置、清空曲库与歌单。
 
 ### 构建与发布
@@ -472,6 +475,11 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 - `FollowHttp` 装了按域名的节流插件（最小间隔 + 并发上限）与退避重试（5xx、429、503 重试两次），
   所有接口调用自动受限流约束，参数见 `.agents/memories/codes/net-FollowRateLimit.md`。
+- 全部网络请求在传输层写入 `AppLog`（标签 `net`）：业务接口、歌词/元数据、WebDAV、短链跳转、
+  音频播放/缓存与封面图片共用同一套摘要日志，目标地址去掉查询串与凭据，失败时附异常说明。
+  实现与约束见 `.agents/memories/codes/net-NetworkLog.md`。
+- 哔哩哔哩音轨 CDN 会拒绝移动端 Chrome UA（返回 403），全链路统一使用桌面 Chrome UA；
+  原因与验证见 `.agents/memories/codes/net-BilibiliApi.md#音轨CDN拒绝移动端UA`。
 - 网易云搜索统一走 `NeteaseSearch`：主用 `/api/cloudsearch/pc`，失败回退 `/api/search/get`，
   请求串行且相邻间隔不小于 400ms，失败原因写日志并通过提示条告知用户。
   网页端搜索接口 `/api/search/get/web` 风控后长期返回 405，不要再使用。

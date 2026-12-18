@@ -9,3 +9,6 @@ package dev.follow.music.platform
  * 返回导出后的文件路径；失败（例如旧系统缺少存储权限）时返回 null。
  */
 expect fun exportLogToDownloads(fileName: String, content: String): String?
+
+/** 唤起系统分享面板发送纯文本；没有可用目标或启动失败时返回 false。 */
+expect fun sharePlainText(text: String, chooserTitle: String): Boolean

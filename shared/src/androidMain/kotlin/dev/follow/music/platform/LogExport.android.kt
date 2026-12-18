@@ -1,6 +1,7 @@
 package dev.follow.music.platform
 
 import android.content.ContentValues
+import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -50,4 +51,19 @@ actual fun exportLogToDownloads(fileName: String, content: String): String? {
         file.writeText(content)
         file.absolutePath
     }.getOrNull()
+}
+
+actual fun sharePlainText(text: String, chooserTitle: String): Boolean {
+    val context = AppContextHolder.context
+    return runCatching {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(send, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        true
+    }.getOrDefault(false)
 }
