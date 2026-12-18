@@ -42,3 +42,14 @@
   不再画底部细线；填充由 `drawBehind` 画在内容背后，随外层 `Surface` 的圆角裁切。
 - 进度订阅收在 `PlaybackFill` 这个小组件里，`enabled` 跟随 `LocalTabContentVisible`；
   订阅放在 `TrackRow` 里会让每次进度刷新重组整行。
+
+# 被播放页遮挡时的快照冻结
+
+- 起播瞬间 `beginListening` 会整体替换 `library`（新 `tracks`、`artistStats`、`history`），
+  进度落盘每十秒也会替换一次；被播放页盖住的曲库页若继续订阅这些快照，会在展开动画与
+  滑动切换歌词页的帧上整页重组。
+- `TracksPage` 与 `HomeHeader` 读 `LocalTabContentVisible`：可见时才读取 `state.library`
+  与 `state.stats` 并写入 `remember` 数组缓存，隐藏期间沿用上一次可见快照，
+  可见性翻转时重新读取最新值。统计墙使用同一模式（`StatsWall`）。
+- 冻结的是读取入口，不改变写入：播放次数、收听时长与统计仍照常落盘；
+  回到分区时列表与头部会自动拿到最新快照。

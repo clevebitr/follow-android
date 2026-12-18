@@ -88,7 +88,15 @@
   正在写旧快照，`tryLock` 失败后把空库请求排到队尾覆盖，不能让旧快照在清空之后落盘。
 - 取词请求带 `lyricRequestToken`：切曲、手动选词与清空曲库后，旧协程的缓存/网络结果
   不得回写 `lyrics` 与 `lyricState`。
-
+- 启动快照由 `StartupPreload` 在进程入口（`FollowApplication.onCreate` 调 `AppState.preload()`）
+  就在后台读取；`FollowAppState` 构造时若已读完就同步回填，首帧直接拿到曲库与设置，
+  避免首帧后才回填导致第二次整页重组。未读完时仍走异步回填。
+- 版本日志与 `packageManager.getPackageInfo` 移到后台线程；`FollowPlaybackService.onCreate`
+  的音频设置、律动开关与响度记录读取移到 `ioScope`，不再占用服务创建时的主线程。
+- 封面配色缓存（`ArtworkPaletteCache`）随启动预读一并载入，冷启动与点开主卡曲目时
+  直接命中缓存，后台取色结果一致时不写状态；首页无播放曲目时主题封面取主卡曲目。
+- 被播放页遮挡时曲库页冻结 `library` 与统计快照，起播写入不再触发离屏重组；
+  详见 `ui-HomeHeader.md` 的「被播放页遮挡时的快照冻结」。
 
 # 播放页返回时的最近分区
 

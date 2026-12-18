@@ -1,5 +1,6 @@
 package dev.follow.music.ui.state
 
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,15 +14,9 @@ import dev.follow.music.core.listeningStats
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.MusicRhythm
-import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioProcessingRuntime
-import dev.follow.music.data.AudioSettingsStore
-import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
-import dev.follow.music.data.OnboardingStore
-import dev.follow.music.data.WebDavConfig
-import dev.follow.music.data.WebDavStore
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.FollowHttp
 import dev.follow.music.player.Playback
@@ -56,6 +51,9 @@ private data class LibraryPersistRequest(val revision: Long, val snapshot: Libra
 object AppState {
     private var instance: FollowAppState? = null
 
+    /** 在界面创建前开始读取启动数据，让首帧组合直接拿到曲库与设置。 */
+    fun preload() = StartupPreload.start()
+
     fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
 }
 
@@ -67,6 +65,7 @@ object AppState {
  * 负责链接导入、播放调度、歌词获取、曲目信息维护、歌单与缓存管理。
  * 音频直链只保留在内存中，重启后按需重新解析；磁盘只保存元数据、歌词与进度。
  */
+@Stable
 class FollowAppState(
     internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
@@ -306,20 +305,13 @@ class FollowAppState(
         scope.launch(Dispatchers.Default) {
             runCatching { FollowHttp }
         }
-        // 曲库与设置在后台读取，主线程只更新结果
+        // 曲库与设置在后台读取；进程入口已提前开始时，这里可以直接应用已读完的结果
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
-        scope.launch {
-            val boot = withContext(Dispatchers.Default) {
-                StartupSnapshot(
-                    library = LibraryStore.load(),
-                    syncConfig = WebDavStore.load(),
-                    appearance = AppearanceStore.load(),
-                    audioSettings = AudioSettingsStore.load(),
-                    onboardingCompleted = OnboardingStore.load().completed,
-                    floatingLyrics = FloatingLyricsStore.load(),
-                )
-            }
-            applyStartupSnapshot(boot)
+        val preloaded = StartupPreload.completedNow()
+        if (preloaded != null) {
+            applyStartupSnapshot(preloaded)
+        } else {
+            scope.launch { applyStartupSnapshot(StartupPreload.await()) }
         }
         // 单个协程按顺序处理曲库快照：合并后的最后一份一定会在本次写入后保存到文件。
         scope.launch(Dispatchers.Default) {
@@ -332,16 +324,6 @@ class FollowAppState(
             }
         }
     }
-
-    /** 后台读取磁盘的结果，一次性从后台送回主线程。 */
-    private data class StartupSnapshot(
-        val library: LibraryState,
-        val syncConfig: WebDavConfig,
-        val appearance: AppearanceSettings,
-        val audioSettings: AudioProcessingSettings,
-        val onboardingCompleted: Boolean,
-        val floatingLyrics: FloatingLyricsSettings,
-    )
 
     private fun applyStartupSnapshot(snapshot: StartupSnapshot) {
         library = snapshot.library
@@ -372,7 +354,9 @@ class FollowAppState(
                 .map { PlayingUi(it.trackId, it.isPlaying) }
                 .distinctUntilChanged()
                 .collect { snapshot ->
-                    if (screenState !is Screen.Player) playingUiState.value = snapshot
+                    if (screenState !is Screen.Player) {
+                        playingUiState.value = snapshot
+                    }
                 }
         }
         scope.launch {

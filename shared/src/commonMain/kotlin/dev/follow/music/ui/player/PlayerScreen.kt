@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +69,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -80,8 +81,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFontFamilyResolver
-import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,8 +93,6 @@ import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricLayout
 import dev.follow.music.ui.lyrics.LyricStyle
-import dev.follow.music.ui.lyrics.measureLyricLayoutOffMain
-import dev.follow.music.ui.lyrics.rememberLyricFontFamily
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.state.Screen
@@ -103,10 +100,9 @@ import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.LocalWindowSize
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import dev.follow.music.ui.state.loadLyrics
 import dev.follow.music.ui.state.openLyricOffsetPanel
 import dev.follow.music.ui.state.openLyricSearch
@@ -199,15 +195,24 @@ fun PlayerScreen(
     progressEnabled: () -> Boolean = { true },
     /** 展开过渡结束后才允许提前组合歌词页，避免一次性开销落在展开动画的帧上。 */
     lyricsPrewarmSettled: () -> Boolean = { false },
+    /** 歌词页预组合与测量完成时通知外层，隐藏准备阶段据此决定何时开始展开。 */
+    onLyricsPrewarmChanged: (Boolean) -> Unit = {},
+    lyricStyle: LyricStyle,
+    premeasuredLyricLayout: State<LyricLayout?>,
     onDismissDragStart: () -> Unit = {},
     onDismissDragChange: (Float) -> Unit = {},
     onDismissDragEnd: (Float) -> Unit = {},
     onDismissDragCancel: () -> Unit = {},
 ) {
-    val playback by state.playback.collectAsState()
+    // 播放快照按字段分开收集，并只在真正使用的地方读取：
+    // 点歌后的缓冲、时长与播放事件不会重组整张播放页。
+    // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放快照的字段级订阅
+    val playbackTrackId = remember(state) {
+        state.playback.map { it.trackId }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.trackId)
     // 曲目展示快照按需重算：播放次数、收听时长等统计写入文件时不会触发整页重组。
-    val trackView by remember(state, playback.trackId) {
-        derivedStateOf { playerTrackViewOf(state.displayedTrack(state.playback.value.trackId)) }
+    val trackView by remember(state) {
+        derivedStateOf { playerTrackViewOf(state.displayedTrack(playbackTrackId.value)) }
     }
     val trackInfo = remember(
         trackView.id,
@@ -272,61 +277,46 @@ fun PlayerScreen(
     }
 
     val window = LocalWindowSize.current
-    val durationMs = playback.durationMs
+    // 时长与封面只交给需要它们的子层读取，不在播放页根组合订阅。
+    val playbackDuration = remember(state) {
+        state.playback.map { it.durationMs }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.durationMs)
+    val playbackCover = remember(state) {
+        state.playback.map { it.coverUrl }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.coverUrl)
     val lyricOffset = trackView.lyricOffsetMs
     val latestDismissStart = rememberUpdatedState(onDismissDragStart)
     val latestDismissChange = rememberUpdatedState(onDismissDragChange)
     val latestDismissEnd = rememberUpdatedState(onDismissDragEnd)
     val latestDismissCancel = rememberUpdatedState(onDismissDragCancel)
     val density = LocalDensity.current
-    // 歌词排版与内置字体的首次解包提前放到后台，进入歌词页时只取现成结果，
-    // 主线程不再测量整份歌词。宽度换算与歌词页的可用内容宽度一致。
     // 首屏歌词的预热与预组合
     // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
-    val lyricFontFamily = rememberLyricFontFamily()
-    val lyricStyle = remember(lyricFontFamily) {
-        LyricStyle.Default.copy(fontFamily = lyricFontFamily)
-    }
-    val lyricLines = state.lyrics?.lines.orEmpty()
-    val lyricViewportWidthPx = remember(window, density) {
-        val contentWidth = minOf(window.width - 48.dp, window.playerMaxWidth).coerceAtLeast(0.dp)
-        with(density) { contentWidth.roundToPx() }.coerceAtLeast(1)
-    }
-    val fontFamilyResolver = LocalFontFamilyResolver.current
-    val localeList = LocalLocaleList.current
-    val layoutDirection = LocalLayoutDirection.current
-    val premeasuredLyricLayout = remember { mutableStateOf<LyricLayout?>(null) }
-    LaunchedEffect(
-        lyricLines,
-        lyricViewportWidthPx,
-        lyricStyle,
-        density,
-        fontFamilyResolver,
-        localeList,
-        layoutDirection,
-    ) {
-        premeasuredLyricLayout.value = null
-        if (lyricLines.isEmpty()) return@LaunchedEffect
-        val measured = withContext(Dispatchers.Default) {
-            measureLyricLayoutOffMain(
-                fontFamilyResolver = fontFamilyResolver,
-                localeList = localeList,
-                lines = lyricLines,
-                widthPx = lyricViewportWidthPx,
-                density = density,
-                layoutDirection = layoutDirection,
-                style = lyricStyle,
-            )
-        }
-        premeasuredLyricLayout.value = measured
-    }
-    // 排版在后台完成后，等展开过渡结束再把歌词页预先组合出来，
+    // 排版在后台完成后，等展开过渡结束或隐藏准备阶段再把歌词页预先组合出来，
     // 首次进入歌词页时只剩翻页位移，不临时组合整页歌词行。
     LaunchedEffect(pagerState) {
         snapshotFlow { premeasuredLyricLayout.value != null && lyricsPrewarmSettled() }
             .distinctUntilChanged()
             .collect { ready ->
-                if (ready) visitedPages[PlayerPage.Lyrics.ordinal].value = true
+                if (ready) {
+                    visitedPages[PlayerPage.Lyrics.ordinal].value = true
+                }
+            }
+    }
+    // 访问标记只让分页在下一帧组合歌词内容，再等两帧确认测量完成后再上报，
+    // 外层据此在隐藏准备阶段结束前完成歌词页的首次组合与测量。
+    val latestPrewarmCallback = rememberUpdatedState(onLyricsPrewarmChanged)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { visitedPages[PlayerPage.Lyrics.ordinal].value }
+            .distinctUntilChanged()
+            .collect { visited ->
+                if (!visited) {
+                    latestPrewarmCallback.value(false)
+                    return@collect
+                }
+                withFrameNanos { }
+                withFrameNanos { }
+                latestPrewarmCallback.value(true)
             }
     }
     val topDismissZonePx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
@@ -346,8 +336,9 @@ fun PlayerScreen(
             if (anchor != lyricsAnchorState.floatValue) lyricsAnchorState.floatValue = anchor
         }
     }
-    val lyricsPositionProvider: () -> Long = remember(durationMs, lyricOffset) {
+    val lyricsPositionProvider: () -> Long = remember(lyricOffset, playbackDuration) {
         {
+            val durationMs = playbackDuration.value
             if (scrubbingState.value) {
                 (durationMs * scrubFractionState.value).toLong() - lyricOffset
             } else {
@@ -440,7 +431,7 @@ fun PlayerScreen(
             // 背景单独成层，过渡时只有背景透明度随容器进度变化，不影响上层文字与歌词。
             FollowBackdrop(
                 style = state.appearance.backdrop,
-                coverUrl = trackView.coverUrl ?: playback.coverUrl,
+                coverUrl = trackView.coverUrl ?: playbackCover.value,
                 paused = pauseRhythm,
                 modifier = Modifier
                     .fillMaxSize()
@@ -588,23 +579,25 @@ fun PlayerScreen(
                                                     }
                                                 },
                                         ) {
-                                            AppleMusicLyrics(
-                                                lines = lyrics?.lines.orEmpty(),
-                                                position = lyricsPositionProvider,
-                                                isPlaying = playback.isPlaying && !scrubbingState.value,
-                                                paused = !playback.isPlaying,
-                                                onActiveAnchorChanged = lyricsAnchorSink,
-                                                instantEntry = instantLyricsEntry,
-                                                onSeek = lyricsSeekHandler,
-                                                style = lyricStyle,
-                                                litColor = playerForeground(),
-                                                baseColor = playerForeground(),
-                                                // 曲目与偏移共同决定时间轴规则，任一变化都需要重新锚定插值时钟。
-                                                positionKey = lyricsPositionKey,
-                                                activeProvider = activeProvider,
-                                                premeasuredLayout = premeasuredLayoutProvider,
-                                                emptyContent = lyricsEmptyContent,
-                                            )
+                                            LyricsPlaybackHost(state, scrubbingState) { playing, pausedNow ->
+                                                AppleMusicLyrics(
+                                                    lines = lyrics?.lines.orEmpty(),
+                                                    position = lyricsPositionProvider,
+                                                    isPlaying = playing,
+                                                    paused = pausedNow,
+                                                    onActiveAnchorChanged = lyricsAnchorSink,
+                                                    instantEntry = instantLyricsEntry,
+                                                    onSeek = lyricsSeekHandler,
+                                                    style = lyricStyle,
+                                                    litColor = playerForeground(),
+                                                    baseColor = playerForeground(),
+                                                    // 曲目与偏移共同决定时间轴规则，任一变化都需要重新锚定插值时钟。
+                                                    positionKey = lyricsPositionKey,
+                                                    activeProvider = activeProvider,
+                                                    premeasuredLayout = premeasuredLayoutProvider,
+                                                    emptyContent = lyricsEmptyContent,
+                                                )
+                                            }
                                         }
                                     }
 
@@ -620,19 +613,11 @@ fun PlayerScreen(
                     }
                     }
 
-                playback.error?.let { message ->
-                    PlaybackErrorBanner(
-                        message = message,
-                        onRetry = trackView.id?.let { trackId ->
-                            {
-                                state.trackById(trackId)?.let { current ->
-                                    state.play(current, restart = true)
-                                }
-                            }
-                        },
-                        modifier = Modifier.widthIn(max = window.playerMaxWidth),
-                    )
-                }
+                PlaybackErrorBannerHost(
+                    state = state,
+                    trackId = trackView.id,
+                    modifier = Modifier.widthIn(max = window.playerMaxWidth),
+                )
 
                 Box(
                     modifier = Modifier
@@ -653,35 +638,100 @@ fun PlayerScreen(
                             panelHeightPx = size.height.toFloat()
                         },
                 ) {
-                    Controls(
-                        modifier = Modifier.fillMaxWidth(),
+                    PlayerControlsHost(
+                        state = state,
                         trackInfo = trackInfo,
-                        isPlaying = playback.isPlaying,
-                        isBuffering = playback.isBuffering,
-                        durationMs = durationMs,
-                        shuffle = playback.shuffle,
-                        repeatMode = playback.repeatMode,
                         scrubbingState = scrubbingState,
                         scrubFractionState = scrubFractionState,
-                        onScrub = { fraction ->
-                            scrubbingState.value = true
-                            scrubFractionState.value = fraction
-                        },
-                        onScrubFinished = {
-                            scrubbingState.value = false
-                            Playback.controller.seekTo((durationMs * scrubFractionState.value).toLong())
-                        },
                         onOpenQueue = { state.openQueuePanel(QueuePanel.Sheet) },
                         rhythmEnabled = {
                             state.appearance.panelRhythmEnabled && !pauseRhythm()
                         },
                         rhythmIntensity = state.appearance.panelRhythmStrength,
                         progressEnabled = progressEnabled,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         }
     }
+}
+
+/** 只把播放/暂停变化传给歌词页的宿主，避免播放状态变化重组整张播放页。 */
+@Composable
+private fun LyricsPlaybackHost(
+    state: FollowAppState,
+    scrubbingState: MutableState<Boolean>,
+    content: @Composable (isPlaying: Boolean, paused: Boolean) -> Unit,
+) {
+    val playing by remember(state) {
+        state.playback.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.isPlaying)
+    content(playing && !scrubbingState.value, !playing)
+}
+
+/** 播放失败提示：只订阅错误字段，不随其他播放状态变化重组。 */
+@Composable
+private fun PlaybackErrorBannerHost(
+    state: FollowAppState,
+    trackId: String?,
+    modifier: Modifier = Modifier,
+) {
+    val error by remember(state) {
+        state.playback.map { it.error }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.error)
+    error?.let { message ->
+        PlaybackErrorBanner(
+            message = message,
+            onRetry = trackId?.let { id ->
+                {
+                    state.trackById(id)?.let { current ->
+                        state.play(current, restart = true)
+                    }
+                }
+            },
+            modifier = modifier,
+        )
+    }
+}
+
+/** 控制面板的播放订阅隔离在子层，播放状态变化只重组控制条本身。 */
+@Composable
+private fun PlayerControlsHost(
+    state: FollowAppState,
+    trackInfo: PlayerTrackInfo,
+    scrubbingState: MutableState<Boolean>,
+    scrubFractionState: MutableState<Float>,
+    onOpenQueue: () -> Unit,
+    rhythmEnabled: () -> Boolean,
+    rhythmIntensity: Float,
+    progressEnabled: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val playback by state.playback.collectAsState()
+    Controls(
+        modifier = modifier,
+        trackInfo = trackInfo,
+        isPlaying = playback.isPlaying,
+        isBuffering = playback.isBuffering,
+        durationMs = playback.durationMs,
+        shuffle = playback.shuffle,
+        repeatMode = playback.repeatMode,
+        scrubbingState = scrubbingState,
+        scrubFractionState = scrubFractionState,
+        onScrub = { fraction ->
+            scrubbingState.value = true
+            scrubFractionState.value = fraction
+        },
+        onScrubFinished = {
+            scrubbingState.value = false
+            Playback.controller.seekTo((playback.durationMs * scrubFractionState.value).toLong())
+        },
+        onOpenQueue = onOpenQueue,
+        rhythmEnabled = rhythmEnabled,
+        rhythmIntensity = rhythmIntensity,
+        progressEnabled = progressEnabled,
+    )
 }
 
 /** 播放失败的提示条，直接显示错误原文。 */

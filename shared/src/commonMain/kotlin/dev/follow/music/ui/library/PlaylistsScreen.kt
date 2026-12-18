@@ -143,7 +143,7 @@ fun PlaylistsPage(
             start = 20.dp,
             end = 20.dp,
             top = 16.dp,
-            bottom = LocalBottomBarsInset.current + 24.dp,
+            bottom = LocalBottomBarsInset.current.value + 24.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -510,7 +510,7 @@ fun PlaylistDetailScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = 4.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
+                bottom = LocalBottomBarsInset.current.value + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

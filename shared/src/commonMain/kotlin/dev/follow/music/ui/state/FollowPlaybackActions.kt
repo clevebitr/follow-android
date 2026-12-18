@@ -69,6 +69,9 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
     }
 
     importState = ImportState.Loading
+    // 歌词获取与音轨解析互不依赖，提前开始以便播放页展开时已有歌词可排版；
+    // 解析成功后再次调用会在仍失败时带上站内字幕地址重试。
+    loadLyrics(track, subtitleUrls[track.id])
     scope.launch {
         runCatching { BilibiliApi.resolve(track.pageUrl) }
             .onSuccess { result ->

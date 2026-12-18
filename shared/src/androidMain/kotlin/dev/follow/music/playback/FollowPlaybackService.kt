@@ -157,11 +157,16 @@ class FollowPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         AppContextHolder.init(this)
-        AudioProcessingRuntime.initialize { AudioSettingsStore.load() }
-        // 界面尚未创建时也要读取律动背景开关，关闭时避免无谓的分析计算。
-        MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
-        // 逐曲响度记录可能较大，放到后台读取；未读完时按未缓存曲目在播放中测量。
+        // 音频设置、律动开关与逐曲响度记录都在后台读取，避免服务创建时占主线程；
+        // 未读完前音频处理器按默认设置工作，响度按未缓存曲目在播放中测量。
         ioScope.launch {
+            runCatching {
+                AudioProcessingRuntime.initialize { AudioSettingsStore.load() }
+            }
+            // 界面尚未创建时也要读取律动背景开关，关闭时避免无谓的分析计算。
+            runCatching {
+                MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
+            }
             val loaded = runCatching { LoudnessStore.load() }.getOrDefault(emptyMap())
             loudnessRecords.putAll(loaded)
         }

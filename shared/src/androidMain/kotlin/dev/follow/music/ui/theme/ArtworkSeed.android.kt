@@ -39,17 +39,25 @@ private const val NearColorDistance = 60
 actual fun rememberArtworkPalette(url: String?, fallbackSeed: Color): ArtworkPalette {
     // 不随 url 重置状态：换曲时先保留上一首的颜色，等新封面取色完成后再更新，
     // 避免中间短暂显示主题色。
-    var palette by remember { mutableStateOf(ArtworkPalette(fallbackSeed, emptyList())) }
-
-    LaunchedEffect(url, fallbackSeed) {
-        palette = if (url.isNullOrBlank()) {
-            ArtworkPalette(fallbackSeed, emptyList())
-        } else {
-            extractArtworkPalette(url, fallbackSeed)
-        }
+    var palette by remember {
+        mutableStateOf(ArtworkPaletteCache.find(url) ?: ArtworkPalette(fallbackSeed, emptyList()))
     }
 
-    return palette
+    LaunchedEffect(url, fallbackSeed) {
+        if (url.isNullOrBlank()) {
+            palette = ArtworkPalette(fallbackSeed, emptyList())
+            return@LaunchedEffect
+        }
+        val extracted = extractArtworkPalette(url, fallbackSeed)
+        ArtworkPaletteCache.store(url, extracted)
+        if (palette != extracted) palette = extracted
+    }
+
+    val current = palette
+    if (!url.isNullOrBlank()) {
+        ArtworkPaletteCache.find(url)?.let { return it }
+    }
+    return current
 }
 
 // 取色需用软件位图，硬件位图无法读取像素

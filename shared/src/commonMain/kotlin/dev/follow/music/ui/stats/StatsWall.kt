@@ -126,7 +126,7 @@ fun StatsWall(
                 start = 20.dp,
                 end = 20.dp,
                 top = 16.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
+                bottom = LocalBottomBarsInset.current.value + 24.dp,
             ),
             verticalItemSpacing = 10.dp,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

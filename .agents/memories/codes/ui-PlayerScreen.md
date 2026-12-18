@@ -182,3 +182,16 @@
   统计页自己订阅 `state.trackById`；播放次数/收听时长落盘不再让播放页整体重组。
 - 打开过渡期间 `progressEnabled` 为假时不要提前挂进度收集，否则冷启动起播的第一个
   进度写入正好落在展开中段。
+
+# 播放快照的字段级订阅
+
+- 播放页根组合不再订阅整份 `PlaybackState`：点歌解析成功后的 `buffering`、`durationMs`、
+  `isPlaying` 等连续变化，会把整张播放页连同封面页、歌词页、控制条一起重组，
+  在展开与滑动切页的帧上造成几十毫秒的卡顿。
+- `trackId`、`durationMs`、`coverUrl` 各自用 `map { }.distinctUntilChanged().collectAsState`
+  收集，并在实际使用处读取：`trackView` 由 `derivedStateOf` 组合，时长只在歌词位置回调里读，
+  封面只在曲目没有封面时读取。
+- `isPlaying`/暂停交给 `LyricsPlaybackHost`，错误交给 `PlaybackErrorBannerHost`，
+  控制面板交给 `PlayerControlsHost`；这些子层各自订阅所需字段，播放状态变化只重组对应子树。
+- 注意把收集到的状态对象只在派生、回调或子组合里读取，不要直接在播放页组合期读 `.value`，
+  否则等值于在根组合订阅该字段。

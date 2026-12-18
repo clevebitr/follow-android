@@ -56,6 +56,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,10 +75,13 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -85,6 +89,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.follow.music.core.continueListeningTrack
+import dev.follow.music.core.playableOnly
 import dev.follow.music.player.Playback
 import dev.follow.music.ui.components.ProgressRevealEasing
 import dev.follow.music.ui.components.ProgressRevealMs
@@ -97,8 +103,11 @@ import dev.follow.music.ui.components.NoticeBar
 import dev.follow.music.ui.components.QueueList
 import dev.follow.music.ui.components.SheetQueueMaxRows
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
+import dev.follow.music.ui.lyrics.LyricLayout
+import dev.follow.music.ui.lyrics.LyricStyle
 import dev.follow.music.ui.lyrics.LyricsMinScale
 import dev.follow.music.ui.lyrics.currentLyricMainLineIndex
+import dev.follow.music.ui.lyrics.measureLyricLayoutOffMain
 import dev.follow.music.ui.lyrics.rememberLyricFontFamily
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
@@ -124,6 +133,7 @@ import dev.follow.music.ui.components.MediaActionSheet
 import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.state.DetailPage
 import dev.follow.music.ui.state.FollowAppState
+import dev.follow.music.ui.state.LyricLoadState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.stats.StatsWall
@@ -217,8 +227,8 @@ fun App(
         ),
     )
 
-    // 底部两条控件的实测高度；迷你播放条收起后，提示条与列表留白按该高度调整。
-    var bottomBarsHeight by remember { mutableStateOf(NavBarOnlyHeight) }
+    // 底部两条控件的实测高度；只由提示条组合订阅，变化时不重组根组合的盒子内容。
+    val bottomBarsInset = remember { mutableStateOf<Dp>(NavBarOnlyHeight) }
 
     // 应用内提示，外观与胶囊控件一致，自动消失且不占用页面布局。
     var notice by remember { mutableStateOf<String?>(null) }
@@ -267,6 +277,47 @@ fun App(
         withFrameNanos { }
         withContext(Dispatchers.Default) {
             runCatching { lyricFontResolver.preload(lyricFontFamily) }
+        }
+    }
+
+    // 歌词排版在根组合就随歌词状态开始后台测量：点歌后与播放页首次组合并行，
+    // 不用等播放页组合完成后再启动测量，从而缩短隐藏准备阶段。
+    val lyricStyle = remember(lyricFontFamily) {
+        LyricStyle.Default.copy(fontFamily = lyricFontFamily)
+    }
+    val lyricDensity = LocalDensity.current
+    val lyricLocaleList = LocalLocaleList.current
+    val lyricLayoutDirection = LocalLayoutDirection.current
+    val lyricViewportWidthPx = remember(window, lyricDensity) {
+        val contentWidth = minOf(window.width - 48.dp, window.playerMaxWidth).coerceAtLeast(0.dp)
+        with(lyricDensity) { contentWidth.roundToPx() }.coerceAtLeast(1)
+    }
+    val premeasuredLyricLayout = remember { mutableStateOf<LyricLayout?>(null) }
+    LaunchedEffect(
+        lyricViewportWidthPx,
+        lyricStyle,
+        lyricDensity,
+        lyricFontResolver,
+        lyricLocaleList,
+        lyricLayoutDirection,
+    ) {
+        // 在副作用中订阅歌词快照：不把歌词状态读进根组合，避免歌词到达触发整页重组。
+        snapshotFlow { state.lyrics }.collectLatest { document ->
+            val lines = document?.lines.orEmpty()
+            premeasuredLyricLayout.value = null
+            if (lines.isEmpty()) return@collectLatest
+            val measured = withContext(Dispatchers.Default) {
+                measureLyricLayoutOffMain(
+                    fontFamilyResolver = lyricFontResolver,
+                    localeList = lyricLocaleList,
+                    lines = lines,
+                    widthPx = lyricViewportWidthPx,
+                    density = lyricDensity,
+                    layoutDirection = lyricLayoutDirection,
+                    style = lyricStyle,
+                )
+            }
+            premeasuredLyricLayout.value = measured
         }
     }
 
@@ -332,6 +383,8 @@ fun App(
     // 首次布局开销不落在动画帧上
     // agents see: .agents/memories/codes/ui-App.md#冷启动先准备播放页再放胶囊入场
     var playerPreparing by remember { mutableStateOf(false) }
+    // 歌词页是否已在隐藏准备阶段完成预组合，只在协程与回调里读写，不在组合期订阅。
+    val lyricsPrewarmed = remember { mutableStateOf(false) }
     // 胶囊入场由单独动画驱动：先隐藏并组合好迷你条，播放页准备好后再滑入，
     // 避免首次组合与测量落在入场动画的帧上。
     var capsulePresent by remember { mutableStateOf(trackDisplay != null) }
@@ -579,6 +632,7 @@ fun App(
         keepPlayer = false
         playerTransitionActive = false
         playerPreparing = false
+        lyricsPrewarmed.value = false
         coverContentProgress.snapTo(1f)
         playerProgress.snapTo(0f)
         dragProgress.floatValue = -1f
@@ -688,12 +742,24 @@ fun App(
         }
     }
 
-    // 等待播放页封面测量并稳定一帧，避免 inset 与字体尚未到位使目标位置偏移。
+    // 等待播放页封面测量并稳定一帧，避免 inset 与字体尚未到位使目标位置偏移；
+    // 从胶囊展开时还要等胶囊矩形上报，否则过渡首帧没有源矩形可画。
+    // 隐藏准备阶段且歌词正在加载时，留出后台排版与歌词页预组合的时间；
+    // 最多等十二帧，需要联网取词时直接开始展开，不阻塞播放页出现。
     suspend fun waitForPlayerCoverBounds() {
+        val requireSource = trackDisplay != null
         var guardFrames = 0
         var lastBounds: Rect? = null
         var stableFrames = 0
-        while ((stableFrames < 1 || playerCoverBounds == null) && guardFrames < 18) {
+        while (guardFrames < 18) {
+            val boundsReady = playerCoverBounds != null && stableFrames >= 1 &&
+                (!requireSource || capsuleBounds != null)
+            val lyricsWanted = playerPreparing && (
+                state.lyrics != null ||
+                    (state.lyricState is LyricLoadState.Loading && guardFrames < 3)
+                )
+            val lyricsSettled = lyricsPrewarmed.value || !lyricsWanted || guardFrames >= 12
+            if (boundsReady && lyricsSettled) break
             withFrameNanos { }
             val current = playerCoverBounds
             if (current != null && current == lastBounds) {
@@ -717,7 +783,7 @@ fun App(
                 val coldStartReveal = trackDisplay != null && capsuleEnter.value < 0.999f
                 if (coldStartReveal) {
                     // 先以 preparing 状态组合并测量播放页：此时覆盖层不绘制，
-                    // 真实胶囊也不入场，等首帧布局稳定后再让胶囊滑入。
+                    // 也不拦截分区手势，等首帧布局稳定后再开始展开。
                     playerPreparing = true
                     keepPlayer = true
                     playerPage = PlayerPage.Cover
@@ -729,9 +795,11 @@ fun App(
                     closingPlayer = false
                     dragProgress.floatValue = -1f
                     playerProgress.snapTo(0f)
+                    // 胶囊直接落到最终位置参与布局，跳过入场动画：
+                    // 展开过渡本身从胶囊矩形出发，不必先等胶囊滑入再等播放页展开。
+                    lyricsPrewarmed.value = false
+                    capsuleEnter.snapTo(1f)
                     waitForPlayerCoverBounds()
-                    // 首帧组合与测量完成后再让胶囊滑入，入场帧只包含位移与淡变。
-                    capsuleEnter.animateTo(1f, tween(durationMillis = CapsuleEnterMs, easing = EmphasizedEasing))
                     withFrameNanos { }
                 }
                 keepPlayer = true
@@ -913,9 +981,20 @@ fun App(
         }
     }
 
+    // 没有播放中的曲目时，主题与背景跟随首页主卡（继续收听或最新添加）的封面，
+    // 冷启动首帧就取到与列表一致的配色，点开这首曲目时不再发生换色重组。
+    val homeCoverUrl by remember(state) {
+        derivedStateOf {
+            val tracks = state.library.tracks
+            val hero = continueListeningTrack(tracks) ?: tracks.playableOnly().maxByOrNull { it.addedAtMs }
+            hero?.coverUrl
+        }
+    }
+    val themeCoverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl ?: homeCoverUrl
+
     AppThemeHost(
         appearance = state.appearance,
-        coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
+        coverUrl = themeCoverUrl,
         settled = {
             // 播放页未打开时 chromeProgress 不会推进到 1，不能用它判断稳定，
             // 否则停在列表换歌时配色一直不更新。
@@ -945,7 +1024,7 @@ fun App(
                 trackId = trackDisplay?.id,
                 capsulePresent = capsulePresent,
                 capsuleEnterProgress = { capsuleEnter.value },
-                onBarsHeightChanged = { height -> bottomBarsHeight = height },
+                onBarsHeightChanged = { height -> bottomBarsInset.value = height },
                 title = trackDisplay?.title ?: displayPlayback.title,
                 artist = trackDisplay?.artist ?: displayPlayback.artist,
                 coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
@@ -973,6 +1052,23 @@ fun App(
                 onOpenDragCancel = onOpenDragCancel,
             ) { screen -> TabContent(state = state, screen = screen) }
 
+            // 播放页隐藏准备期间挡住分区手势，避免快速滑动被曲库分页接收而切走页面。
+            if (state.screen is Screen.Player && (!keepPlayer || playerPreparing)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes
+                                        .forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+            }
+
             // 播放页从胶囊的圆角矩形以弹簧动画展开到全屏，收起时反向缩回胶囊。
             if (keepPlayer) {
                 PreparedPlayerLayer(preparing = { playerPreparing }) {
@@ -992,6 +1088,8 @@ fun App(
                         ) {
                             PlayerScreen(
                                 state = state,
+                                lyricStyle = lyricStyle,
+                                premeasuredLyricLayout = premeasuredLyricLayout,
                                 onCoverBoundsChanged = { bounds ->
                                     if (bounds != playerCoverBounds) playerCoverBounds = bounds
                                 },
@@ -1012,7 +1110,10 @@ fun App(
                                 pauseRhythm = { !ambientReady.value },
                                 progressEnabled = { playerChromeSettledState.value },
                                 lyricsPrewarmSettled = {
-                                    playerChromeSettledState.value && !playerPreparing
+                                    playerPreparing || playerChromeSettledState.value
+                                },
+                                onLyricsPrewarmChanged = { ready ->
+                                    lyricsPrewarmed.value = ready
                                 },
                                 onDismissDragStart = onDismissDragStart,
                                 onDismissDragChange = onDismissDragChange,
@@ -1090,12 +1191,11 @@ fun App(
             }
 
             // 提示条放在底部浮动栏上方，避免遮住迷你播放条与导航。
-            NoticeBar(
+            NoticeBarHost(
                 message = notice,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = snackbarBottomInset(state.screen, bottomBarsHeight) + 12.dp),
+                screen = state.screen,
+                barsInset = bottomBarsInset,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
 
             // 新手引导位于最上层，首次启动自动显示，也可在设置中重新查看。
@@ -1141,9 +1241,17 @@ private fun AppThemeHost(
         appliedUrl = coverUrl
     }
     val palette = rememberArtworkPalette(appliedUrl)
-    FollowTheme(appearance = appearance, artworkSeed = palette.seed) {
+    // 取色在后台完成时可能撞上过渡动画；等界面稳定后再换色，
+    // 避免整套配色重算触发的全局重组打断动画。
+    var appliedPalette by remember { mutableStateOf(palette) }
+    LaunchedEffect(palette) {
+        if (palette == appliedPalette) return@LaunchedEffect
+        snapshotFlow { latestSettled.value() }.first { it }
+        appliedPalette = palette
+    }
+    FollowTheme(appearance = appearance, artworkSeed = appliedPalette.seed) {
         CompositionLocalProvider(
-            LocalArtworkPalette provides palette,
+            LocalArtworkPalette provides appliedPalette,
             LocalWindowSize provides window,
         ) {
             content()
@@ -1235,6 +1343,22 @@ private fun QueueSheet(state: FollowAppState) {
             }
         }
     }
+}
+
+/** 底部提示条宿主：系统栏与底栏高度只在本组合内读取，变化时不重组外层内容。 */
+@Composable
+private fun NoticeBarHost(
+    message: String?,
+    screen: Screen,
+    barsInset: State<Dp>,
+    modifier: Modifier = Modifier,
+) {
+    NoticeBar(
+        message = message,
+        modifier = modifier
+            .padding(horizontal = 24.dp)
+            .padding(bottom = snackbarBottomInset(screen, barsInset.value) + 12.dp),
+    )
 }
 
 /** 提示条需要避开的底部高度：分区页取实测的浮动栏高度，播放页取控制条高度。 */
@@ -1362,12 +1486,19 @@ private fun MainShell(
     val window = LocalWindowSize.current
 
     // 留白按底部两条控件的实测高度设置，迷你播放条收起后不再占用其高度。
-    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 高度放在状态对象里不直接读值，系统栏 inset 与底部栏测量的变化不会重组整个分区壳。
+    // agents see: .agents/memories/codes/ui-App.md#底栏高度与系统栏的订阅隔离
     val density = LocalDensity.current
-    var barsHeight by remember { mutableStateOf(navBarInset + NavBarOnlyHeight) }
+    val barsHeight = remember { mutableStateOf(NavBarOnlyHeight) }
 
     // 实测高度需要回传给根组合，提示条与列表留白使用同一个值。
-    LaunchedEffect(barsHeight) { onBarsHeightChanged(barsHeight) }
+    LaunchedEffect(barsHeight) {
+        snapshotFlow { barsHeight.value }
+            .distinctUntilChanged()
+            .collect { height ->
+                onBarsHeightChanged(height)
+            }
+    }
 
     CompositionLocalProvider(
         LocalBottomBarsInset provides barsHeight,
@@ -1496,7 +1627,7 @@ private fun MainShell(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .onSizeChanged { size -> barsHeight = with(density) { size.height.toDp() } },
+                    .onSizeChanged { size -> barsHeight.value = with(density) { size.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // 曲目必须能在曲库中找到，否则整条收起；用户点歌后 pending 曲目直接作为胶囊展示来源，

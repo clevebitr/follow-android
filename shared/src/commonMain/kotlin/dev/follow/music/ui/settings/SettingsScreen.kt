@@ -120,7 +120,7 @@ fun SettingsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
+                bottom = LocalBottomBarsInset.current.value + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

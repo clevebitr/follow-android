@@ -85,10 +85,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ImageThumbMedium
 import dev.follow.music.core.LibrarySort
 import dev.follow.music.core.Track
+import dev.follow.music.data.LibraryState
 import dev.follow.music.core.filterTracks
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.sortTracks
@@ -318,12 +320,22 @@ private fun TracksPage(
     gridMode: Boolean,
     query: String,
 ) {
+    // 播放页盖住曲库时不订阅曲库快照：起播与进度写入会替换整份 library，
+    // 离屏列表随之重组会占用播放页展开动画的渲染时间。离开播放页后重新读取最新快照。
+    // agents see: .agents/memories/codes/ui-HomeHeader.md#被播放页遮挡时的快照冻结
+    val visible = LocalTabContentVisible.current
+    val cachedLibrary = remember { arrayOfNulls<LibraryState>(1) }
+    val library = if (visible) {
+        state.library.also { cachedLibrary[0] = it }
+    } else {
+        cachedLibrary[0] ?: state.library
+    }
     // 分享导入的占位曲目只在所属歌单中显示，曲目页将其排除。
-    val tracks = remember(state.library.tracks) {
-        state.library.tracks.playableOnly()
+    val tracks = remember(library.tracks) {
+        library.tracks.playableOnly()
     }
     // 过滤与排序合并在一次计算中，搜索条件变化时重新生成列表。
-    val sort = state.librarySort
+    val sort = library.librarySort
     val visibleTracks = remember(tracks, query, sort) {
         sortTracks(filterTracks(tracks, query), sort)
     }
@@ -384,7 +396,6 @@ private fun TracksPage(
                 start = 20.dp,
                 end = 20.dp,
                 top = 16.dp,
-                bottom = LocalBottomBarsInset.current + 24.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(if (gridMode) 10.dp else 6.dp),
@@ -448,8 +459,20 @@ private fun TracksPage(
                     }
                 }
             }
+            // 底栏留白放在钶表末尾的独立项里：底栏高度状态变化时只重组这一项，
+            // 不把整张列表与聚合头部一起重组。
+            item(key = "bottom-clearance", span = { GridItemSpan(maxLineSpan) }) {
+                BottomBarsClearance(extra = 24.dp - if (gridMode) 10.dp else 6.dp)
+            }
         }
     }
+}
+
+/** 钶表末尾的底栏留白：高度在自身组合内读取，不订阅在外层列表里。 */
+@Composable
+private fun BottomBarsClearance(extra: Dp) {
+    val inset = LocalBottomBarsInset.current.value
+    Spacer(Modifier.height((inset + extra).coerceAtLeast(0.dp)))
 }
 
 /** 列表与网格视图的切换按钮。 */

@@ -45,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.DailyListening
 import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
+import dev.follow.music.data.LibraryState
 import dev.follow.music.core.artistKey
 import dev.follow.music.core.continueListeningTrack
 import dev.follow.music.core.formatListenDuration
@@ -57,6 +59,7 @@ import dev.follow.music.core.topListenTrackForArtist
 import dev.follow.music.core.topListenedArtists
 import dev.follow.music.core.playableOnly
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
@@ -67,7 +70,6 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.currentIsDarkTheme
 import dev.follow.music.ui.theme.rememberFluidColors
-import dev.follow.music.ui.state.playlists
 import dev.follow.music.ui.state.openPlaylistEditor
 import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.play
@@ -127,18 +129,34 @@ internal fun HomeHeader(
     onEntranceEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 被播放页遮挡时不订阅曲库与统计快照：起播会替换整份 library 并刷新 stats，
+    // 离屏头部随之重组会占用播放页展开动画的渲染时间。
+    // agents see: .agents/memories/codes/ui-HomeHeader.md#被播放页遮挡时的快照冻结
+    val visible = LocalTabContentVisible.current
+    val cachedLibrary = remember { arrayOfNulls<LibraryState>(1) }
+    val library = if (visible) {
+        state.library.also { cachedLibrary[0] = it }
+    } else {
+        cachedLibrary[0] ?: state.library
+    }
+    val cachedStats = remember { arrayOfNulls<ListeningStats>(1) }
+    val listeningStats = if (visible) {
+        state.stats.also { cachedStats[0] = it }
+    } else {
+        cachedStats[0] ?: ListeningStats()
+    }
     val resumeTrack = remember(tracks) { continueListeningTrack(tracks) }
     // 没有可续播的曲目时主卡不隐藏，改用最新加入的一首作为「开始收听」。
     val heroTrack = remember(resumeTrack, tracks) {
         resumeTrack ?: tracks.playableOnly().maxByOrNull { it.addedAtMs }
     }
     val recentAdded = remember(tracks) { recentlyAddedTracks(tracks) }
-    val playlists = state.playlists()
+    val playlists = library.playlists
     val tracksById = remember(tracks) { tracks.associateBy { it.id } }
     val playlistCovers = remember(playlists, tracksById) {
         playlists.associate { playlist -> playlist.id to playlistCoverOf(playlist, tracksById) }
     }
-    val artists = remember(state.library.artistStats) { topListenedArtists(state.library.artistStats) }
+    val artists = remember(library.artistStats) { topListenedArtists(library.artistStats) }
     val artistCovers = remember(artists, tracks) {
         artists.associate { it.name to topListenTrackForArtist(tracks, it.name)?.coverUrl }
     }
@@ -167,7 +185,7 @@ internal fun HomeHeader(
         }
 
         EntranceSection(reveal = reveal, start = 0.08f, end = 0.65f) {
-            HomeWidgetRow(state = state)
+            HomeWidgetRow(state = state, stats = listeningStats)
         }
 
         if (recentAdded.isNotEmpty()) {
@@ -380,13 +398,17 @@ private fun ResumeProgress(track: Track) {
 
 /** 两颗并排的小组件：今日收听与随机播放。 */
 @Composable
-private fun HomeWidgetRow(state: FollowAppState) {
+private fun HomeWidgetRow(
+    state: FollowAppState,
+    stats: ListeningStats,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         TodayListeningTile(
             state = state,
+            stats = stats,
             modifier = Modifier.weight(1f),
         )
         ShuffleTile(
@@ -400,9 +422,9 @@ private fun HomeWidgetRow(state: FollowAppState) {
 @Composable
 private fun TodayListeningTile(
     state: FollowAppState,
+    stats: ListeningStats,
     modifier: Modifier = Modifier,
 ) {
-    val stats = state.stats
     Surface(
         onClick = { state.navigateTo(Screen.Stats) },
         shape = RoundedCornerShape(FollowRadius.extraLarge),

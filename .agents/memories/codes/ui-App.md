@@ -243,7 +243,12 @@
 - 冷启动点歌时播放页首次组合、测量与布局在 debug 包要一百多毫秒；如果按原顺序先播胶囊入场、
   落定后再创建播放页，这段开销会变成胶囊落位后的整段卡顿，展开动画迟迟不开始。
 - 现在由 `playerPreparing` 把播放页先以不绘制状态（`PlayerExpandTransition` 的 `preparing` 分支）
-  组合并测好，再把真实胶囊送入并展开；总耗时不变，但首次布局不落在任何动画帧上。
+  组合并测好，再把播放页展开；首次布局不落在任何动画帧上。
+- 冷启动没有已有胶囊时不再先播 260ms 的胶囊入场：直接把 `capsuleEnter` 落到 1 后参与布局，
+  展开过渡本身就从胶囊矩形出发，少等一段动画，也让快速滑动更早落在播放页上。
+  准备完成的判定同时要求封面矩形、源矩形（`capsuleBounds`）与歌词页预组合就绪（最长 12 帧）。
+- 准备期间隐藏的播放页不接收触摸，另加一层透明的输入拦截层消费分区手势，
+  避免快速滑动被下方曲库的分页接收而切走页面；拦截层在进入展开后移除。
 - 胶囊入场不再用 `AnimatedVisibility`，改由 `capsuleEnter: Animatable` 驱动：
   `capsulePresent` 在曲目出现时就组合迷你条（入场进度为 0，位于屏幕下方且透明），
   首帧组合与测量和播放页准备同一帧完成，动画阶段只剩位移与淡变。
@@ -266,3 +271,18 @@
 - 迷你条只订阅 `isPlaying`；时长、当前曲目在长按手势与进度绘制里实时读取 `state.playback.value`。
 - 写作注意：`collectAsState()` 是 @Composable，不能放进 `remember { }` 块里；
   先 `val flow = remember(state) { ... }` 再 `flow.collectAsState(initial)`。
+
+# 底栏高度与系统栏的订阅隔离
+
+- 冷启动首帧后 `WindowInsets.navigationBars` 从 0 落到 18.8dp，底部栏实测高度也随之从 82dp
+  变成 100.7dp。若 `MainShell` 在组合期直接读这两个值，两次变化会重组整个分区壳，
+  重新生成分页内容 lambda 并触发曲库页整页重组（debug 实测约 70~110ms 的帧）。
+- 因此底栏高度改存 `MutableState<Dp>`，通过 `LocalBottomBarsInset` 下发状态对象本身；
+  分区壳组合期不读该值，只由列表页各自读取 `.value` 更新留白。
+  上一帧的提示条宿主 `NoticeBarHost` 单独读取高度与系统栏 inset，变化时只重组提示条。
+- 仍要监听高度回传给根组合时，用 `LaunchedEffect(Unit) + snapshotFlow` 收集，
+  不要用 `LaunchedEffect(barsHeight)`（后者要求组合期读值才能更新 key）。
+- 初始高度取 `NavBarOnlyHeight`，不读系统栏 inset：底部栏的真实高度由 `onSizeChanged`
+  在后一帧补齐，列表留白随之更新一次，比整壳重组便宜。
+- 曲目页的底栏留白改由列表末尾的 `BottomBarsClearance` 项读取并给出高度，
+  `LazyVerticalGrid` 的 `contentPadding` 不再直接读底栏高度。
