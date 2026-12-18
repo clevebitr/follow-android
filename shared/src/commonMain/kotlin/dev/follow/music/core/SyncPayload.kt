@@ -223,13 +223,6 @@ private fun mergePlaylists(local: List<Playlist>, remote: List<Playlist>): List<
     return merged.values.sortedBy { it.createdAtMs }
 }
 
-/** 取两个时间戳中较早的非零值；两者都为零时返回零，表示尚无记录。 */
-private fun earlierTimestamp(left: Long, right: Long): Long = when {
-    left <= 0L -> right
-    right <= 0L -> left
-    else -> minOf(left, right)
-}
-
 /**
  * 艺人统计按归一化名字对齐，规则与曲目统计一致：累计量取大、首次取早、最近取晚。
  * 远端独有的艺人直接并入，不要求本机曲库中仍存在该艺人的曲目。

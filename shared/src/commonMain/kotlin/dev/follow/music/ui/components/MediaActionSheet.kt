@@ -6,17 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,7 +20,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 
 /**
@@ -54,27 +49,14 @@ fun MediaActionSheet(
     modifier: Modifier = Modifier,
     badge: String? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     // 面板宽度仍铺满屏幕，内容区限制最大宽度并居中。
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    FollowSheet(
+        onDismiss = onDismiss,
         modifier = modifier,
-        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = FollowSheetTopShape,
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        SheetColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(
                     url = coverUrl,

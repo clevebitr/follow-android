@@ -10,7 +10,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,6 +92,7 @@ import dev.follow.music.core.Track
 import dev.follow.music.core.filterTracks
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.sortTracks
+import dev.follow.music.core.playableOnly
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.FollowTopBarState
@@ -113,6 +113,31 @@ import dev.follow.music.ui.state.LibraryPage
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.openPlaylistPicker
+import dev.follow.music.ui.state.openPlaylistExport
+import dev.follow.music.ui.state.pickSharedPlaylist
+import dev.follow.music.ui.state.openEditTrack
+import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.startBatchResolve
+import dev.follow.music.ui.state.startBatchMetadata
+import dev.follow.music.ui.state.cancelBatch
+import dev.follow.music.ui.state.dismissBatch
+import dev.follow.music.ui.state.openImportSheet
+import dev.follow.music.ui.state.importFromClipboard
+import dev.follow.music.ui.state.chooseLocalAudioFiles
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.resumeFrom
+import dev.follow.music.ui.state.resumePointOf
+import dev.follow.music.ui.state.playAll
+import dev.follow.music.ui.state.moveTrack
+import dev.follow.music.ui.state.removeTrack
+import dev.follow.music.ui.state.selectLibraryPage
+import dev.follow.music.ui.state.libraryGrid
+import dev.follow.music.ui.state.toggleLibraryGrid
+import dev.follow.music.ui.state.librarySort
+import dev.follow.music.ui.state.selectLibrarySort
 
 /**
  * 曲库分区：曲目与歌单两页。
@@ -295,7 +320,7 @@ private fun TracksPage(
 ) {
     // 分享导入的占位曲目只在所属歌单中显示，曲目页将其排除。
     val tracks = remember(state.library.tracks) {
-        state.library.tracks.filterNot { it.pendingSource }
+        state.library.tracks.playableOnly()
     }
     // 过滤与排序合并在一次计算中，搜索条件变化时重新生成列表。
     val sort = state.librarySort

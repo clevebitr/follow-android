@@ -1,7 +1,6 @@
 package dev.follow.music.data
 
 import dev.follow.music.core.AudioProcessingSettings
-import dev.follow.music.net.FollowJson
 
 /**
  * 音频处理设置的持久化。
@@ -12,16 +11,13 @@ private const val AUDIO_SETTINGS_FILE = "audio.json"
 
 object AudioSettingsStore {
 
-    fun load(): AudioProcessingSettings {
-        val text = LocalFiles.read(AUDIO_SETTINGS_FILE) ?: return AudioProcessingSettings()
-        return runCatching { FollowJson.decodeFromString<AudioProcessingSettings>(text) }
-            .getOrDefault(AudioProcessingSettings())
-    }
+    fun load(): AudioProcessingSettings = readJsonFile(
+        AUDIO_SETTINGS_FILE,
+        AudioProcessingSettings.serializer(),
+        AudioProcessingSettings(),
+    )
 
     fun save(settings: AudioProcessingSettings) {
-        LocalFiles.writeAtomic(
-            AUDIO_SETTINGS_FILE,
-            FollowJson.encodeToString(AudioProcessingSettings.serializer(), settings),
-        )
+        writeJsonFile(AUDIO_SETTINGS_FILE, AudioProcessingSettings.serializer(), settings)
     }
 }

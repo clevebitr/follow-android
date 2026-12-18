@@ -1,12 +1,16 @@
 package dev.follow.music.ui.player
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
@@ -22,12 +26,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,8 +44,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.LocalWindowSize
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.state.closeLyricOffsetPanel
+import dev.follow.music.ui.state.adjustLyricOffset
+import dev.follow.music.ui.state.setLyricOffset
+import dev.follow.music.ui.state.resetLyricOffset
 
 // 偏移面板三档粒度，手填值同步回曲目
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#偏移面板的三档粒度
@@ -60,8 +65,6 @@ fun LyricOffsetSheet(state: FollowAppState) {
     if (!panel.visible) return
 
     val track = state.trackById(panel.trackId) ?: return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     var draft by remember(track.id) { mutableStateOf(track.lyricOffsetMs.toString()) }
     var inputError by remember(track.id) { mutableStateOf(false) }
 
@@ -81,22 +84,10 @@ fun LyricOffsetSheet(state: FollowAppState) {
         state.setLyricOffset(track.id, parsed)
     }
 
-    // 面板仍占满宽度，内容限制最大宽度并居中。
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = { state.closeLyricOffsetPanel() },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
+    FollowSheet(onDismiss = { state.closeLyricOffsetPanel() }) {
+        SheetColumn(
+            modifier = Modifier.imePadding(),
+            horizontalPadding = 24.dp,
         ) {
             Text(
                 text = "歌词偏移",

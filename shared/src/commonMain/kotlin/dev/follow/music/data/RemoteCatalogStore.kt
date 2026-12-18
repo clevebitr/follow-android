@@ -4,6 +4,9 @@ import dev.follow.music.core.AlbumDetail
 import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.RemoteSong
+import dev.follow.music.core.SEVEN_DAYS_MS
+import dev.follow.music.core.isWithinTtl
+import dev.follow.music.core.normalizePunctuationText
 import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
@@ -21,7 +24,7 @@ import kotlin.time.Clock
 object RemoteCatalogStore {
 
     /** 目录缓存的有效期；有效期内直接使用缓存，不发起网络请求。 */
-    const val TTL_MS = 7L * 24 * 60 * 60 * 1000
+    const val TTL_MS = SEVEN_DAYS_MS
 
     @Serializable
     data class CachedArtistProfile(val profile: ArtistProfile, val fetchedAtMs: Long)
@@ -51,7 +54,7 @@ object RemoteCatalogStore {
 
     /** 判断给定时间是否仍在有效期内；写入时间晚于当前时间也视为有效，以容忍系统时间调整。 */
     fun isFresh(fetchedAtMs: Long, nowMs: Long = now()): Boolean =
-        fetchedAtMs > 0L && nowMs - fetchedAtMs <= TTL_MS
+        isWithinTtl(fetchedAtMs, nowMs, TTL_MS)
 
     fun loadArtistProfile(artistId: Long): CachedArtistProfile? =
         read(CachedArtistProfile.serializer(), "remote/artists/$artistId.json")
@@ -146,18 +149,13 @@ object RemoteCatalogStore {
         LocalFiles.writeAtomic(name, FollowJson.encodeToString(serializer, value))
     }
 
-    private fun nameKey(name: String): String = normalize(name)
+    private fun nameKey(name: String): String = normalizePunctuationText(name)
 
     private fun albumKey(artistName: String, albumName: String): String {
-        val artist = normalize(artistName)
-        val album = normalize(albumName)
+        val artist = normalizePunctuationText(artistName)
+        val album = normalizePunctuationText(albumName)
         return if (album.isEmpty()) "" else "$artist|$album"
     }
 
-    private fun normalize(text: String): String =
-        text.lowercase().replace(WHITESPACE_AND_PUNCTUATION, "")
-
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 }
-
-private val WHITESPACE_AND_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")

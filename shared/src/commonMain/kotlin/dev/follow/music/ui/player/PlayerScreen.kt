@@ -1,18 +1,8 @@
 package dev.follow.music.ui.player
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -22,11 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,38 +26,24 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,9 +66,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.BlendMode
@@ -105,8 +76,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -115,29 +84,11 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import dev.follow.music.core.ArtistRef
-import dev.follow.music.core.ImageThumbSmall
 import dev.follow.music.core.LyricLine
-import dev.follow.music.core.imageUrlFor
 import dev.follow.music.core.Track
-import dev.follow.music.core.formatClock
-import dev.follow.music.core.formatDate
-import dev.follow.music.core.formatListenDuration
 import dev.follow.music.player.Playback
-import dev.follow.music.player.RepeatMode
-import dev.follow.music.ui.components.ClickableArtistNames
-import dev.follow.music.ui.components.CoverArt
-import dev.follow.music.ui.components.InfoCard
-import dev.follow.music.ui.components.MetricCell
-import dev.follow.music.ui.components.MetricRow
-import dev.follow.music.ui.components.PlaybackSlider
-import dev.follow.music.ui.components.PositionText
-import dev.follow.music.ui.components.formatDuration
-import dev.follow.music.ui.state.ArtistProfileState
 import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
@@ -151,12 +102,19 @@ import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.follow.music.ui.state.loadLyrics
+import dev.follow.music.ui.state.openLyricOffsetPanel
+import dev.follow.music.ui.state.openLyricSearch
+import dev.follow.music.ui.state.openPlaylistPicker
+import dev.follow.music.ui.state.openEditTrack
+import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.openQueuePanel
 
 /**
  * 播放页的前景色。
@@ -165,21 +123,14 @@ import kotlinx.coroutines.withContext
  * `onSurface`，在浅色与深色主题下都适用。
  */
 @Composable
-private fun playerForeground(alpha: Float = 1f): Color =
+internal fun playerForeground(alpha: Float = 1f): Color =
     MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
-
-/** 播放页的三个分页：封面、歌词、统计。枚举顺序即左右滑动顺序。 */
-private enum class PlayerTab(val label: String) {
-    Cover("封面"),
-    Lyrics("歌词"),
-    Stats("统计"),
-}
 
 /** 切歌时用于文字淡入淡出的曲目展示快照，不含收听统计。 */
 // 切歌过渡只跟随曲目展示字段
 // agents see: .agents/memories/codes/ui-PlayerScreen.md#切歌时封面与曲名的过渡
 @Immutable
-private data class PlayerTrackInfo(
+internal data class PlayerTrackInfo(
     val id: String?,
     val title: String,
     val artist: String,
@@ -216,33 +167,7 @@ private fun playerTrackViewOf(track: Track?): PlayerTrackView =
 
 /** 封面切换动画的目标键，只在曲目 id 或封面地址变化时改变。 */
 @Immutable
-private data class PlayerCoverKey(val id: String?, val coverUrl: String?)
-
-private fun playerCoverTransition(): ContentTransform {
-    val enter = fadeIn(
-        animationSpec = tween(durationMillis = 280, delayMillis = 40, easing = FastOutSlowInEasing),
-    ) + scaleIn(
-        initialScale = 0.94f,
-        animationSpec = spring(
-            dampingRatio = FollowMotion.DEFAULT_SPATIAL_DAMPING,
-            stiffness = FollowMotion.DEFAULT_SPATIAL_STIFFNESS,
-        ),
-    )
-    val exit = fadeOut(
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-    )
-    return enter togetherWith exit
-}
-
-private fun playerTextTransition(): ContentTransform {
-    val enter = fadeIn(
-        animationSpec = tween(durationMillis = 240, delayMillis = 60, easing = FastOutSlowInEasing),
-    )
-    val exit = fadeOut(
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-    )
-    return enter togetherWith exit
-}
+internal data class PlayerCoverKey(val id: String?, val coverUrl: String?)
 
 /**
  * 播放页：封面、歌词、统计三页横向分页。
@@ -256,7 +181,7 @@ fun PlayerScreen(
     state: FollowAppState,
     modifier: Modifier = Modifier,
     onCoverBoundsChanged: (Rect) -> Unit = {},
-    onPageChanged: (Int) -> Unit = {},
+    onPageChanged: (PlayerPage) -> Unit = {},
     hideCover: () -> Boolean = { false },
     backdropAlpha: () -> Float = { 1f },
     chromeAlpha: () -> Float = { 1f },
@@ -267,7 +192,7 @@ fun PlayerScreen(
     lyricsScaleProvider: () -> Float = { 1f },
     containerCenterYProvider: () -> Float = { 0f },
     onRequestCollapse: () -> Unit = {},
-    requestedPage: Int? = null,
+    requestedPage: PlayerPage? = null,
     /** 展开与收起过渡期间暂停控制面板的星尘律动，过渡结束后恢复。 */
     pauseRhythm: () -> Boolean = { false },
     /** 过渡期间暂停进度条订阅，避免每次进度刷新触发滑块重组与语义检查。 */
@@ -308,11 +233,11 @@ fun PlayerScreen(
     val scrubFractionState = remember { mutableFloatStateOf(0f) }
     val coverAtTopState = remember { mutableStateOf(true) }
     val pagerState = rememberPagerState(
-        initialPage = PlayerTab.Cover.ordinal,
-        pageCount = { PlayerTab.entries.size },
+        initialPage = PlayerPage.Cover.ordinal,
+        pageCount = { PlayerPage.entries.size },
     )
     val visitedPages = remember {
-        List(PlayerTab.entries.size) { mutableStateOf(it == PlayerTab.Cover.ordinal) }
+        List(PlayerPage.entries.size) { mutableStateOf(it == PlayerPage.Cover.ordinal) }
     }
     val scope = rememberCoroutineScope()
     val latestOnPageChanged = rememberUpdatedState(onPageChanged)
@@ -320,8 +245,8 @@ fun PlayerScreen(
     // 每次进入播放页都回到封面页；复位不依赖旧页面销毁，收起动画期间也能执行。
     LaunchedEffect(pagerState, state) {
         snapshotFlow { state.screen is Screen.Player }.collect { isPlayer ->
-            if (isPlayer && pagerState.currentPage != PlayerTab.Cover.ordinal) {
-                pagerState.scrollToPage(PlayerTab.Cover.ordinal)
+            if (isPlayer && pagerState.currentPage != PlayerPage.Cover.ordinal) {
+                pagerState.scrollToPage(PlayerPage.Cover.ordinal)
             }
         }
     }
@@ -333,11 +258,11 @@ fun PlayerScreen(
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
             if (page in visitedPages.indices) visitedPages[page].value = true
-            latestOnPageChanged.value(page)
+            PlayerPage.entries.getOrNull(page)?.let { latestOnPageChanged.value(it) }
         }
     }
     LaunchedEffect(requestedPage) {
-        val target = requestedPage ?: return@LaunchedEffect
+        val target = requestedPage?.ordinal ?: return@LaunchedEffect
         if (target in visitedPages.indices) visitedPages[target].value = true
         if (pagerState.currentPage != target) {
             // 收起时若从统计页切到歌词页，直接跳转且不播翻页动画，
@@ -401,7 +326,7 @@ fun PlayerScreen(
         snapshotFlow { premeasuredLyricLayout.value != null && lyricsPrewarmSettled() }
             .distinctUntilChanged()
             .collect { ready ->
-                if (ready) visitedPages[PlayerTab.Lyrics.ordinal].value = true
+                if (ready) visitedPages[PlayerPage.Lyrics.ordinal].value = true
             }
     }
     val topDismissZonePx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
@@ -451,9 +376,9 @@ fun PlayerScreen(
     val dismissModifier = Modifier.pointerInput(pagerState, topDismissZonePx) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val currentTab = PlayerTab.entries[pagerState.currentPage]
+            val currentTab = PlayerPage.entries[pagerState.currentPage]
             val allowed = when (currentTab) {
-                PlayerTab.Cover -> coverAtTopState.value || down.position.y <= topDismissZonePx
+                PlayerPage.Cover -> coverAtTopState.value || down.position.y <= topDismissZonePx
                 else -> down.position.y <= topDismissZonePx
             }
             if (!allowed) return@awaitEachGesture
@@ -549,7 +474,7 @@ fun PlayerScreen(
                     Spacer(Modifier.weight(1f))
 
                     TabSwitcher(
-                        currentPage = { PlayerTab.entries[pagerState.currentPage] },
+                        currentPage = { PlayerPage.entries[pagerState.currentPage] },
                         onSelect = { target ->
                             visitedPages[target.ordinal].value = true
                             scope.launch { pagerState.animateScrollToPage(target.ordinal) }
@@ -572,128 +497,128 @@ fun PlayerScreen(
                             pagerHeightPx = coordinates.size.height.toFloat()
                         },
                 ) {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = PlayerTab.entries.lastIndex,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            // 缩放居中只作用于歌词页；封面页的共享封面变形依赖未变换的封面矩形。
-                            val centered = if (pagerState.currentPage == PlayerTab.Lyrics.ordinal) {
-                                lyricsCenterProgress().coerceIn(0f, 1f)
-                            } else {
-                                0f
-                            }
-                            if (centered > 0f && pagerHeightPx > 0f) {
-                                val scaleTarget = lyricsScaleProvider().coerceIn(0f, 1f)
-                                val scaleValue = 1f - (1f - scaleTarget) * centered
-                                // 歌词页顶部与 pager 顶部对齐，当前行中心即本地锚点。
-                                val localAnchorY = lyricsAnchorPx
-                                val pivotFraction = (localAnchorY / pagerHeightPx).coerceIn(0f, 1f)
-                                transformOrigin = TransformOrigin(0.5f, pivotFraction)
-                                scaleX = scaleValue
-                                scaleY = scaleValue
-                                val targetLocalY = containerCenterYProvider() - pagerTopInPlayerPx
-                                translationY = (targetLocalY - localAnchorY) * centered
-                            } else {
-                                transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                scaleX = 1f
-                                scaleY = 1f
-                                translationY = 0f
-                            }
-                        },
-                    verticalAlignment = Alignment.Top,
-                ) { page ->
-                    val tab = PlayerTab.entries[page]
-                    PlayerPageHost(pagerState = pagerState, tab = tab, visitedPages = visitedPages) { activeProvider ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 24.dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                            when (tab) {
-                                PlayerTab.Cover -> CoverPanel(
-                                    state = state,
-                                    trackInfo = trackInfo,
-                                    coverKey = coverKey,
-                                    maxWidth = window.playerMaxWidth,
-                                    hideCover = hideCover,
-                                    detailsAlpha = coverDetailsAlpha,
-                                    onCoverBoundsChanged = onCoverBoundsChanged,
-                                    onCoverAtTopChanged = { atTop ->
-                                        if (atTop != coverAtTopState.value) coverAtTopState.value = atTop
-                                    },
-                                )
-
-                                PlayerTab.Lyrics -> {
-                                    val lyrics = state.lyrics
-                                    Box(
-                                        modifier = Modifier
-                                            .widthIn(max = window.playerMaxWidth)
-                                            .fillMaxSize()
-                                            // 上下边缘做 alpha 渐隐：用离屏合成把内容擦成透明，
-                                            // 不覆盖背景色，避免在亮色封面上出现深色方框。
-                                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                            .drawWithCache {
-                                                val fadeTop = 72.dp.toPx()
-                                                val fadeBottom = 108.dp.toPx()
-                                                val fadeBrush = Brush.verticalGradient(
-                                                    0f to Color.Transparent,
-                                                    (fadeTop / size.height).coerceIn(0f, 0.45f) to Color.Black,
-                                                    (1f - fadeBottom / size.height).coerceIn(0.55f, 1f) to Color.Black,
-                                                    1f to Color.Transparent,
-                                                )
-                                                onDrawWithContent {
-                                                    val centered = lyricsCenterProgress().coerceIn(0f, 1f)
-                                                    if (centered > 0f) {
-                                                        // 退出时把歌词裁剪到当前句附近的窄范围，避免收起后看到相邻句。
-                                                        val halfBand = with(density) { 30.sp.toPx() }
-                                                        val top = (0f * (1f - centered) + (lyricsAnchorPx - halfBand) * centered)
-                                                            .coerceIn(0f, size.height)
-                                                        val bottom = (size.height * (1f - centered) + (lyricsAnchorPx + halfBand) * centered)
-                                                            .coerceIn(0f, size.height)
-                                                        clipRect(top = top, bottom = bottom) {
-                                                            this@onDrawWithContent.drawContent()
-                                                        }
-                                                    } else {
-                                                        drawContent()
-                                                    }
-                                                    drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
-                                                }
-                                            },
-                                    ) {
-                                        AppleMusicLyrics(
-                                            lines = lyrics?.lines.orEmpty(),
-                                            position = lyricsPositionProvider,
-                                            isPlaying = playback.isPlaying && !scrubbingState.value,
-                                            paused = !playback.isPlaying,
-                                            onActiveAnchorChanged = lyricsAnchorSink,
-                                            instantEntry = instantLyricsEntry,
-                                            onSeek = lyricsSeekHandler,
-                                            style = lyricStyle,
-                                            litColor = playerForeground(),
-                                            baseColor = playerForeground(),
-                                            // 曲目与偏移共同决定时间轴规则，任一变化都需要重新锚定插值时钟。
-                                            positionKey = lyricsPositionKey,
-                                            activeProvider = activeProvider,
-                                            premeasuredLayout = premeasuredLayoutProvider,
-                                            emptyContent = lyricsEmptyContent,
-                                        )
-                                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = PlayerPage.entries.lastIndex,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                // 缩放居中只作用于歌词页；封面页的共享封面变形依赖未变换的封面矩形。
+                                val centered = if (pagerState.currentPage == PlayerPage.Lyrics.ordinal) {
+                                    lyricsCenterProgress().coerceIn(0f, 1f)
+                                } else {
+                                    0f
                                 }
+                                if (centered > 0f && pagerHeightPx > 0f) {
+                                    val scaleTarget = lyricsScaleProvider().coerceIn(0f, 1f)
+                                    val scaleValue = 1f - (1f - scaleTarget) * centered
+                                    // 歌词页顶部与 pager 顶部对齐，当前行中心即本地锚点。
+                                    val localAnchorY = lyricsAnchorPx
+                                    val pivotFraction = (localAnchorY / pagerHeightPx).coerceIn(0f, 1f)
+                                    transformOrigin = TransformOrigin(0.5f, pivotFraction)
+                                    scaleX = scaleValue
+                                    scaleY = scaleValue
+                                    val targetLocalY = containerCenterYProvider() - pagerTopInPlayerPx
+                                    translationY = (targetLocalY - localAnchorY) * centered
+                                } else {
+                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationY = 0f
+                                }
+                            },
+                        verticalAlignment = Alignment.Top,
+                    ) { page ->
+                        val tab = PlayerPage.entries[page]
+                        PlayerPageHost(pagerState = pagerState, tab = tab, visitedPages = visitedPages) { activeProvider ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                when (tab) {
+                                    PlayerPage.Cover -> CoverPanel(
+                                        state = state,
+                                        trackInfo = trackInfo,
+                                        coverKey = coverKey,
+                                        maxWidth = window.playerMaxWidth,
+                                        hideCover = hideCover,
+                                        detailsAlpha = coverDetailsAlpha,
+                                        onCoverBoundsChanged = onCoverBoundsChanged,
+                                        onCoverAtTopChanged = { atTop ->
+                                            if (atTop != coverAtTopState.value) coverAtTopState.value = atTop
+                                        },
+                                    )
 
-                                PlayerTab.Stats -> StatsInfoPanel(
-                                    state = state,
-                                    trackId = trackView.id,
-                                    maxWidth = window.playerMaxWidth,
-                                    activeProvider = activeProvider,
-                                )
+                                    PlayerPage.Lyrics -> {
+                                        val lyrics = state.lyrics
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(max = window.playerMaxWidth)
+                                                .fillMaxSize()
+                                                // 上下边缘做 alpha 渐隐：用离屏合成把内容擦成透明，
+                                                // 不覆盖背景色，避免在亮色封面上出现深色方框。
+                                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                                .drawWithCache {
+                                                    val fadeTop = 72.dp.toPx()
+                                                    val fadeBottom = 108.dp.toPx()
+                                                    val fadeBrush = Brush.verticalGradient(
+                                                        0f to Color.Transparent,
+                                                        (fadeTop / size.height).coerceIn(0f, 0.45f) to Color.Black,
+                                                        (1f - fadeBottom / size.height).coerceIn(0.55f, 1f) to Color.Black,
+                                                        1f to Color.Transparent,
+                                                    )
+                                                    onDrawWithContent {
+                                                        val centered = lyricsCenterProgress().coerceIn(0f, 1f)
+                                                        if (centered > 0f) {
+                                                            // 退出时把歌词裁剪到当前句附近的窄范围，避免收起后看到相邻句。
+                                                            val halfBand = with(density) { 30.sp.toPx() }
+                                                            val top = (0f * (1f - centered) + (lyricsAnchorPx - halfBand) * centered)
+                                                                .coerceIn(0f, size.height)
+                                                            val bottom = (size.height * (1f - centered) + (lyricsAnchorPx + halfBand) * centered)
+                                                                .coerceIn(0f, size.height)
+                                                            clipRect(top = top, bottom = bottom) {
+                                                                this@onDrawWithContent.drawContent()
+                                                            }
+                                                        } else {
+                                                            drawContent()
+                                                        }
+                                                        drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                                                    }
+                                                },
+                                        ) {
+                                            AppleMusicLyrics(
+                                                lines = lyrics?.lines.orEmpty(),
+                                                position = lyricsPositionProvider,
+                                                isPlaying = playback.isPlaying && !scrubbingState.value,
+                                                paused = !playback.isPlaying,
+                                                onActiveAnchorChanged = lyricsAnchorSink,
+                                                instantEntry = instantLyricsEntry,
+                                                onSeek = lyricsSeekHandler,
+                                                style = lyricStyle,
+                                                litColor = playerForeground(),
+                                                baseColor = playerForeground(),
+                                                // 曲目与偏移共同决定时间轴规则，任一变化都需要重新锚定插值时钟。
+                                                positionKey = lyricsPositionKey,
+                                                activeProvider = activeProvider,
+                                                premeasuredLayout = premeasuredLayoutProvider,
+                                                emptyContent = lyricsEmptyContent,
+                                            )
+                                        }
+                                    }
+
+                                    PlayerPage.Stats -> StatsInfoPanel(
+                                        state = state,
+                                        trackId = trackView.id,
+                                        maxWidth = window.playerMaxWidth,
+                                        activeProvider = activeProvider,
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                }
+                    }
 
                 playback.error?.let { message ->
                     PlaybackErrorBanner(
@@ -808,7 +733,7 @@ private fun PlaybackErrorBanner(
 @Composable
 private fun PlayerPageHost(
     pagerState: PagerState,
-    tab: PlayerTab,
+    tab: PlayerPage,
     visitedPages: List<MutableState<Boolean>>,
     content: @Composable (activeProvider: () -> Boolean) -> Unit,
 ) {
@@ -849,12 +774,12 @@ private fun PlayerTopMenu(
  */
 @Composable
 private fun TabSwitcher(
-    currentPage: () -> PlayerTab,
-    onSelect: (PlayerTab) -> Unit,
+    currentPage: () -> PlayerPage,
+    onSelect: (PlayerPage) -> Unit,
 ) {
     val current = currentPage()
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        PlayerTab.entries.forEach { entry ->
+        PlayerPage.entries.forEach { entry ->
             val selected = entry == current
             val contentColor by animateColorAsState(
                 targetValue = if (selected) playerForeground() else playerForeground(0.55f),
@@ -894,722 +819,6 @@ private fun TabSwitcher(
             }
         }
     }
-}
-
-// 封面页只放展示信息，统计信息放在统计页
-// agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
-/**
- * 封面页：封面、歌名、艺人与专辑入口。
- */
-@Composable
-private fun CoverPanel(
-    state: FollowAppState,
-    trackInfo: PlayerTrackInfo,
-    coverKey: PlayerCoverKey,
-    maxWidth: Dp,
-    hideCover: () -> Boolean,
-    detailsAlpha: () -> Float,
-    onCoverBoundsChanged: (Rect) -> Unit,
-    onCoverAtTopChanged: (Boolean) -> Unit,
-) {
-    val scrollState = rememberScrollState()
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.value == 0 }
-            .distinctUntilChanged()
-            .collect { atTop -> onCoverAtTopChanged(atTop) }
-    }
-    Column(
-        modifier = Modifier
-            .widthIn(max = maxWidth)
-            .fillMaxSize()
-            .verticalScroll(scrollState),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(12.dp))
-
-        // 封面按比例取宽，但限制绝对上限，避免宽屏上随列宽放大到半屏。
-        Box(
-            modifier = Modifier
-                .widthIn(max = 400.dp)
-                .fillMaxWidth(0.82f)
-                .aspectRatio(1f)
-                .onGloballyPositioned { coordinates ->
-                    onCoverBoundsChanged(coordinates.boundsInRoot())
-                }
-                // 封面共享变形期间隐藏本页封面，由动画层封面替代；布局与测量保持不变。
-                .graphicsLayer { alpha = if (hideCover()) 0f else 1f },
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(
-                targetState = coverKey,
-                transitionSpec = { playerCoverTransition().using(SizeTransform(clip = false)) },
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-                label = "player-cover-change",
-            ) { shown ->
-                CoverArt(
-                    url = shown.coverUrl,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = FollowRadius.largeIncreased,
-                    // 封面页显示大图，取原图而不是缩略图。
-                    thumbnailSizePx = null,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        // 收起时封面页只留封面作为缩放主体，文字随详情透明度隐藏，不随容器缩小。
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val alpha = detailsAlpha().coerceIn(0f, 1f)
-                    this.alpha = alpha
-                    translationY = (1f - alpha) * 8.dp.toPx()
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AnimatedContent(
-                targetState = trackInfo,
-                transitionSpec = { playerTextTransition().using(SizeTransform(clip = false)) },
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter,
-                label = "player-cover-track-info",
-            ) { shown ->
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = shown.title.ifBlank { "未在播放" },
-                        style = FollowTypeEmphasized.headlineSmall,
-                        color = playerForeground(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    val trackArtists = shown.artists.map { ArtistRef(name = it) }
-                    if (trackArtists.isNotEmpty()) {
-                        ClickableArtistNames(
-                            artists = trackArtists,
-                            onSelect = { artist -> state.openArtist(artist.name, artist.id) },
-                            modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = playerForeground(0.8f),
-                            separatorColor = playerForeground(0.55f),
-                            horizontalArrangement = Arrangement.Center,
-                        )
-                    }
-
-                    if (shown.album.isNotBlank()) {
-                        val albumName = shown.album
-                        val primaryArtist = shown.artists.firstOrNull().orEmpty()
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(FollowRadius.medium))
-                                .clickable { state.openAlbum(null, albumName, primaryArtist) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = albumName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = playerForeground(0.66f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "查看专辑",
-                                tint = playerForeground(0.55f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(28.dp))
-    }
-}
-
-/**
- * 统计页：曲目信息、艺人资料与收听统计。
- *
- * 编辑信息、匹配元数据与歌词偏移都在右上角菜单中操作，这里只展示不修改。
- * 各块用 [InfoCard] 承载，与其他页面共用同一种卡片容器。
- */
-@Composable
-private fun StatsInfoPanel(
-    state: FollowAppState,
-    trackId: String?,
-    maxWidth: Dp,
-    activeProvider: () -> Boolean,
-) {
-    // 曲目信息从曲库按 trackId 读取，调用方只需传入曲目编号。
-    val track = state.trackById(trackId)
-    val cardColors = playerForeground(0.10f)
-    val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
-    val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
-    // 歌手资料按单个歌手检索，多个歌手拼接的字符串在所有接口中都查不到。
-    val primaryArtist = track?.artists?.firstOrNull().orEmpty()
-    ArtistProfileLoader(primaryArtist, activeProvider) { state.loadArtistProfile(primaryArtist) }
-
-    Column(
-        modifier = Modifier
-            .widthIn(max = maxWidth)
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(12.dp))
-
-        InfoCard(
-            title = "曲目信息",
-            containerColor = cardColors,
-            contentColor = playerForeground(),
-            border = cardBorder,
-        ) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                InfoPair(
-                    label = "时长",
-                    value = formatDuration(track?.durationMs ?: 0L),
-                    modifier = Modifier.weight(1f),
-                )
-                InfoPair(
-                    label = "曲目编号",
-                    value = track?.bvid ?: "—",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
-                InfoPair(
-                    label = "歌词来源",
-                    value = state.lyrics?.sourceLabel?.ifBlank { "—" } ?: "—",
-                    modifier = Modifier.weight(1f),
-                )
-                InfoPair(
-                    label = "元数据来源",
-                    value = track?.metadataSource ?: "哔哩哔哩",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            InfoPair(
-                label = "歌词偏移",
-                value = formatOffsetLabel(track?.lyricOffsetMs ?: 0L),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        InfoCard(
-            title = "艺人",
-            containerColor = cardColors,
-            contentColor = playerForeground(),
-            border = cardBorder,
-        ) {
-            ArtistSummary(
-                artist = primaryArtist,
-                source = track?.metadataSource,
-                profileState = state.artistProfile,
-                allArtists = trackArtists,
-                onOpenArtist = { artist -> state.openArtist(artist.name, artist.id) },
-                onOpenAllArtists = { state.openArtistPicker(trackArtists) },
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        InfoCard(
-            title = "收听统计",
-            containerColor = cardColors,
-            contentColor = playerForeground(),
-            border = cardBorder,
-        ) {
-            val firstPlayedAt = track?.firstPlayedAtMs ?: 0L
-            MetricCell(
-                value = if (firstPlayedAt > 0L) formatDate(firstPlayedAt) else "—",
-                label = if (firstPlayedAt > 0L) {
-                    "首次收听 · ${formatClock(firstPlayedAt)}"
-                } else {
-                    "还没有播放记录"
-                },
-                valueColor = playerForeground(),
-                labelColor = playerForeground(0.62f),
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            MetricRow {
-                MetricCell(
-                    value = formatListenDuration(track?.listenedMs ?: 0L),
-                    label = "累计收听",
-                    modifier = Modifier.weight(1f),
-                    valueColor = playerForeground(),
-                    labelColor = playerForeground(0.62f),
-                )
-                MetricCell(
-                    value = "${track?.playCount ?: 0} 遍",
-                    label = "播放次数",
-                    modifier = Modifier.weight(1f),
-                    valueColor = playerForeground(),
-                    labelColor = playerForeground(0.62f),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(28.dp))
-    }
-}
-
-/** 统计页可见时才拉取歌手资料，切走期间不发起请求。 */
-@Composable
-private fun ArtistProfileLoader(
-    artist: String,
-    activeProvider: () -> Boolean,
-    load: () -> Unit,
-) {
-    val active = activeProvider()
-    LaunchedEffect(artist, active) {
-        if (active && artist.isNotBlank()) load()
-    }
-}
-
-/** 信息视图中的字段：小标签在上、数值在下，两列并排时不会互相挤压。 */
-@Composable
-private fun InfoPair(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(end = 8.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = playerForeground(0.5f),
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = playerForeground(0.9f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * 艺人卡片：头像、名称、别名、简介与作品数。
- *
- * 头像与简介来自网易云歌手接口，取不到时改用 QQ 音乐头像，
- * 都取不到时显示名称首字。演出信息没有可信来源，卡片不显示这类内容。
- */
-@Composable
-private fun ArtistSummary(
-    artist: String?,
-    source: String?,
-    profileState: ArtistProfileState,
-    allArtists: List<ArtistRef>,
-    onOpenArtist: (ArtistRef) -> Unit,
-    onOpenAllArtists: () -> Unit,
-) {
-    val name = artist?.takeIf { it.isNotBlank() }
-    val profile = profileState.profile?.takeIf { profileState.artistName == artist }
-    val avatarUrl = profile?.avatarUrl
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FollowRadius.medium))
-            .clickable(onClick = onOpenAllArtists)
-            .padding(vertical = 2.dp),
-    ) {
-        if (avatarUrl != null) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(playerForeground(0.12f)),
-            ) {
-                AsyncImage(
-                    model = imageUrlFor(avatarUrl, ImageThumbSmall),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = playerForeground(0.16f),
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = name?.take(1) ?: "—",
-                        style = FollowTypeEmphasized.titleMedium,
-                        color = playerForeground(),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = profile?.name ?: name ?: "未知艺人",
-                style = FollowTypeEmphasized.titleSmall,
-                color = playerForeground(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = profile?.alias?.takeIf { it.isNotBlank() }
-                    ?: "来自${source ?: "哔哩哔哩"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = playerForeground(0.6f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = "查看艺术家",
-            tint = playerForeground(0.55f),
-            modifier = Modifier.size(18.dp),
-        )
-    }
-
-    if (allArtists.size > 1) {
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "全部艺人",
-            style = MaterialTheme.typography.labelSmall,
-            color = playerForeground(0.5f),
-        )
-        Spacer(Modifier.height(4.dp))
-        ClickableArtistNames(
-            artists = allArtists,
-            onSelect = onOpenArtist,
-            style = MaterialTheme.typography.bodyMedium,
-            color = playerForeground(0.85f),
-            separatorColor = playerForeground(0.5f),
-        )
-    }
-
-    when {
-        profileState.loading -> {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "正在获取歌手资料…",
-                style = MaterialTheme.typography.bodySmall,
-                color = playerForeground(0.6f),
-            )
-        }
-
-        profile?.hasBrief == true -> {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = profile.brief,
-                style = MaterialTheme.typography.bodySmall,
-                color = playerForeground(0.82f),
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        profileState.failure != null -> {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = profileState.failure,
-                style = MaterialTheme.typography.bodySmall,
-                color = playerForeground(0.6f),
-            )
-        }
-    }
-
-    if (profile != null && (profile.albumCount > 0 || profile.musicCount > 0)) {
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (profile.albumCount > 0) {
-                Text(
-                    text = "${profile.albumCount} 张专辑",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = playerForeground(0.6f),
-                )
-            }
-            if (profile.musicCount > 0) {
-                Text(
-                    text = "${profile.musicCount} 首单曲",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = playerForeground(0.6f),
-                )
-            }
-        }
-    }
-
-}
-
-/** 播放进度条，颜色与播放页前景色保持一致。 */
-@Composable
-private fun PlayerPlaybackSlider(
-    durationMs: Long,
-    scrubbingState: MutableState<Boolean>,
-    scrubFractionState: MutableState<Float>,
-    onScrub: (Float) -> Unit,
-    onScrubFinished: () -> Unit,
-    progressEnabled: () -> Boolean,
-    modifier: Modifier = Modifier,
-) {
-    PlaybackSlider(
-        durationMs = durationMs,
-        scrubbing = scrubbingState.value,
-        scrubFraction = scrubFractionState.value,
-        onScrub = onScrub,
-        onScrubFinished = onScrubFinished,
-        modifier = modifier,
-        progressEnabled = progressEnabled,
-        activeColor = playerForeground(),
-        inactiveColor = playerForeground(0.28f),
-        thumbColor = playerForeground(),
-    )
-}
-
-/** 律动背景单独成组，开关切换时只重组这一小块。 */
-@Composable
-private fun PanelRhythm(
-    isPlaying: Boolean,
-    intensity: Float,
-    maskShape: RoundedCornerShape,
-    enabled: () -> Boolean,
-    modifier: Modifier = Modifier,
-) {
-    if (!enabled()) return
-    ControlPanelStardustBackground(
-        isPlaying = isPlaying,
-        intensity = intensity,
-        maskShape = maskShape,
-        modifier = modifier,
-    )
-}
-
-/** 底部控制区：曲目信息、队列入口、进度条与播放控制。 */
-@Composable
-private fun Controls(
-    modifier: Modifier = Modifier,
-    trackInfo: PlayerTrackInfo,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    durationMs: Long,
-    shuffle: Boolean,
-    repeatMode: RepeatMode,
-    scrubbingState: MutableState<Boolean>,
-    scrubFractionState: MutableState<Float>,
-    onScrub: (Float) -> Unit,
-    onScrubFinished: () -> Unit,
-    onOpenQueue: () -> Unit,
-    rhythmEnabled: () -> Boolean,
-    rhythmIntensity: Float,
-    progressEnabled: () -> Boolean,
-) {
-    val panelShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
-    val panelColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
-    val panelBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-    val layoutDirection = LocalLayoutDirection.current
-    // 面板不能用带圆角的形状裁剪，否则星尘每次重绘都会生成一张软件蒙版。
-    // 路径绘制底色描边，星尘用 DstIn 裁剪
-    // agents see: .agents/memories/codes/ui-ControlPanelStardust.md#圆角裁剪会生成软件蒙版
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .drawWithCache {
-                val panelPath = Path().apply {
-                    addOutline(panelShape.createOutline(size, layoutDirection, this@drawWithCache))
-                }
-                val borderStroke = Stroke(width = 1.dp.toPx())
-                onDrawWithContent {
-                    drawPath(panelPath, panelColor)
-                    drawContent()
-                    drawPath(panelPath, panelBorderColor, style = borderStroke)
-                }
-            },
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            PanelRhythm(
-                isPlaying = isPlaying,
-                intensity = rhythmIntensity,
-                maskShape = panelShape,
-                enabled = rhythmEnabled,
-                modifier = Modifier.matchParentSize(),
-            )
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AnimatedContent(
-                    targetState = trackInfo,
-                    transitionSpec = { playerTextTransition().using(SizeTransform(clip = false)) },
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                    label = "player-controls-track-info",
-                ) { shown ->
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = shown.title.ifBlank { "未在播放" },
-                            style = FollowTypeEmphasized.titleLarge,
-                            color = playerForeground(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = shown.artist.ifBlank { "从链接导入开始" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = playerForeground(0.66f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // 队列入口与胶囊上的按钮打开同一个队列面板。
-                IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
-                        contentDescription = "播放队列",
-                        modifier = Modifier.size(22.dp),
-                        tint = playerForeground(0.8f),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PositionText(
-                    color = playerForeground(0.7f),
-                    modifier = Modifier.width(40.dp),
-                    textAlign = TextAlign.End,
-                )
-
-                PlayerPlaybackSlider(
-                    durationMs = durationMs,
-                    scrubbingState = scrubbingState,
-                    scrubFractionState = scrubFractionState,
-                    onScrub = onScrub,
-                    onScrubFinished = onScrubFinished,
-                    progressEnabled = progressEnabled,
-                    modifier = Modifier.weight(1f),
-                )
-
-                Text(
-                    text = formatDuration(durationMs),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = playerForeground(0.7f),
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(40.dp),
-                )
-            }
-
-            Spacer(Modifier.height(2.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                IconButton(
-                    onClick = { Playback.controller.setShuffle(!shuffle) },
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.Shuffle,
-                        contentDescription = "随机",
-                        modifier = Modifier.size(20.dp),
-                        tint = if (shuffle) playerForeground() else playerForeground(0.55f),
-                    )
-                }
-
-                IconButton(
-                    onClick = { Playback.controller.previous() },
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = "上一首",
-                        modifier = Modifier.size(32.dp),
-                        tint = playerForeground(),
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = { Playback.controller.togglePlayPause() },
-                    modifier = Modifier.size(72.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = playerForeground(),
-                        contentColor = MaterialTheme.colorScheme.surface,
-                    ),
-                ) {
-                    if (isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.surface,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "暂停" else "播放",
-                            modifier = Modifier.size(36.dp),
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = { Playback.controller.next() },
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "下一首",
-                        modifier = Modifier.size(32.dp),
-                        tint = playerForeground(),
-                    )
-                }
-
-                IconButton(
-                    onClick = { Playback.controller.cycleRepeatMode() },
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        imageVector = if (repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "循环",
-                        modifier = Modifier.size(20.dp),
-                        tint = if (repeatMode == RepeatMode.Off) {
-                            playerForeground(0.55f)
-                        } else {
-                            playerForeground()
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
 }
 
 @Composable

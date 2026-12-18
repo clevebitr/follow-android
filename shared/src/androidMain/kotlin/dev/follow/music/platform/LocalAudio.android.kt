@@ -21,31 +21,19 @@ import java.io.File
  * 选择结果返回时立即申请持久化读权限，再把 URI 字符串交给共享层。
  */
 object LocalAudioPicker {
-    private var launcher: ActivityResultLauncher<Array<String>>? = null
-    private var pending: ((List<String>) -> Unit)? = null
+    private val gate = ActivityResultGate<List<String>>()
 
     fun attach(launcher: ActivityResultLauncher<Array<String>>) {
-        this.launcher = launcher
+        gate.attach(launcher)
     }
 
     fun launch(onPicked: (List<String>) -> Unit) {
-        val target = launcher
-        if (target == null) {
-            onPicked(emptyList())
-            return
-        }
-        pending = onPicked
-        runCatching { target.launch(arrayOf("audio/*")) }
-            .onFailure {
-                pending = null
-                onPicked(emptyList())
-            }
+        gate.launch(arrayOf("audio/*")) { uris -> onPicked(uris ?: emptyList()) }
     }
 
     /** 处理选择器返回结果：空列表表示用户取消，对每个文件尝试申请持久化读权限。 */
     fun deliver(uris: List<Uri>) {
-        val callback = pending ?: return
-        pending = null
+        val callback = gate.takePending() ?: return
         if (uris.isEmpty()) {
             callback(emptyList())
             return
@@ -148,7 +136,7 @@ private fun saveLocalCover(context: Context, coverName: String, bytes: ByteArray
 }.getOrNull()
 
 private fun coversDirectory(context: Context): File =
-    File(context.filesDir, "follow/$COVER_DIR")
+    File(StoragePaths.root(), StoragePaths.COVER_DIR)
 
 private fun isPng(bytes: ByteArray): Boolean =
     bytes.size >= 4 &&
@@ -172,5 +160,3 @@ actual fun deleteLocalCover(coverUrl: String?) {
 actual fun clearLocalCovers() {
     runCatching { coversDirectory(AppContextHolder.context).deleteRecursively() }
 }
-
-private const val COVER_DIR = "covers"

@@ -30,6 +30,19 @@ const val FOLLOW_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "Chrome/124.0 Mobile Safari/537.36"
 
+/** 网易云接口要求的来源页地址。 */
+const val NETEASE_REFERER = "https://music.163.com/"
+
+/** 哔哩哔哩接口与字幕请求使用的来源页地址。 */
+const val BILIBILI_REFERER = "https://www.bilibili.com/"
+
+/** 去掉响应外层偶发的 JSONP 回调包裹，只保留首尾大括号之间的内容。 */
+internal fun stripJsonpWrapper(body: String): String {
+    val start = body.indexOf('{')
+    val end = body.lastIndexOf('}')
+    return if (start >= 0 && end > start) body.substring(start, end + 1) else body
+}
+
 /**
  * 跟随一次短链接跳转，返回最终地址。
  *

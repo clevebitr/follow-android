@@ -55,9 +55,9 @@ class WebDavClient(private val config: WebDavConfig) {
         response.bodyAsText()
 
         when {
-            code == 401 || code == 403 -> error("用户名或密码不正确")
+            code == UNAUTHORIZED || code == FORBIDDEN -> error("用户名或密码不正确")
             response.status.isSuccess() || code == MULTI_STATUS -> Unit
-            code == 409 -> error("服务器地址路径不存在（HTTP 409）")
+            code == CONFLICT -> error("服务器地址路径不存在（HTTP 409）")
             else -> error("服务器返回 HTTP $code")
         }
     }
@@ -72,11 +72,11 @@ class WebDavClient(private val config: WebDavConfig) {
         val code = response.status.value
         return when {
             response.status.isSuccess() -> response.bodyAsText()
-            code == 404 || code == 409 -> {
+            code == 404 || code == CONFLICT -> {
                 response.bodyAsText()
                 null
             }
-            code == 401 || code == 403 -> {
+            code == UNAUTHORIZED || code == FORBIDDEN -> {
                 response.bodyAsText()
                 error("认证失败，请检查用户名与密码")
             }
@@ -90,7 +90,7 @@ class WebDavClient(private val config: WebDavConfig) {
     /** 写入文件；父目录不存在时先创建目录再重试一次。 */
     suspend fun write(path: String, content: String) {
         var response = put(path, content)
-        if (response.status.value == 409 || response.status.value == 404) {
+        if (response.status.value == CONFLICT || response.status.value == NOT_FOUND) {
             response.bodyAsText()
             mkcol(parentOf(path))
             response = put(path, content)
@@ -100,8 +100,8 @@ class WebDavClient(private val config: WebDavConfig) {
         response.bodyAsText()
         when {
             response.status.isSuccess() -> Unit
-            code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
-            code == 409 -> error("服务器拒绝该路径（HTTP 409），请检查目录是否存在或有无写入权限")
+            code == UNAUTHORIZED || code == FORBIDDEN -> error("认证失败，请检查用户名与密码")
+            code == CONFLICT -> error("服务器拒绝该路径（HTTP 409），请检查目录是否存在或有无写入权限")
             else -> error("上传失败：HTTP $code")
         }
     }
@@ -130,8 +130,8 @@ class WebDavClient(private val config: WebDavConfig) {
             val code = response.status.value
             response.bodyAsText()
             when {
-                response.status.isSuccess() || code == 405 || code == 409 -> Unit
-                code == 401 || code == 403 -> error("认证失败，请检查用户名与密码")
+                response.status.isSuccess() || code == 405 || code == CONFLICT -> Unit
+                code == UNAUTHORIZED || code == FORBIDDEN -> error("认证失败，请检查用户名与密码")
                 else -> error("创建目录失败：HTTP $code")
             }
         }
@@ -236,6 +236,11 @@ class WebDavClient(private val config: WebDavConfig) {
     private companion object {
         val PROPFIND = HttpMethod("PROPFIND")
         val MKCOL = HttpMethod("MKCOL")
+        const val UNAUTHORIZED = 401
+        const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
+        const val METHOD_NOT_ALLOWED = 405
+        const val CONFLICT = 409
         const val MULTI_STATUS = 207
         const val SYNC_TIMEOUT_MS = 60_000L
         const val CONNECT_TIMEOUT_MS = 10_000L

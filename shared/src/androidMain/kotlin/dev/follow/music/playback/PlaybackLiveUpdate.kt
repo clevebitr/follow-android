@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.media3.common.Player
+import dev.follow.music.platform.NotificationIds
 
 // 实时活动与媒体通知职责不同，不能合并
 // agents see: .agents/memories/codes/playback-PlaybackLiveUpdate.md#为什么不能合并媒体通知
@@ -97,7 +98,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
         }.getOrNull() ?: return
 
         val posted = runCatching {
-            notificationManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, notification)
+            notificationManager.notify(NOTIFICATION_TAG, NotificationIds.LiveUpdate, notification)
         }.isSuccess
         if (!posted) return
 
@@ -136,7 +137,7 @@ internal class PlaybackLiveUpdate(private val context: Context) {
 
     private fun cancel() {
         if (!visible) return
-        runCatching { notificationManager.cancel(NOTIFICATION_TAG, NOTIFICATION_ID) }
+        runCatching { notificationManager.cancel(NOTIFICATION_TAG, NotificationIds.LiveUpdate) }
         visible = false
     }
 
@@ -151,7 +152,6 @@ internal class PlaybackLiveUpdate(private val context: Context) {
         /** 进度样式与实时活动功能同时可用的最低版本。 */
         const val PROMOTED_API = 36
 
-        const val NOTIFICATION_ID = 0x0F0110
         const val NOTIFICATION_TAG = "follow-live-update"
 
         /** 通知栏进度刷新间隔：秒级足够，也与系统胶囊的动画节奏接近。 */

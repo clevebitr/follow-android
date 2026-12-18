@@ -1,47 +1,14 @@
 package dev.follow.music.ui.player
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import dev.follow.music.ui.components.SearchCandidateItem
-import dev.follow.music.ui.components.TagBadge
-import dev.follow.music.core.ArtistNames
-import dev.follow.music.lyrics.lyricProvider
 import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.MatchState
-import dev.follow.music.ui.theme.FollowRadius
-import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.closeMatch
+import dev.follow.music.ui.state.updateMatchQuery
+import dev.follow.music.ui.state.runMatch
+import dev.follow.music.ui.state.applyMatch
 
 // 候选项标注数据源，封面由候选自带
 // agents see: .agents/memories/codes/ui-SearchSheets.md#数据源与逐字标签
@@ -59,7 +26,6 @@ private val MatchHelp = HelpContent(
     ),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MetadataMatchSheet(
     match: MatchState,
@@ -67,95 +33,17 @@ fun MetadataMatchSheet(
 ) {
     if (!match.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    // 面板保持全宽，内容按最大宽度限宽居中
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = { state.closeMatch() },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "匹配歌曲元数据",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                HelpHint(help = MatchHelp)
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = match.query,
-                onValueChange = state::updateMatchQuery,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("标题 艺人") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { state.runMatch(match.query) }),
-                trailingIcon = {
-                    IconButton(onClick = { state.runMatch(match.query) }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "搜索")
-                    }
-                },
-            )
-
-            if (match.loading) {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
-            match.message?.let { message ->
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = window.sheetListMaxHeight),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(match.results) { candidate ->
-                    SearchCandidateItem(
-                        title = candidate.title,
-                        subtitle = buildString {
-                            append(ArtistNames.display(candidate.artist).ifBlank { "未知艺人" })
-                            if (candidate.album.isNotBlank()) {
-                                append(" · ")
-                                append(candidate.album)
-                            }
-                        },
-                        coverUrl = candidate.coverUrl,
-                        durationMs = candidate.durationMs,
-                        onClick = { state.applyMatch(candidate) },
-                        badges = {
-                            TagBadge(
-                                text = lyricProvider(candidate.provider)?.displayName
-                                    ?: candidate.provider,
-                            )
-                        },
-                    )
-                }
-            }
-        }
-    }
+    CandidateSearchSheet(
+        title = "匹配歌曲元数据",
+        titleTrailing = { HelpHint(help = MatchHelp) },
+        query = match.query,
+        onQueryChange = state::updateMatchQuery,
+        placeholder = "标题 艺人",
+        onSearch = { state.runMatch(match.query) },
+        onDismiss = { state.closeMatch() },
+        loading = match.loading,
+        message = match.message,
+        results = match.results,
+        onPick = state::applyMatch,
+    )
 }

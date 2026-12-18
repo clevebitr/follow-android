@@ -1,6 +1,5 @@
 package dev.follow.music.data
 
-import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 
 /**
@@ -41,12 +40,10 @@ data class WebDavConfig(
 private const val WEBDAV_FILE = "webdav.json"
 
 object WebDavStore {
-    fun load(): WebDavConfig {
-        val text = LocalFiles.read(WEBDAV_FILE) ?: return WebDavConfig()
-        return runCatching { FollowJson.decodeFromString<WebDavConfig>(text) }.getOrDefault(WebDavConfig())
-    }
+    fun load(): WebDavConfig =
+        readJsonFile(WEBDAV_FILE, WebDavConfig.serializer(), WebDavConfig())
 
     fun save(config: WebDavConfig) {
-        LocalFiles.writeAtomic(WEBDAV_FILE, FollowJson.encodeToString(WebDavConfig.serializer(), config))
+        writeJsonFile(WEBDAV_FILE, WebDavConfig.serializer(), config)
     }
 }

@@ -1,8 +1,8 @@
 package dev.follow.music.data
 
 import dev.follow.music.core.LoudnessRecord
-import dev.follow.music.net.FollowJson
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 
 /**
  * 逐曲响度缓存。
@@ -12,17 +12,14 @@ import kotlinx.serialization.encodeToString
  */
 private const val LOUDNESS_FILE = "loudness.json"
 
+private val LoudnessMapSerializer = MapSerializer(String.serializer(), LoudnessRecord.serializer())
+
 object LoudnessStore {
 
-    fun load(): Map<String, LoudnessRecord> {
-        val text = LocalFiles.read(LOUDNESS_FILE) ?: return emptyMap()
-        return runCatching { FollowJson.decodeFromString<Map<String, LoudnessRecord>>(text) }
-            .getOrDefault(emptyMap())
-    }
+    fun load(): Map<String, LoudnessRecord> =
+        readJsonFile(LOUDNESS_FILE, LoudnessMapSerializer, emptyMap())
 
     fun save(records: Map<String, LoudnessRecord>) {
-        FollowJson.encodeToString(records).let { text ->
-            LocalFiles.writeAtomic(LOUDNESS_FILE, text)
-        }
+        writeJsonFile(LOUDNESS_FILE, LoudnessMapSerializer, records)
     }
 }

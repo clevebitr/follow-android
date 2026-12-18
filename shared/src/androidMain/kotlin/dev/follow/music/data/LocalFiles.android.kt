@@ -1,6 +1,6 @@
 package dev.follow.music.data
 
-import dev.follow.music.platform.AppContextHolder
+import dev.follow.music.platform.StoragePaths
 import java.io.File
 
 /**
@@ -10,7 +10,7 @@ import java.io.File
 actual object LocalFiles {
 
     private val root: File
-        get() = File(AppContextHolder.context.filesDir, "follow").apply { mkdirs() }
+        get() = StoragePaths.root().apply { mkdirs() }
 
     actual fun read(name: String): String? {
         val file = resolve(name)

@@ -1,5 +1,14 @@
 package dev.follow.music.ui.library
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheetTopShape
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,12 +46,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +68,19 @@ import dev.follow.music.ui.state.ImportSessionState
 import dev.follow.music.ui.state.ImportState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
-import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditorFromPicker
+import dev.follow.music.ui.state.addTrackToPlaylist
+import dev.follow.music.ui.state.removeTrackFromPlaylist
+import dev.follow.music.ui.state.openEditTrack
+import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.submitInput
+import dev.follow.music.ui.state.dismissImportSheet
+import dev.follow.music.ui.state.retryImport
+import dev.follow.music.ui.state.retryImportLyrics
+import dev.follow.music.ui.state.importFromClipboard
+import dev.follow.music.ui.state.chooseLocalAudioFiles
+import dev.follow.music.ui.state.play
 
 // 导入面板不自动跳页，重试由请求编号校验
 // agents see: .agents/memories/codes/ui-ImportMusicSheet.md#导入面板与加载指示器
@@ -79,23 +97,13 @@ fun ImportMusicSheet(state: FollowAppState) {
     val session = state.importSession
     if (!session.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val window = LocalWindowSize.current
-
-    ModalBottomSheet(
-        onDismissRequest = { state.dismissImportSheet() },
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = FollowRadius.extraLarge, topEnd = FollowRadius.extraLarge),
+    FollowSheet(
+        onDismiss = { state.dismissImportSheet() },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = FollowSheetTopShape,
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+        SheetColumn(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ImportSheetHeader(session = session, onClose = { state.dismissImportSheet() })

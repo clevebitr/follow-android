@@ -17,8 +17,6 @@ import kotlinx.serialization.Serializable
  */
 object ArtistProfiles {
 
-    private const val REFERER = "https://music.163.com/"
-
     @Serializable
     private data class SearchRoot(val result: SearchResult? = null)
 
@@ -141,7 +139,7 @@ object ArtistProfiles {
             }.bodyAsText()
         }.getOrNull() ?: return fallback
 
-        val root = runCatching { FollowJson.decodeFromString<QqRoot>(stripWrapper(body)) }.getOrNull()
+        val root = runCatching { FollowJson.decodeFromString<QqRoot>(stripJsonpWrapper(body)) }.getOrNull()
         val target = normalize(artistName)
         val singer = root?.data?.song?.list.orEmpty()
             .flatMap { it.singer }
@@ -154,16 +152,9 @@ object ArtistProfiles {
         )
     }
 
-    /** 接口偶尔会在响应外包裹一层 JSONP 回调，需要先去掉再解析。 */
-    private fun stripWrapper(body: String): String {
-        val start = body.indexOf('{')
-        val end = body.lastIndexOf('}')
-        return if (start >= 0 && end > start) body.substring(start, end + 1) else body
-    }
-
     private suspend fun search(artistName: String): List<SearchArtist> {
         val body = FollowHttp.get("https://music.163.com/api/search/get/web") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("csrf_token", "")
             parameter("s", artistName)
             parameter("type", 100)
@@ -177,7 +168,7 @@ object ArtistProfiles {
 
     private suspend fun detail(artistId: Long): InfoArtist? {
         val body = FollowHttp.get("https://music.163.com/api/artist/head/info/get") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("id", artistId)
         }.bodyAsText()
 

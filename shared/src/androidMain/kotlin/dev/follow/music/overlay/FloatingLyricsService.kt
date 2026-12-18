@@ -1,21 +1,14 @@
 package dev.follow.music.overlay
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.widget.Toast
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.compose.runtime.snapshotFlow
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.FloatingLyricsSettings
@@ -23,7 +16,6 @@ import dev.follow.music.core.LyricClock
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.player.Playback
-import dev.follow.music.playback.FollowPlaybackService
 import dev.follow.music.ui.state.AppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +26,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import dev.follow.music.ui.state.loadLyrics
+import dev.follow.music.ui.state.refreshFloatingLyrics
 
 /**
  * 悬浮歌词的前台服务。
@@ -50,8 +44,8 @@ class FloatingLyricsService : Service() {
     private val clock = LyricClock()
 
     private lateinit var host: FloatingLyricsWindowHost
-    private var settings = FloatingLyricsSettings()
-    private var visible = true
+    internal var settings = FloatingLyricsSettings()
+    internal var visible = true
     /** 用户主动隐藏（双击浮层或在通知栏关闭显示）后，锁屏解锁时不会自动恢复显示。 */
     private var hiddenByUser = false
     private var fadeJob: Job? = null
@@ -60,12 +54,12 @@ class FloatingLyricsService : Service() {
 
     // 通知只在可见性、锁定状态、曲目或歌词状态变化时重建，
     // 避免随每 120ms 的进度更新反复 notify。
-    private var notificationInitialized = false
-    private var notificationTrackId: String? = null
-    private var notificationTitle: String? = null
-    private var notificationHasLyrics = false
-    private var notificationVisible = false
-    private var notificationLocked = false
+    internal var notificationInitialized = false
+    internal var notificationTrackId: String? = null
+    internal var notificationTitle: String? = null
+    internal var notificationHasLyrics = false
+    internal var notificationVisible = false
+    internal var notificationLocked = false
 
     private val keyguardReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -298,115 +292,6 @@ class FloatingLyricsService : Service() {
         notifyState()
     }
 
-    // ---------------------------------------------------------------- 通知
-
-    private fun startForegroundCompat() {
-        val type = if (Build.VERSION.SDK_INT >= 34) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        } else {
-            0
-        }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
-    }
-
-    private fun notifyState(force: Boolean = false) {
-        val state = AppState.get()
-        val playback = Playback.controller.state.value
-        val track = state.currentTrack(playback)
-        val trackId = track?.id
-        val title = track?.displayName ?: "悬浮歌词"
-        val hasLyrics = state.lyrics != null
-        // 曲库保存到文件时会替换曲目对象但内容不变，因此按 id 与标题比较，不使用对象引用。
-        if (!force &&
-            notificationInitialized &&
-            notificationTrackId == trackId &&
-            notificationTitle == title &&
-            notificationHasLyrics == hasLyrics &&
-            notificationVisible == visible &&
-            notificationLocked == settings.locked
-        ) {
-            return
-        }
-        notificationInitialized = true
-        notificationTrackId = trackId
-        notificationTitle = title
-        notificationHasLyrics = hasLyrics
-        notificationVisible = visible
-        notificationLocked = settings.locked
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.notify(NOTIFICATION_ID, buildNotification()) }
-    }
-
-    private fun buildNotification(): Notification {
-        val state = AppState.get()
-        val playback = Playback.controller.state.value
-        val track = state.currentTrack(playback)
-        val title = track?.displayName ?: "悬浮歌词"
-        val detail = when {
-            !visible -> "浮层已隐藏，点「显示」恢复"
-            settings.locked -> "位置已锁定，点「解锁」恢复拖动"
-            track == null -> "没有正在播放的曲目"
-            state.lyrics == null -> "正在取歌词…"
-            else -> "点通知回到应用"
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(FollowPlaybackService.notificationIconRes(this))
-            .setContentTitle(title)
-            .setContentText(detail)
-            .setOngoing(true)
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(openAppIntent())
-
-        builder.addAction(
-            0,
-            if (visible) "隐藏" else "显示",
-            servicePendingIntent(ACTION_TOGGLE, TOGGLE_REQUEST_CODE),
-        )
-        if (settings.locked) {
-            builder.addAction(0, "解锁", servicePendingIntent(ACTION_UNLOCK, UNLOCK_REQUEST_CODE))
-        }
-        builder.addAction(0, "关闭", servicePendingIntent(ACTION_STOP, STOP_REQUEST_CODE))
-        return builder.build()
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "悬浮歌词",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "悬浮歌词的显示开关与退出入口"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun openAppIntent(): PendingIntent? {
-        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
-        intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(
-            this,
-            OPEN_REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-    }
-
-    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(this, FloatingLyricsService::class.java).setAction(action)
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-    }
-
     private fun isKeyguardLocked(): Boolean {
         val manager = getSystemService(android.app.KeyguardManager::class.java) ?: return false
         return manager.isKeyguardLocked
@@ -432,13 +317,6 @@ class FloatingLyricsService : Service() {
         const val ACTION_REFRESH = "dev.follow.music.action.FLOATING_REFRESH"
         const val ACTION_TOGGLE = "dev.follow.music.action.FLOATING_TOGGLE"
         const val ACTION_UNLOCK = "dev.follow.music.action.FLOATING_UNLOCK"
-
-        private const val CHANNEL_ID = "follow_floating_lyrics"
-        private const val NOTIFICATION_ID = 0x0F0200
-        private const val OPEN_REQUEST_CODE = 11
-        private const val TOGGLE_REQUEST_CODE = 12
-        private const val STOP_REQUEST_CODE = 13
-        private const val UNLOCK_REQUEST_CODE = 14
 
         /** 暂停后开始淡出的延迟；时间过短会在短暂停顿时出现闪烁。 */
         private const val PauseFadeDelayMs = 3_000L

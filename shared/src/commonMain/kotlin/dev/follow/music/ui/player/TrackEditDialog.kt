@@ -21,6 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.TrackEditState
+import dev.follow.music.ui.state.updateEditTitle
+import dev.follow.music.ui.state.updateEditArtist
+import dev.follow.music.ui.state.updateEditAlbum
+import dev.follow.music.ui.state.closeEditTrack
+import dev.follow.music.ui.state.saveEditTrack
+import dev.follow.music.ui.state.openMatch
 
 /**
  * 编辑歌曲信息对话框。

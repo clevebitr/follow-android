@@ -26,7 +26,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -62,6 +61,7 @@ import dev.follow.music.core.preExpandLeadMs
 import dev.follow.music.ui.lyrics.charProgressTimes
 import dev.follow.music.ui.lyrics.charSweep
 import dev.follow.music.ui.lyrics.lineProgress
+import dev.follow.music.ui.lyrics.sweepBrush
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
@@ -829,9 +829,9 @@ private fun DrawScope.drawRowContent(
     val right = charBox.left + charBox.width * sweep.fraction
     val width = row.result.size.width.toFloat()
     val brush = sweepBrush(
-        right = right,
+        solidEndPx = right - featherPx,
+        fadeEndPx = right,
         color = sung,
-        featherPx = featherPx,
         widthPx = width,
     )
     val lastRow = rowIndex.coerceIn(0, row.rowTops.lastIndex)
@@ -855,29 +855,5 @@ private fun DrawScope.drawRowContent(
                 }
             }
         }
-    }
-}
-
-/** 擦色渐变：在边界前一段渐变为透明，避免出现硬边。 */
-private fun sweepBrush(
-    right: Float,
-    color: Color,
-    featherPx: Float,
-    widthPx: Float,
-): Brush {
-    val width = widthPx.coerceAtLeast(1f)
-    val rightStop = (right / width).coerceIn(0f, 1f)
-    val edgeStop = ((right - featherPx).coerceAtLeast(0f) / width).coerceIn(0f, rightStop)
-    // 透明端沿用相同色相，避免边缘插值到透明黑后比整行点亮更灰。
-    val transparent = color.copy(alpha = 0f)
-    return if (edgeStop <= 0f) {
-        Brush.horizontalGradient(0f to color, rightStop to transparent, endX = width)
-    } else {
-        Brush.horizontalGradient(
-            0f to color,
-            edgeStop to color,
-            rightStop to transparent,
-            endX = width,
-        )
     }
 }

@@ -1,5 +1,11 @@
 package dev.follow.music.ui.library
 
+import dev.follow.music.ui.components.SheetColumn
+
+
+import dev.follow.music.ui.components.FollowSheet
+
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -40,13 +45,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +67,7 @@ import dev.follow.music.core.Track
 import dev.follow.music.core.formatDate
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.playlistCoverOf
+import dev.follow.music.core.playableOnly
 import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.InfoCard
@@ -78,6 +82,21 @@ import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.playlistById
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.setPlaylistCover
+import dev.follow.music.ui.state.deletePlaylist
+import dev.follow.music.ui.state.removeTrackFromPlaylist
+import dev.follow.music.ui.state.togglePlaylistExport
+import dev.follow.music.ui.state.closePlaylistExport
+import dev.follow.music.ui.state.confirmPlaylistExport
+import dev.follow.music.ui.state.pickSharedPlaylist
+import dev.follow.music.ui.state.resolvePlaylistMetadata
+import dev.follow.music.ui.state.playPlaylist
+import dev.follow.music.ui.state.playFromPlaylist
+import dev.follow.music.ui.state.navigateTo
+import dev.follow.music.ui.state.back
 
 /**
  * 歌单页，展示自建歌单列表。
@@ -320,24 +339,12 @@ fun PlaylistExportSheet(state: FollowAppState) {
     val dialog = state.playlistExport
     if (!dialog.visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val playlists = state.playlists()
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
     val window = LocalWindowSize.current
 
-    ModalBottomSheet(
-        onDismissRequest = { state.closePlaylistExport() },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+    FollowSheet(onDismiss = { state.closePlaylistExport() }) {
+        SheetColumn {
             Text(
                 text = "导出歌单",
                 style = MaterialTheme.typography.titleLarge,
@@ -448,7 +455,7 @@ fun PlaylistDetailScreen(
     }
     val tracksById = remember(state.library.tracks) { state.library.tracks.associateBy { it.id } }
     val coverUrl = remember(playlist, tracksById) { playlistCoverOf(playlist, tracksById) }
-    val playableTracks = tracks.filterNot { it.pendingSource }
+    val playableTracks = tracks.playableOnly()
     val pendingCount = tracks.size - playableTracks.size
 
     val clipboard = LocalClipboardManager.current
@@ -759,25 +766,14 @@ private fun PlaylistCoverSheet(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val window = LocalWindowSize.current
     val candidates = remember(tracks) { tracks.filter { !it.coverUrl.isNullOrBlank() } }
     val autoCover = remember(tracks) { tracks.firstNotNullOfOrNull { it.coverUrl?.takeIf { url -> url.isNotBlank() } } }
     val selectedCover = playlist.coverUrl
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = window.sheetMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
+    val window = LocalWindowSize.current
+
+    FollowSheet(onDismiss = onDismiss) {
+        SheetColumn {
             Text(
                 text = "歌单封面",
                 style = MaterialTheme.typography.titleLarge,

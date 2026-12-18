@@ -6,8 +6,8 @@ import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.Track
 import dev.follow.music.core.artistKey
+import dev.follow.music.core.earlierTimestamp
 import dev.follow.music.core.withParsedArtists
-import dev.follow.music.net.FollowJson
 import kotlinx.serialization.Serializable
 
 /**
@@ -36,14 +36,12 @@ private const val LIBRARY_FILE = "library.json"
 object LibraryStore {
 
     fun load(): LibraryState {
-        val text = LocalFiles.read(LIBRARY_FILE) ?: return LibraryState()
-        val state = runCatching { FollowJson.decodeFromString<LibraryState>(text) }
-            .getOrDefault(LibraryState())
+        val state = readJsonFile(LIBRARY_FILE, LibraryState.serializer(), LibraryState())
         return state.withFirstPlayedBackfill().withParsedArtists().withArtistStatsBackfill()
     }
 
     fun save(state: LibraryState) {
-        LocalFiles.writeAtomic(LIBRARY_FILE, FollowJson.encodeToString(LibraryState.serializer(), state))
+        writeJsonFile(LIBRARY_FILE, LibraryState.serializer(), state)
     }
 
     /**
@@ -88,12 +86,6 @@ object LibraryStore {
         }
 
         return if (derived.isEmpty()) this else copy(artistStats = artistStats + derived.values)
-    }
-
-    private fun earlierTimestamp(a: Long, b: Long): Long = when {
-        a <= 0L -> b
-        b <= 0L -> a
-        else -> minOf(a, b)
     }
 
     /**

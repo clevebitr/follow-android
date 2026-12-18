@@ -23,16 +23,8 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.follow.music.core.FloatingLyricsPlacement
 import dev.follow.music.core.FloatingLyricsSettings
@@ -525,32 +517,5 @@ class FloatingLyricsWindowHost(private val fallbackContext: Context) {
 
     private companion object {
         const val DoubleTapMs = 280L
-    }
-}
-
-/**
- * 浮层 Compose 内容使用的生命周期宿主。
- *
- * ComposeView 需要 LifecycleOwner 与 SavedStateRegistryOwner，
- * 服务中没有现成实现，这里提供最小实现：附加后进入 RESUMED，移除时置为 DESTROYED。
- */
-private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
-
-    private val registry = LifecycleRegistry(this)
-    private val savedStateController = SavedStateRegistryController.create(this)
-    private val store = ViewModelStore()
-
-    override val lifecycle: Lifecycle get() = registry
-    override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
-    override val viewModelStore: ViewModelStore get() = store
-
-    fun attach() {
-        savedStateController.performRestore(null)
-        registry.currentState = Lifecycle.State.RESUMED
-    }
-
-    fun destroy() {
-        registry.currentState = Lifecycle.State.DESTROYED
-        store.clear()
     }
 }

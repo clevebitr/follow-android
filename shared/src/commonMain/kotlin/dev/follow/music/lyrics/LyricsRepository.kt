@@ -1,6 +1,8 @@
 package dev.follow.music.lyrics
 
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.SEVEN_DAYS_MS
+import dev.follow.music.core.isWithinTtl
 import dev.follow.music.core.secureImageUrl
 import dev.follow.music.core.Track
 import dev.follow.music.data.LocalFiles
@@ -16,7 +18,7 @@ import kotlin.time.Clock
 // 缓存七天后过期，过期先重试再使用旧缓存
 // agents see: .agents/memories/codes/lyrics-LyricsRepository.md#七天缓存与过期回退
 /** 歌词缓存有效期；超过七天后重新匹配，仍匹配不到时使用旧缓存。 */
-const val LYRIC_CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
+const val LYRIC_CACHE_TTL_MS: Long = SEVEN_DAYS_MS
 
 /** 歌词缓存条目，记录使用的候选与写入时间，供界面显示来源并切换歌词源。 */
 @Serializable
@@ -28,7 +30,7 @@ data class CachedLyric(
 
 /** 缓存写入时间是否仍在有效期内；未记录写入时间视为已过期。 */
 internal fun isLyricCacheFresh(savedAtMs: Long, nowMs: Long): Boolean =
-    savedAtMs > 0L && nowMs - savedAtMs <= LYRIC_CACHE_TTL_MS
+    isWithinTtl(savedAtMs, nowMs, LYRIC_CACHE_TTL_MS)
 
 /**
  * 歌词获取流程。

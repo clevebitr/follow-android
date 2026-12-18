@@ -1,6 +1,5 @@
 package dev.follow.music.data
 
-import dev.follow.music.net.FollowJson
 import dev.follow.music.ui.theme.AppearanceSettings
 
 /**
@@ -12,13 +11,13 @@ private const val APPEARANCE_FILE = "appearance.json"
 
 object AppearanceStore {
 
-    fun load(): AppearanceSettings {
-        val text = LocalFiles.read(APPEARANCE_FILE) ?: return AppearanceSettings()
-        return runCatching { FollowJson.decodeFromString<AppearanceSettings>(text) }
-            .getOrDefault(AppearanceSettings())
-    }
+    fun load(): AppearanceSettings = readJsonFile(
+        APPEARANCE_FILE,
+        AppearanceSettings.serializer(),
+        AppearanceSettings(),
+    )
 
     fun save(settings: AppearanceSettings) {
-        LocalFiles.writeAtomic(APPEARANCE_FILE, FollowJson.encodeToString(AppearanceSettings.serializer(), settings))
+        writeJsonFile(APPEARANCE_FILE, AppearanceSettings.serializer(), settings)
     }
 }

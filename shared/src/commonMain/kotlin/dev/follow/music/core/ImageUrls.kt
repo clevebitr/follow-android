@@ -3,7 +3,7 @@ package dev.follow.music.core
 import kotlin.time.Clock
 
 /** 图片缓存的有效期：每七天更换一次缓存键，旧图由图片库按容量淘汰。 */
-const val IMAGE_CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
+const val IMAGE_CACHE_TTL_MS: Long = SEVEN_DAYS_MS
 
 /** 列表缩略图的请求边长，单位为像素。 */
 const val ImageThumbSmall: Int = 160

@@ -141,22 +141,22 @@ fun placeholderTrackOf(entry: SharedPlaylistTrack, id: String, addedAtMs: Long):
  * 作者为空时只比较标题，匹配不确定时不返回结果。
  */
 fun findLibraryMatchFor(shared: SharedPlaylistTrack, tracks: List<Track>): Track? {
-    val title = normalizeShareText(shared.title)
+    val title = normalizeMatchText(shared.title)
     if (title.isEmpty()) return null
-    val artist = normalizeShareText(shared.artist)
-    val candidates = tracks.filterNot { it.pendingSource }
+    val artist = normalizeMatchText(shared.artist)
+    val candidates = tracks.playableOnly()
 
     val exact = candidates.firstOrNull { track ->
-        normalizeShareText(track.title) == title &&
-            (artist.isEmpty() || track.artists.any { nameMatchesShare(it, artist) })
+        normalizeMatchText(track.title) == title &&
+            (artist.isEmpty() || track.artists.any { nameMatches(it, artist) })
     }
     if (exact != null) return exact
 
     return candidates.firstOrNull { track ->
-        val localTitle = normalizeShareText(track.title)
+        val localTitle = normalizeMatchText(track.title)
         localTitle.isNotEmpty() &&
             (localTitle.contains(title) || title.contains(localTitle)) &&
-            (artist.isEmpty() || track.artists.any { nameMatchesShare(it, artist) })
+            (artist.isEmpty() || track.artists.any { nameMatches(it, artist) })
     }
 }
 
@@ -167,19 +167,19 @@ fun findLibraryMatchFor(shared: SharedPlaylistTrack, tracks: List<Track>): Track
  * 因此再按仅标题匹配（与趋势页的本地匹配规则相同），匹配不确定时不返回结果。
  */
 fun findPlaceholderToClaim(tracks: List<Track>, title: String, artist: String): Track? {
-    val targetTitle = normalizeShareText(title)
+    val targetTitle = normalizeMatchText(title)
     if (targetTitle.isEmpty()) return null
-    val targetArtist = normalizeShareText(artist)
+    val targetArtist = normalizeMatchText(artist)
     val pending = tracks.filter { it.pendingSource }
 
     val exact = pending.firstOrNull { track ->
-        normalizeShareText(track.title) == targetTitle &&
-            (targetArtist.isEmpty() || nameMatchesShare(track.artist, targetArtist))
+        normalizeMatchText(track.title) == targetTitle &&
+            (targetArtist.isEmpty() || nameMatches(track.artist, targetArtist))
     }
     if (exact != null) return exact
 
     return pending.firstOrNull { track ->
-        val localTitle = normalizeShareText(track.title)
+        val localTitle = normalizeMatchText(track.title)
         localTitle.isNotEmpty() && (localTitle.contains(targetTitle) || targetTitle.contains(localTitle))
     }
 }
@@ -197,21 +197,3 @@ fun replacePlaylistTrackId(playlists: List<Playlist>, fromId: String, toId: Stri
             )
         }
     }
-
-/** 判断本机作者名与分享文件中的作者名是否存在包含关系，兼容合作者写法差异。 */
-private fun nameMatchesShare(localName: String, remoteArtist: String): Boolean {
-    val local = normalizeShareText(localName)
-    if (local.isEmpty()) return false
-    return local.contains(remoteArtist) || remoteArtist.contains(local)
-}
-
-// 正则使用顶层常量，避免重复编译
-// agents see: .agents/memories/codes/core-PlaylistShare.md#归一化正则
-private val SHARE_BRACKET = Regex("""[（(【\[].*?[)）】\]]""")
-private val SHARE_PUNCTUATION = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
-
-/** 去除括号内容、空白与标点并转为小写，减少双方分享内容的写法差异。 */
-private fun normalizeShareText(text: String): String = SHARE_PUNCTUATION.replace(
-    SHARE_BRACKET.replace(text.lowercase(), ""),
-    "",
-)

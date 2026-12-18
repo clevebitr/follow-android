@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -28,7 +27,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import dev.follow.music.core.LoudnessMath
 import dev.follow.music.core.LoudnessRecord
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AppearanceStore
@@ -37,13 +35,12 @@ import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.LoudnessStore
 import dev.follow.music.net.FOLLOW_USER_AGENT
 import dev.follow.music.platform.AppContextHolder
+import dev.follow.music.platform.NotificationIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -66,29 +63,29 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 class FollowPlaybackService : MediaSessionService() {
 
-    private var player: ExoPlayer? = null
-    private var processor: LoudnessNormalizerProcessor? = null
-    private var session: MediaSession? = null
-    private var liveUpdate: PlaybackLiveUpdate? = null
+    internal var player: ExoPlayer? = null
+    internal var processor: LoudnessNormalizerProcessor? = null
+    internal var session: MediaSession? = null
+    internal var liveUpdate: PlaybackLiveUpdate? = null
     private lateinit var dataSourceFactory: DataSource.Factory
     private var httpClient: OkHttpClient? = null
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val loudnessRecords = ConcurrentHashMap<String, LoudnessRecord>()
-    private var boundActiveTrackId: String? = null
-    private var watchJob: Job? = null
+    internal val loudnessRecords = ConcurrentHashMap<String, LoudnessRecord>()
+    internal var boundActiveTrackId: String? = null
+    internal var watchJob: Job? = null
 
     // 交叉淡化状态只由主线程改写
-    private var crossfadePhase = CrossfadePhase.Idle
-    private var secondaryPlayer: ExoPlayer? = null
-    private var secondaryProcessor: LoudnessNormalizerProcessor? = null
-    private var secondaryTrackId: String? = null
-    private var crossfadeSourceIndex: Int = C.INDEX_UNSET
-    private var crossfadeStartedAtMs: Long = 0L
-    private var crossfadeDurationMs: Long = 0L
+    internal var crossfadePhase = CrossfadePhase.Idle
+    internal var secondaryPlayer: ExoPlayer? = null
+    internal var secondaryProcessor: LoudnessNormalizerProcessor? = null
+    internal var secondaryTrackId: String? = null
+    internal var crossfadeSourceIndex: Int = C.INDEX_UNSET
+    internal var crossfadeStartedAtMs: Long = 0L
+    internal var crossfadeDurationMs: Long = 0L
 
-    private val playerListener = object : Player.Listener {
+    internal val playerListener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             if (p !== player) return
             syncActiveTrack(p)
@@ -236,7 +233,7 @@ class FollowPlaybackService : MediaSessionService() {
     }
 
     /** 用统一的数据源、音频属性与响度处理器创建播放器。 */
-    private fun createPlayer(
+    internal fun createPlayer(
         handleAudioFocus: Boolean,
         publishesRhythm: Boolean,
     ): Pair<ExoPlayer, LoudnessNormalizerProcessor> {
@@ -273,7 +270,7 @@ class FollowPlaybackService : MediaSessionService() {
 
     // ---------------------------------------------------------------- 响度缓存
 
-    private fun syncActiveTrack(active: Player) {
+    internal fun syncActiveTrack(active: Player) {
         val id = active.currentMediaItem?.mediaId
         val activeProcessor = processor
         if (id != boundActiveTrackId) {
@@ -290,194 +287,10 @@ class FollowPlaybackService : MediaSessionService() {
         ioScope.launch { LoudnessStore.save(snapshot) }
     }
 
-    // ---------------------------------------------------------------- 交叉淡化
-
-    private fun startCrossfadeWatch() {
-        if (watchJob != null) return
-        watchJob = serviceScope.launch {
-            while (isActive) {
-                val fading = crossfadePhase == CrossfadePhase.Fading
-                delay(if (fading) CROSSFADE_TICK_MS else CROSSFADE_WATCH_MS)
-                tickCrossfade()
-            }
-        }
-    }
-
-    private fun tickCrossfade() {
-        val active = player ?: return
-        val settings = AudioProcessingRuntime.settings
-        val fadeMs = settings.crossfadeMs
-        if (!settings.crossfadeEnabled || fadeMs <= 0L) {
-            if (crossfadePhase != CrossfadePhase.Idle) cancelCrossfade()
-            return
-        }
-        when (crossfadePhase) {
-            CrossfadePhase.Idle -> maybePrepareCrossfade(active, fadeMs)
-            CrossfadePhase.Prepared -> maybeStartFade(active, fadeMs)
-            CrossfadePhase.Fading -> updateFade(active)
-        }
-    }
-
-    private fun maybePrepareCrossfade(active: ExoPlayer, fadeMs: Long) {
-        if (!active.isPlaying || active.playbackState != Player.STATE_READY) return
-        if (active.repeatMode == Player.REPEAT_MODE_ONE) return
-        val duration = active.duration
-        if (duration <= 0L) return
-        val remaining = duration - active.currentPosition
-        val lead = fadeMs + CROSSFADE_PRELOAD_LEAD_MS
-        if (remaining <= 0L || remaining > lead) return
-
-        val nextIndex = active.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET || nextIndex == active.currentMediaItemIndex) return
-        val nextItem = runCatching { active.getMediaItemAt(nextIndex) }.getOrNull() ?: return
-        val nextId = nextItem.mediaId
-
-        val (secondary, secondaryProc) = createPlayer(handleAudioFocus = false, publishesRhythm = false)
-        secondary.repeatMode = active.repeatMode
-        secondary.shuffleModeEnabled = active.shuffleModeEnabled
-        secondary.setMediaItem(nextItem)
-        secondary.volume = 0f
-        secondaryProc.startTrack(nextId, loudnessRecords[nextId])
-        secondary.prepare()
-
-        secondaryPlayer = secondary
-        secondaryProcessor = secondaryProc
-        secondaryTrackId = nextId
-        crossfadeSourceIndex = active.currentMediaItemIndex
-        crossfadePhase = CrossfadePhase.Prepared
-    }
-
-    private fun maybeStartFade(active: ExoPlayer, fadeMs: Long) {
-        val secondary = secondaryPlayer
-        if (secondary == null || !active.isPlaying || active.repeatMode == Player.REPEAT_MODE_ONE ||
-            active.currentMediaItemIndex != crossfadeSourceIndex
-        ) {
-            cancelCrossfade()
-            return
-        }
-        if (secondary.playbackState != Player.STATE_READY) {
-            if (secondary.playerError != null) {
-                cancelCrossfade()
-                return
-            }
-            val remaining = active.duration - active.currentPosition
-            if (active.duration > 0L && remaining < CROSSFADE_MIN_DURATION_MS) cancelCrossfade()
-            return
-        }
-        val duration = active.duration
-        if (duration <= 0L) return
-        val remaining = duration - active.currentPosition
-        if (remaining <= 0L) {
-            cancelCrossfade()
-            return
-        }
-        if (remaining > fadeMs) return
-
-        crossfadeDurationMs = minOf(fadeMs, remaining).coerceAtLeast(CROSSFADE_MIN_DURATION_MS)
-        crossfadeStartedAtMs = SystemClock.elapsedRealtime()
-        crossfadePhase = CrossfadePhase.Fading
-        active.volume = 1f
-        secondary.volume = 0f
-        secondary.play()
-    }
-
-    private fun updateFade(active: ExoPlayer) {
-        val secondary = secondaryPlayer
-        if (secondary == null || secondary.playerError != null || !active.playWhenReady || !active.isPlaying) {
-            cancelCrossfade()
-            return
-        }
-        if (active.repeatMode == Player.REPEAT_MODE_ONE || active.currentMediaItemIndex != crossfadeSourceIndex) {
-            // 主播放器已自动切到下一首：若下一首就是辅助实例的曲目，则直接交接。
-            if (active.currentMediaItem?.mediaId == secondaryTrackId) {
-                active.volume = 0f
-                secondary.volume = 1f
-                handoverCrossfade()
-            } else {
-                cancelCrossfade()
-            }
-            return
-        }
-
-        val progress = if (crossfadeDurationMs <= 0L) {
-            1f
-        } else {
-            ((SystemClock.elapsedRealtime() - crossfadeStartedAtMs).toFloat() / crossfadeDurationMs)
-                .coerceIn(0f, 1f)
-        }
-        val (outGain, inGain) = LoudnessMath.crossfadeGains(progress)
-        active.volume = outGain
-        secondary.volume = inGain
-
-        val remaining = active.duration - active.currentPosition
-        val nearEnd = active.duration > 0L && remaining <= CROSSFADE_HANDOVER_GUARD_MS
-        if (progress >= 1f || nearEnd) {
-            active.volume = 0f
-            secondary.volume = 1f
-            handoverCrossfade()
-        }
-    }
-
-    /** 把 MediaSession 的播放器切换为已准备好下一首的辅助实例，并释放旧播放器。 */
-    private fun handoverCrossfade() {
-        val oldPlayer = player ?: return
-        val oldProcessor = processor
-        val nextPlayer = secondaryPlayer
-        val nextProcessor = secondaryProcessor
-        val nextId = secondaryTrackId
-
-        crossfadePhase = CrossfadePhase.Idle
-        secondaryPlayer = null
-        secondaryProcessor = null
-        secondaryTrackId = null
-        crossfadeDurationMs = 0L
-        crossfadeSourceIndex = C.INDEX_UNSET
-
-        if (nextPlayer == null || nextProcessor == null) {
-            cancelCrossfade()
-            return
-        }
-
-        oldPlayer.volume = 0f
-        nextPlayer.volume = 1f
-        oldPlayer.removeListener(playerListener)
-        oldProcessor?.setPublishesRhythm(false)
-        nextProcessor.setPublishesRhythm(true)
-
-        player = nextPlayer
-        processor = nextProcessor
-        boundActiveTrackId = nextId
-        session?.setPlayer(nextPlayer)
-        nextPlayer.addListener(playerListener)
-        liveUpdate?.attach(nextPlayer)
-
-        oldProcessor?.finishTrack()
-        runCatching { oldPlayer.release() }
-        syncActiveTrack(nextPlayer)
-    }
-
-    private fun cancelCrossfade() {
-        val secondary = secondaryPlayer
-        val secondaryProc = secondaryProcessor
-        crossfadePhase = CrossfadePhase.Idle
-        secondaryPlayer = null
-        secondaryProcessor = null
-        secondaryTrackId = null
-        crossfadeDurationMs = 0L
-        crossfadeSourceIndex = C.INDEX_UNSET
-        if (secondary != null) {
-            secondaryProc?.setPublishesRhythm(false)
-            secondaryProc?.finishTrack()
-            runCatching { secondary.release() }
-        }
-        player?.volume = 1f
-        processor?.setPublishesRhythm(true)
-    }
-
     private fun buildMediaNotificationProvider(): DefaultMediaNotificationProvider {
         val provider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
-            .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+            .setNotificationId(NotificationIds.Playback)
             .build()
         provider.setSmallIcon(notificationIconRes(this))
         return provider
@@ -500,30 +313,12 @@ class FollowPlaybackService : MediaSessionService() {
         manager.createNotificationChannel(PlaybackLiveUpdate.channel())
     }
 
-    private enum class CrossfadePhase { Idle, Prepared, Fading }
-
     companion object {
         const val PLAYBACK_CHANNEL_ID = "follow_playback"
         const val LIVE_UPDATE_CHANNEL_ID = "follow_playback_progress"
 
-        private const val PLAYBACK_NOTIFICATION_ID = 0x0F0100
         private const val NOTIFICATION_ICON_NAME = "ic_notification"
         private const val EXTRA_OPEN_PLAYER = "dev.follow.music.extra.OPEN_PLAYER"
-
-        /** 交叉淡化空闲时的检查间隔。 */
-        private const val CROSSFADE_WATCH_MS = 120L
-
-        /** 淡化进行时的音量刷新间隔。 */
-        private const val CROSSFADE_TICK_MS = 16L
-
-        /** 提前创建辅助播放器预载下一首的时间余量。 */
-        private const val CROSSFADE_PRELOAD_LEAD_MS = 2_000L
-
-        /** 剩余时长不足此值时不开始淡化，由播放器自然切歌。 */
-        private const val CROSSFADE_MIN_DURATION_MS = 350L
-
-        /** 距结尾不足此值时提前交接，避免主播放器自动切歌。 */
-        private const val CROSSFADE_HANDOVER_GUARD_MS = 150L
 
         private val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

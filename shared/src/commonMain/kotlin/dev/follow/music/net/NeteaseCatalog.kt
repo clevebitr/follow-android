@@ -4,6 +4,7 @@ import dev.follow.music.core.AlbumDetail
 import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.RemoteSong
+import dev.follow.music.core.normalizePunctuationText
 import dev.follow.music.core.secureImageUrl
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -21,8 +22,6 @@ import kotlinx.serialization.Serializable
  * 之间切换，解析时同时识别两种字段，取实际存在的那个。
  */
 object NeteaseCatalog {
-
-    private const val REFERER = "https://music.163.com/"
 
     /** 一页专辑张数与一页歌曲条数，分别对应横向卡片与列表，避免一次请求过多条目。 */
     const val ALBUM_PAGE_SIZE = 30
@@ -107,7 +106,7 @@ object NeteaseCatalog {
 
     suspend fun albums(artistId: Long, offset: Int, limit: Int = ALBUM_PAGE_SIZE): AlbumPage {
         val body = FollowHttp.get("https://music.163.com/api/artist/albums/$artistId") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("limit", limit)
             parameter("offset", offset)
         }.bodyAsText()
@@ -133,7 +132,7 @@ object NeteaseCatalog {
         order: String = "hot",
     ): SongPage {
         val body = FollowHttp.get("https://music.163.com/api/v1/artist/songs") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("id", artistId)
             parameter("offset", offset)
             parameter("limit", limit)
@@ -152,7 +151,7 @@ object NeteaseCatalog {
 
     suspend fun album(albumId: Long): AlbumDetail {
         val body = FollowHttp.get("https://music.163.com/api/v1/album/$albumId") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
         }.bodyAsText()
 
         val root = FollowJson.decodeFromString<AlbumDetailRoot>(body)
@@ -180,7 +179,7 @@ object NeteaseCatalog {
         if (albumName.isBlank()) return null
 
         val body = FollowHttp.get("https://music.163.com/api/search/get/web") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             parameter("csrf_token", "")
             parameter("s", query)
             parameter("type", 10)
@@ -201,14 +200,14 @@ object NeteaseCatalog {
         artistName: String,
         albumName: String,
     ): Long? {
-        val targetAlbum = normalize(albumName)
+        val targetAlbum = normalizePunctuationText(albumName)
         if (targetAlbum.isEmpty()) return null
-        val targetArtist = normalize(artistName)
+        val targetArtist = normalizePunctuationText(artistName)
 
-        val exactName = candidates.filter { normalize(it.second) == targetAlbum }
+        val exactName = candidates.filter { normalizePunctuationText(it.second) == targetAlbum }
         val pool = exactName.ifEmpty {
             candidates.filter { candidate ->
-                val name = normalize(candidate.second)
+                val name = normalizePunctuationText(candidate.second)
                 name.isNotEmpty() && (name.contains(targetAlbum) || targetAlbum.contains(name))
             }
         }
@@ -217,7 +216,7 @@ object NeteaseCatalog {
         if (targetArtist.isNotEmpty()) {
             val artistMatch = pool.firstOrNull { candidate ->
                 candidate.third.any { name ->
-                    val normalized = normalize(name)
+                    val normalized = normalizePunctuationText(name)
                     normalized.isNotEmpty() &&
                         (normalized.contains(targetArtist) || targetArtist.contains(normalized))
                 }
@@ -244,7 +243,4 @@ object NeteaseCatalog {
         )
     }
 
-    private fun normalize(text: String): String = NORMALIZE_PATTERN.replace(text.lowercase(), "")
-
-    private val NORMALIZE_PATTERN = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
 }

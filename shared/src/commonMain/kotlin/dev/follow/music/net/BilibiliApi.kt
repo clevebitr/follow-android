@@ -27,7 +27,6 @@ class ResolveException(message: String) : Exception(message)
 // agents see: .agents/memories/codes/net-BilibiliApi.md#短链跳转与错误提示
 object BilibiliApi {
 
-    private const val REFERER = "https://www.bilibili.com/"
     private const val API = "https://api.bilibili.com"
 
     @Serializable
@@ -210,7 +209,7 @@ object BilibiliApi {
 
     private suspend inline fun <reified T> biliGet(url: String): Envelope<T> {
         val response: HttpResponse = FollowHttp.get(url) {
-            header("Referer", REFERER)
+            header("Referer", BILIBILI_REFERER)
         }
         if (response.status.value !in 200..299) {
             throw ResolveException("哔哩哔哩接口返回 HTTP ${response.status.value}")

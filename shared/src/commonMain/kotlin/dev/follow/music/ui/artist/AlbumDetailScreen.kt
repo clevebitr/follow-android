@@ -57,6 +57,10 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.state.openArtist
+import dev.follow.music.ui.state.popDetail
+import dev.follow.music.ui.state.refreshTopDetail
+import dev.follow.music.ui.state.playRemoteSong
 
 /**
  * 专辑详情页：封面、发行信息、简介与曲目列表。
@@ -84,107 +88,107 @@ fun AlbumDetailScreen(
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // 顶栏图标需要跟随主题前景色，未指定时在没有外层 Surface 的情况下会显示为黑色。
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .widthIn(max = window.contentMaxWidth)
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = { state.popDetail() }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                }
-                Text(
-                    text = album?.name?.ifBlank { detailState.name }
-                        ?: detailState.name.ifBlank { "专辑" },
-                    style = FollowTypeEmphasized.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                )
-                IconButton(onClick = { state.refreshTopDetail() }, enabled = !detailState.refreshing) {
-                    if (detailState.refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { state.popDetail() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                    Text(
+                        text = album?.name?.ifBlank { detailState.name }
+                            ?: detailState.name.ifBlank { "专辑" },
+                        style = FollowTypeEmphasized.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                    IconButton(onClick = { state.refreshTopDetail() }, enabled = !detailState.refreshing) {
+                        if (detailState.refreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新")
+                        }
                     }
                 }
-            }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .widthIn(max = window.contentMaxWidth)
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when {
-                    album != null -> {
-                        item(key = "header") {
-                            AlbumHeader(
-                                coverUrl = album.coverUrl,
-                                name = album.name,
-                                artists = album.artists,
-                                publishTimeMs = album.publishTimeMs,
-                                company = album.company,
-                                songCount = album.songs.size,
-                                description = album.description,
-                                onSelectArtist = { artist -> state.openArtist(artist.name, artist.id) },
-                            )
-                        }
-
-                        item(key = "tracks-title") {
-                            DetailSectionTitle(
-                                if (album.songs.isNotEmpty()) "曲目 · ${album.songs.size} 首" else "曲目",
-                            )
-                        }
-
-                        if (album.songs.isEmpty()) {
-                            item(key = "tracks-empty") { DetailEmptyCaption("暂无曲目") }
-                        } else {
-                            itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
-                                RemoteSongRow(
-                                    song = song,
-                                    localMatched = localMatches[song] != null,
-                                    leadingNumber = song.trackNumber.takeIf { it > 0 } ?: (index + 1),
-                                    onClick = { selectedSong = song },
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .widthIn(max = window.contentMaxWidth)
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when {
+                        album != null -> {
+                            item(key = "header") {
+                                AlbumHeader(
+                                    coverUrl = album.coverUrl,
+                                    name = album.name,
+                                    artists = album.artists,
+                                    publishTimeMs = album.publishTimeMs,
+                                    company = album.company,
+                                    songCount = album.songs.size,
+                                    description = album.description,
+                                    onSelectArtist = { artist -> state.openArtist(artist.name, artist.id) },
                                 )
                             }
+
+                            item(key = "tracks-title") {
+                                DetailSectionTitle(
+                                    if (album.songs.isNotEmpty()) "曲目 · ${album.songs.size} 首" else "曲目",
+                                )
+                            }
+
+                            if (album.songs.isEmpty()) {
+                                item(key = "tracks-empty") { DetailEmptyCaption("暂无曲目") }
+                            } else {
+                                itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
+                                    RemoteSongRow(
+                                        song = song,
+                                        localMatched = localMatches[song] != null,
+                                        leadingNumber = song.trackNumber.takeIf { it > 0 } ?: (index + 1),
+                                        onClick = { selectedSong = song },
+                                    )
+                                }
+                            }
                         }
-                    }
 
-                    detailState.loading -> item(key = "loading") {
-                        DetailLoadingRow("正在拉取专辑详情")
-                    }
+                        detailState.loading -> item(key = "loading") {
+                            DetailLoadingRow("正在拉取专辑详情")
+                        }
 
-                    detailState.failure != null -> item(key = "failure") {
-                        DetailFailureRow(
-                            message = detailState.failure,
-                            title = "专辑详情拉取失败",
-                            onRetry = { state.refreshTopDetail() },
-                        )
-                    }
+                        detailState.failure != null -> item(key = "failure") {
+                            DetailFailureRow(
+                                message = detailState.failure,
+                                title = "专辑详情拉取失败",
+                                onRetry = { state.refreshTopDetail() },
+                            )
+                        }
 
-                    else -> item(key = "empty") {
-                        DetailEmptyCaption(detailState.name.ifBlank { "专辑" })
+                        else -> item(key = "empty") {
+                            DetailEmptyCaption(detailState.name.ifBlank { "专辑" })
+                        }
                     }
                 }
             }
-        }
         }
 
         selectedSong?.let { song ->

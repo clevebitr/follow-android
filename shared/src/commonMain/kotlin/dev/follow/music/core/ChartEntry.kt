@@ -44,38 +44,20 @@ fun matchLocalTrack(tracks: List<Track>, entry: ChartEntry): Track? =
 fun matchLocalTrack(tracks: List<Track>, rawTitle: String, rawArtist: String): Track? {
     if (tracks.isEmpty()) return null
 
-    val title = normalizeChartText(rawTitle)
+    val title = normalizeMatchText(rawTitle)
     if (title.isEmpty()) return null
-    val artist = normalizeChartText(rawArtist)
-    val candidates = tracks.filterNot { it.pendingSource }
+    val artist = normalizeMatchText(rawArtist)
+    val candidates = tracks.playableOnly()
     if (candidates.isEmpty()) return null
 
     val exact = candidates.firstOrNull { track ->
-        normalizeChartText(track.title) == title &&
+        normalizeMatchText(track.title) == title &&
             (artist.isEmpty() || track.artists.any { name -> nameMatches(name, artist) })
     }
     if (exact != null) return exact
 
     return candidates.firstOrNull { track ->
-        val localTitle = normalizeChartText(track.title)
+        val localTitle = normalizeMatchText(track.title)
         localTitle.isNotEmpty() && (localTitle.contains(title) || title.contains(localTitle))
     }
 }
-
-/** 榜单与曲库对合作者的写法可能不同，对单个名字做双向包含判断。 */
-private fun nameMatches(localName: String, remoteArtist: String): Boolean {
-    val local = normalizeChartText(localName)
-    if (local.isEmpty()) return false
-    return local.contains(remoteArtist) || remoteArtist.contains(local)
-}
-
-// 正则使用常量，避免每次调用重新编译
-// agents see: .agents/memories/codes/core-ChartEntry.md#匹配开销
-private val BRACKET_PATTERN = Regex("""[（(【\[].*?[)）】\]]""")
-private val PUNCTUATION_PATTERN = Regex("""[\s\-_/·:：,，.。!！?？'"“”‘’]""")
-
-/** 转为小写并去除括号内容与标点，减少不同写法造成的匹配失败。 */
-private fun normalizeChartText(text: String): String = PUNCTUATION_PATTERN.replace(
-    BRACKET_PATTERN.replace(text.lowercase(), ""),
-    "",
-)

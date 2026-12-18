@@ -74,6 +74,9 @@ data class Track(
         get() = if (displayArtist.isBlank()) title else "$displayArtist · $title"
 }
 
+/** 过滤没有音频源的占位曲目，它们不参与播放、随机队列与统计。 */
+fun List<Track>.playableOnly(): List<Track> = filterNot { it.pendingSource }
+
 /** 会话内可播放的曲目：曲目本身加一条临时音频地址。 */
 data class PlayableTrack(
     val track: Track,

@@ -12,16 +12,16 @@ import java.io.File
 actual object StorageAdmin {
 
     private val root: File
-        get() = File(AppContextHolder.context.filesDir, "follow")
+        get() = StoragePaths.root()
 
     actual fun rootPath(): String = root.absolutePath
 
-    actual fun logPath(): String = File(root, "logs/follow.log").absolutePath
+    actual fun logPath(): String = File(root, StoragePaths.LOG_FILE).absolutePath
 
     actual fun usage(): List<StorageUsage> = listOf(
         StorageUsage(
             label = "歌词缓存",
-            bytes = directorySize(File(root, "lyrics")),
+            bytes = directorySize(File(root, StoragePaths.LYRICS_DIR)),
             detail = "每首曲目一份解析结果",
         ),
         StorageUsage(
@@ -31,22 +31,22 @@ actual object StorageAdmin {
         ),
         StorageUsage(
             label = "运行日志",
-            bytes = File(root, "logs/follow.log").takeIf { it.isFile }?.length() ?: 0L,
+            bytes = File(root, StoragePaths.LOG_FILE).takeIf { it.isFile }?.length() ?: 0L,
             detail = "超过 256KB 自动截断",
         ),
         StorageUsage(
             label = "曲库数据",
-            bytes = File(root, "library.json").takeIf { it.isFile }?.length() ?: 0L,
+            bytes = File(root, StoragePaths.LIBRARY_FILE).takeIf { it.isFile }?.length() ?: 0L,
             detail = "曲目、歌单与播放进度",
         ),
     )
 
     actual fun clearMediaCaches(): Long {
-        val before = directorySize(File(root, "lyrics")) + imageCacheSize() + remoteCatalogSize()
-        File(root, "lyrics").deleteRecursively()
-        File(root, "remote").deleteRecursively()
+        val before = directorySize(File(root, StoragePaths.LYRICS_DIR)) + imageCacheSize() + remoteCatalogSize()
+        File(root, StoragePaths.LYRICS_DIR).deleteRecursively()
+        File(root, StoragePaths.REMOTE_DIR).deleteRecursively()
         SingletonImageLoader.get(AppContextHolder.context).diskCache?.clear()
-        val after = directorySize(File(root, "lyrics")) + imageCacheSize() + remoteCatalogSize()
+        val after = directorySize(File(root, StoragePaths.LYRICS_DIR)) + imageCacheSize() + remoteCatalogSize()
         return (before - after).coerceAtLeast(0L)
     }
 
@@ -57,7 +57,7 @@ actual object StorageAdmin {
     }
 
     actual fun clearLogs() {
-        LocalFiles.remove("logs/follow.log")
+        LocalFiles.remove(StoragePaths.LOG_FILE)
     }
 
     private fun imageCacheSize(): Long =
@@ -65,7 +65,7 @@ actual object StorageAdmin {
             .getOrDefault(0L)
 
     /** 歌手、专辑与歌曲目录的缓存，随媒体缓存一并清除，不在占用列表中单独显示。 */
-    private fun remoteCatalogSize(): Long = directorySize(File(root, "remote"))
+    private fun remoteCatalogSize(): Long = directorySize(File(root, StoragePaths.REMOTE_DIR))
 
     private fun directorySize(directory: File): Long {
         if (!directory.exists()) return 0L

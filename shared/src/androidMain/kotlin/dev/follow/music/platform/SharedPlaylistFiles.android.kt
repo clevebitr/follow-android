@@ -13,31 +13,19 @@ import java.io.File
  * 共享层的按钮只发起一次选择并接收文本回调，无法取得选择器时按取消处理。
  */
 object SharedPlaylistPicker {
-    private var launcher: ActivityResultLauncher<Array<String>>? = null
-    private var pending: ((String?) -> Unit)? = null
+    private val gate = ActivityResultGate<String>()
 
     fun attach(launcher: ActivityResultLauncher<Array<String>>) {
-        this.launcher = launcher
+        gate.attach(launcher)
     }
 
     fun launch(onLoaded: (String?) -> Unit) {
-        val target = launcher
-        if (target == null) {
-            onLoaded(null)
-            return
-        }
-        pending = onLoaded
-        runCatching { target.launch(arrayOf("application/json", "text/plain")) }
-            .onFailure {
-                pending = null
-                onLoaded(null)
-            }
+        gate.launch(arrayOf("application/json", "text/plain")) { text -> onLoaded(text) }
     }
 
     /** 选择器返回后取出文本；[uri] 为空表示用户取消。 */
     fun deliver(uri: Uri?) {
-        val callback = pending ?: return
-        pending = null
+        val callback = gate.takePending() ?: return
         callback(uri?.let { readText(it) })
     }
 

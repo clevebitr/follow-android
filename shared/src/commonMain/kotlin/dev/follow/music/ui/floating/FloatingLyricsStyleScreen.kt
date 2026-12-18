@@ -57,6 +57,11 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.state.previewFloatingLyricsStyle
+import dev.follow.music.ui.state.commitFloatingLyricsStyle
+import dev.follow.music.ui.state.updateFloatingLyricsStyle
+import dev.follow.music.ui.state.resetFloatingLyricsStyle
+import dev.follow.music.ui.state.back
 
 /** 样式页的帮助内容。 */
 private val FloatingLyricsHelp = HelpContent(

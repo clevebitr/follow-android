@@ -80,7 +80,7 @@ fun listeningStats(
     zone: TimeZone = TimeZone.currentSystemDefault(),
 ): ListeningStats {
     // 占位曲目只有元数据、没有音频源，不计入曲库数量与艺人/曲目统计。
-    val visibleTracks = tracks.filterNot { it.pendingSource }
+    val visibleTracks = tracks.playableOnly()
     if (visibleTracks.isEmpty()) return ListeningStats()
 
     val byId = visibleTracks.associateBy { it.id }

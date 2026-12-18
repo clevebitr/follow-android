@@ -94,8 +94,8 @@ private fun Track.artistSortKey(): String =
  */
 fun continueListeningTrack(tracks: List<Track>): Track? =
     tracks
+        .playableOnly()
         .asSequence()
-        .filterNot { it.pendingSource }
         .filter { resumePointMs(it) > 0L }
         .maxWithOrNull(
             compareBy<Track> { it.lastPlayedAtMs }.thenBy { resumePointMs(it) },
@@ -104,8 +104,8 @@ fun continueListeningTrack(tracks: List<Track>): Track? =
 /** 「最近添加」：按加入时间倒序取前 [limit] 首，占位曲目不参与筛选。 */
 fun recentlyAddedTracks(tracks: List<Track>, limit: Int = HomeSectionLimit): List<Track> =
     tracks
+        .playableOnly()
         .asSequence()
-        .filterNot { it.pendingSource }
         .sortedByDescending { it.addedAtMs }
         .take(limit)
         .toList()

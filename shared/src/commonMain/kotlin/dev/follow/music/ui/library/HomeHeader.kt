@@ -55,6 +55,7 @@ import dev.follow.music.core.recentlyAddedTracks
 import dev.follow.music.core.resumePointMs
 import dev.follow.music.core.topListenTrackForArtist
 import dev.follow.music.core.topListenedArtists
+import dev.follow.music.core.playableOnly
 import dev.follow.music.ui.components.CoverArt
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.state.FollowAppState
@@ -66,6 +67,13 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
 import dev.follow.music.ui.theme.currentIsDarkTheme
 import dev.follow.music.ui.theme.rememberFluidColors
+import dev.follow.music.ui.state.playlists
+import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.openArtist
+import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.resumeFrom
+import dev.follow.music.ui.state.shuffleAll
+import dev.follow.music.ui.state.navigateTo
 
 /** 聚合块入场动画的总时长；各段的错落入场都在这一条进度内完成。 */
 private const val HomeEntranceMs = 420
@@ -122,7 +130,7 @@ internal fun HomeHeader(
     val resumeTrack = remember(tracks) { continueListeningTrack(tracks) }
     // 没有可续播的曲目时主卡不隐藏，改用最新加入的一首作为「开始收听」。
     val heroTrack = remember(resumeTrack, tracks) {
-        resumeTrack ?: tracks.filterNot { it.pendingSource }.maxByOrNull { it.addedAtMs }
+        resumeTrack ?: tracks.playableOnly().maxByOrNull { it.addedAtMs }
     }
     val recentAdded = remember(tracks) { recentlyAddedTracks(tracks) }
     val playlists = state.playlists()

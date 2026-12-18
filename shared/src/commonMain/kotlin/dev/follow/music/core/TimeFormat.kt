@@ -57,7 +57,7 @@ fun formatYear(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()):
     return "$year 年"
 }
 
-    /** 时刻，如 `13:05`，按 24 小时制补零。 */
+/** 时刻，如 `13:05`，按 24 小时制补零。 */
 fun formatClock(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     val moment = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
     val hour = moment.hour.toString().padStart(2, '0')
@@ -68,3 +68,24 @@ fun formatClock(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault())
 /** 日期与时间，如 `2026年12月14日 13:05`。 */
 fun formatDateTime(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String =
     "${formatDate(epochMs, zone)} ${formatClock(epochMs, zone)}"
+
+/** 文件大小，按 KB、MB 取整显示。 */
+fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes B"
+}
+
+/** 缓存有效期：七天（毫秒）。 */
+const val SEVEN_DAYS_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+/** 记录时间仍在有效期内；未记录写入时间时视为已过期。 */
+internal fun isWithinTtl(savedAtMs: Long, nowMs: Long, ttlMs: Long): Boolean =
+    savedAtMs > 0L && nowMs - savedAtMs <= ttlMs
+
+/** 取两个时间戳中较早的一个，0 及以下视为未记录。 */
+internal fun earlierTimestamp(a: Long, b: Long): Long = when {
+    a <= 0L -> b
+    b <= 0L -> a
+    else -> minOf(a, b)
+}

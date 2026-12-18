@@ -21,8 +21,6 @@ import kotlinx.serialization.Serializable
  */
 object NeteaseCharts {
 
-    private const val REFERER = "https://music.163.com/"
-
     @Serializable
     private data class ChartRoot(
         val playlist: ChartPlaylist? = null,
@@ -57,7 +55,7 @@ object NeteaseCharts {
     /** 抓取指定榜单，按接口返回顺序生成名次。 */
     suspend fun fetch(chart: MusicChart, limit: Int = CHART_LIMIT): Result<List<ChartEntry>> = runCatching {
         val body = FollowHttp.get("https://music.163.com/api/playlist/detail") {
-            header("Referer", REFERER)
+            header("Referer", NETEASE_REFERER)
             header("Accept", "application/json")
             parameter("id", chart.remoteId)
             parameter("n", limit)
