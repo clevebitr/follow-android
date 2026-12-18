@@ -286,6 +286,32 @@ private fun CoverStatsCards(
                 value = formatOffsetLabel(track?.lyricOffsetMs ?: 0L),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InfoPair(
+                    label = "曲风",
+                    value = track?.genres?.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                InfoPair(
+                    label = "BPM",
+                    value = track?.bpm?.takeIf { it > 0 }?.toString() ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InfoPair(
+                    label = "语种",
+                    value = track?.language?.takeIf { it.isNotBlank() } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                InfoPair(
+                    label = "标签",
+                    value = track?.tags?.takeIf { it.isNotEmpty() }?.joinToString("、") ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))

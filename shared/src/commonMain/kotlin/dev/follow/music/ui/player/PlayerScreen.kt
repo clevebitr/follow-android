@@ -111,6 +111,7 @@ import dev.follow.music.ui.state.openPlaylistPicker
 import dev.follow.music.ui.state.openEditTrack
 import dev.follow.music.ui.state.openMatch
 import dev.follow.music.ui.state.play
+import dev.follow.music.ui.state.toggleQueueShuffle
 import dev.follow.music.ui.state.openQueuePanel
 
 /**
@@ -746,7 +747,7 @@ private fun PlayerControlsHost(
         isPlaying = playback.isPlaying,
         isBuffering = playback.isBuffering,
         durationMs = playback.durationMs,
-        shuffle = playback.shuffle,
+        shuffle = state.queueShuffle,
         repeatMode = playback.repeatMode,
         scrubbingState = scrubbingState,
         scrubFractionState = scrubFractionState,
@@ -758,6 +759,7 @@ private fun PlayerControlsHost(
             scrubbingState.value = false
             Playback.controller.seekTo((playback.durationMs * scrubFractionState.value).toLong())
         },
+        onToggleShuffle = { state.toggleQueueShuffle() },
         onOpenQueue = onOpenQueue,
         rhythmEnabled = rhythmEnabled,
         rhythmIntensity = rhythmIntensity,

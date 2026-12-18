@@ -110,6 +110,7 @@ internal fun Controls(
     scrubFractionState: MutableState<Float>,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
+    onToggleShuffle: () -> Unit,
     onOpenQueue: () -> Unit,
     rhythmEnabled: () -> Boolean,
     rhythmIntensity: Float,
@@ -228,7 +229,7 @@ internal fun Controls(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     IconButton(
-                        onClick = { Playback.controller.setShuffle(!shuffle) },
+                        onClick = onToggleShuffle,
                         modifier = Modifier.size(44.dp),
                     ) {
                         Icon(

@@ -70,7 +70,6 @@ private fun FollowPlaybackService.maybePrepareCrossfade(active: ExoPlayer, fadeM
 
     val (secondary, secondaryProc) = createPlayer(handleAudioFocus = false, publishesRhythm = false)
     secondary.repeatMode = active.repeatMode
-    secondary.shuffleModeEnabled = active.shuffleModeEnabled
     secondary.setMediaItem(nextItem)
     secondary.volume = 0f
     secondaryProc.startTrack(nextId, loudnessRecords[nextId])

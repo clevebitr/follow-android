@@ -189,6 +189,7 @@ import dev.follow.music.ui.state.commitQueueOrder
 import dev.follow.music.ui.state.hideFromQueue
 import dev.follow.music.ui.state.restoreQueue
 import dev.follow.music.ui.state.regenerateQueue
+import dev.follow.music.ui.state.setQueueMode
 import dev.follow.music.ui.state.openQueuePanel
 import dev.follow.music.ui.state.closeQueuePanel
 import dev.follow.music.ui.state.navigateTo
@@ -1398,12 +1399,15 @@ private fun StateQueueList(
         currentTrack = state.trackById(trackId),
         upcoming = state.upcomingQueue(),
         hiddenCount = state.hiddenFromQueue.size,
+        queueMode = state.queueMode,
+        onSelectQueueMode = { mode -> state.setQueueMode(mode) },
         onPlay = { track -> state.play(track) },
         onMove = { track, delta -> state.moveQueueItem(track, delta, commit = false) },
         onMoveCommitted = { state.commitQueueOrder() },
         onHide = { track -> state.hideFromQueue(track) },
         onRestoreHidden = { state.restoreQueue() },
         onRegenerate = { state.regenerateQueue() },
+        generatedIds = state.queueGeneratedIds,
         rowColor = rowColor,
         maxRows = maxRows,
     )

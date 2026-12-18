@@ -1,10 +1,22 @@
 package dev.follow.music.ui.state
 
 import dev.follow.music.core.Playlist
+import dev.follow.music.core.QueueMode
+import dev.follow.music.core.QueueRecommendationInput
+import dev.follow.music.core.QueueRecommender
 import dev.follow.music.core.Track
 import dev.follow.music.core.playableOnly
+import dev.follow.music.data.QueueSettings
+import dev.follow.music.data.QueueStore
 import dev.follow.music.platform.deleteLocalCover
 import dev.follow.music.player.Playback
+import dev.follow.music.player.RepeatMode
+
+/** 无限模式希望保留的待播曲目数，低于此值时在队尾补一批。 */
+private const val InfiniteQueueAheadTarget = 6
+
+/** 智能推荐与无限模式每批追加的曲目数。 */
+private const val RecommendedBatchSize = 6
 
 // ---------------------------------------------------------------- 播放队列
 
@@ -16,6 +28,102 @@ fun FollowAppState.upcomingQueue(): List<Track> {
     return order.drop(start + 1)
         .filterNot { it in hiddenFromQueue }
         .mapNotNull { trackById(it) }
+        .distinctBy { it.id }
+}
+
+/** 切换队列模式；切回常规模式时清掉尚未播放的推荐项。 */
+fun FollowAppState.setQueueMode(mode: QueueMode) {
+    if (queueMode == mode) return
+    queueMode = mode
+    QueueStore.save(QueueSettings(mode))
+    if (mode == QueueMode.Normal) dropGeneratedUpcoming()
+    refreshUpcomingQueue()
+}
+
+/** 把未播放的推荐项从队列中移除，已播过的前缀保留。 */
+private fun FollowAppState.dropGeneratedUpcoming() {
+    if (queueGeneratedIds.isEmpty()) return
+    val currentId = playback.value.trackId
+    val index = playContext.indexOf(currentId)
+    if (index < 0) return
+    playContext = playContext.take(index + 1) +
+        playContext.drop(index + 1).filterNot { it in queueGeneratedIds }
+    queueGeneratedIds = emptySet()
+}
+
+/**
+ * 切换随机播放。
+ *
+ * 随机在队列层直接打乱待播部分，不交给播放器的 shuffle；
+ * 关闭时按来源顺序恢复剩余的原队列曲目，推荐的曲目留在末尾。
+ */
+fun FollowAppState.toggleQueueShuffle() {
+    val enabled = !queueShuffle
+    queueShuffle = enabled
+    val currentId = playback.value.trackId
+    val index = if (currentId == null) -1 else playContext.indexOf(currentId)
+    if (index >= 0) {
+        val prefix = playContext.take(index + 1)
+        val rest = playContext.drop(index + 1)
+        val reordered = if (enabled) {
+            rest.shuffled()
+        } else {
+            val restSet = rest.toSet()
+            // 只按来源顺序恢复非推荐项，推荐项保留在末尾，不混回来源队列。
+            val sourceRest = queueSourceOrder.filter { it in restSet && it !in queueGeneratedIds }
+            val sourceSet = sourceRest.toSet()
+            sourceRest + rest.filterNot { it in sourceSet }
+        }
+        playContext = prefix + reordered
+    }
+    refreshUpcomingQueue()
+}
+
+/** 按当前模式在队尾补齐待播推荐项；常规模式不追加。 */
+// 模式切换、随机与回绕规则
+// agents see: .agents/memories/codes/state-FollowAppState.md#队列模式与回绕
+internal fun FollowAppState.ensureQueueContinuation(currentId: String) {
+    if (queueMode == QueueMode.Normal) return
+    val index = playContext.indexOf(currentId)
+    if (index < 0) return
+    val upcoming = playContext.drop(index + 1).filterNot { it in hiddenFromQueue }
+    when (queueMode) {
+        QueueMode.Smart -> if (upcoming.isNotEmpty()) return
+        QueueMode.Infinite -> if (upcoming.size >= InfiniteQueueAheadTarget) return
+        QueueMode.Normal -> return
+    }
+
+    // 已播前缀不再留在队列里：避免与再次入队的旧曲目重名导致定位歧义，
+    // 也让无限模式在轮完一遍后能重新轮换整库。
+    if (index > 0) {
+        playContext = playContext.drop(index)
+        val kept = playContext.toSet()
+        queueGeneratedIds = queueGeneratedIds.filterTo(mutableSetOf()) { it in kept }
+    }
+    val remaining = playContext.drop(1).filterNot { it in hiddenFromQueue }
+    val seedId = remaining.lastOrNull() ?: currentId
+    val limit = when (queueMode) {
+        QueueMode.Smart -> RecommendedBatchSize
+        QueueMode.Infinite -> maxOf(RecommendedBatchSize, InfiniteQueueAheadTarget - remaining.size + 2)
+        QueueMode.Normal -> 0
+    }
+    val batch = QueueRecommender.recommend(
+        QueueRecommendationInput(
+            mode = queueMode,
+            tracks = library.tracks,
+            artistStats = library.artistStats,
+            history = library.history,
+            currentTrackId = seedId,
+            // 整个队列里的 id 都排除，保证同一首不会在队列中重复出现。
+            queuedIds = playContext,
+            hiddenIds = hiddenFromQueue,
+            nowMs = nowMs(),
+            limit = limit,
+        ),
+    )
+    if (batch.isEmpty()) return
+    queueGeneratedIds = queueGeneratedIds + batch
+    playContext = playContext + batch
 }
 
 /**
@@ -60,20 +168,25 @@ fun FollowAppState.restoreQueue() {
     refreshUpcomingQueue()
 }
 
-/** 重新随机生成播放队列，把当前曲目放在最前面。 */
+/** 重新按曲库生成播放队列，保留当前曲目并清空屏蔽项。 */
 fun FollowAppState.regenerateQueue() {
     val currentId = playback.value.trackId ?: return
-    playContext = shuffledQueueAround(currentId)
+    val sourceOrder = tracksWithSource().map { it.id }
+    queueSourceOrder = sourceOrder
     hiddenFromQueue = emptySet()
+    queueGeneratedIds = emptySet()
+    playContext = when {
+        queueShuffle -> shuffledOrderAround(sourceOrder, currentId)
+        currentId in sourceOrder -> sourceOrder
+        else -> listOf(currentId) + sourceOrder
+    }
     refreshUpcomingQueue()
     notify("已按曲库重新生成队列")
 }
 
-/** 当前曲目排在首位，其余曲目随机排列。 */
-internal fun FollowAppState.shuffledQueueAround(trackId: String): List<String> {
-    val others = tracksWithSource().map { it.id }
-        .filter { it != trackId }
-        .shuffled()
+/** 把 [trackId] 放到首位，其余按 [order] 的顺序随机排列。 */
+internal fun shuffledOrderAround(order: List<String>, trackId: String): List<String> {
+    val others = order.filter { it != trackId }.shuffled()
     return listOf(trackId) + others
 }
 
@@ -115,6 +228,7 @@ fun FollowAppState.shuffleAll() {
     if (tracks.isEmpty()) return
     val currentId = pendingTrackId ?: playback.value.trackId
     val candidates = tracks.filter { it.id != currentId }.ifEmpty { tracks }
+    queueShuffle = true
     play(candidates.random())
 }
 
@@ -171,6 +285,10 @@ fun FollowAppState.removeTrack(track: Track) {
     resolved.remove(track.id)
     subtitleUrls.remove(track.id)
     prepared.remove(track.id)
+    metadataFetching.remove(track.id)
+    playContext = playContext.filterNot { it == track.id }
+    queueSourceOrder = queueSourceOrder.filterNot { it == track.id }
+    queueGeneratedIds = queueGeneratedIds - track.id
     queuePrefetchToken += 1
     lyricsRepository.invalidate(track)
     if (track.isLocal) deleteLocalCover(track.coverUrl)

@@ -81,6 +81,7 @@ fun FollowAppState.submitInput(raw: String) {
                 )
                 // 解析完成后不自动播放或跳页，由面板中的操作入口决定。
                 fetchImportLyrics(finalTrack, result.subtitleUrl)
+                ensureMusicMetadata(id)
             }
             .onFailure { error ->
                 if (token != importToken) return@onFailure
@@ -266,13 +267,17 @@ private fun FollowAppState.importLocalSongs(uris: List<String>) {
 private fun FollowAppState.prefetchLocalLyrics(tracks: List<Track>) {
     scope.launch {
         for (track in tracks) {
-            if (lyricsRepository.cached(track) != null) continue
+            if (lyricsRepository.cached(track) != null) {
+                enrichMusicMetadata(track.id)
+                continue
+            }
             lyricsRepository.autoMatch(track, null)
                 .onSuccess { lyricFailedTrackIds.remove(track.id) }
                 .onFailure { error ->
                     lyricFailedTrackIds += track.id
                     AppLog.warn("lyrics", "本地歌曲取词失败：${track.title} / ${error.message}")
                 }
+            enrichMusicMetadata(track.id)
             delay(LOCAL_LYRIC_INTERVAL_MS)
         }
     }

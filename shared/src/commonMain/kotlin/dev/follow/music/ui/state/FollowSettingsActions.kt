@@ -86,6 +86,11 @@ fun FollowAppState.clearLibrary() {
     resolved.clear()
     subtitleUrls.clear()
     prepared.clear()
+    metadataFetching.clear()
+    playContext = emptyList()
+    queueSourceOrder = emptyList()
+    queueGeneratedIds = emptySet()
+    hiddenFromQueue = emptySet()
     queuePrefetchToken += 1
     lyrics = null
     lyricsTrackId = null

@@ -226,11 +226,6 @@ private class AndroidPlayerController(
         )
     }
 
-    override fun setShuffle(enabled: Boolean) {
-        controller?.shuffleModeEnabled = enabled
-        publish()
-    }
-
     override fun cycleRepeatMode() {
         val mediaController = controller ?: return
         mediaController.repeatMode = when (mediaController.repeatMode) {
@@ -323,7 +318,6 @@ private class AndroidPlayerController(
                 mediaController.getMediaItemAt(index).mediaId
             },
             index = mediaController.currentMediaItemIndex.coerceAtLeast(0),
-            shuffle = mediaController.shuffleModeEnabled,
             repeatMode = repeatMode,
             // 进入就绪或再次缓冲说明上一次错误已经过去，错误提示随之清除。
             error = when {

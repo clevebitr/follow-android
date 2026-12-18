@@ -47,9 +47,12 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
     // 切换到缓存曲目或本地曲目时不会进入 Loading，需要先清除之前解析的加载状态。
     if (!importSession.loading && importState is ImportState.Loading) importState = ImportState.Idle
     navigateTo(Screen.Player)
-    // 没有显式上下文（用户只点击单首曲目）时，以该曲目开头随机生成队列，
-    // 避免队列只有一首歌或总是按曲库顺序播放。
-    playContext = context ?: shuffledQueueAround(track.id)
+    // 单曲点播以曲库为来源队列；随机开关打开时把来源顺序打乱并把当前曲目放在首位。
+    val sourceOrder = (context?.takeIf { it.isNotEmpty() } ?: tracksWithSource().map { it.id })
+        .let { order -> if (track.id in order) order else listOf(track.id) + order }
+    queueSourceOrder = sourceOrder
+    queueGeneratedIds = emptySet()
+    playContext = if (queueShuffle) shuffledOrderAround(sourceOrder, track.id) else sourceOrder
 
     val cached = resolved[track.id]
     if (cached != null) {

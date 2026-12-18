@@ -9,6 +9,7 @@ import androidx.compose.runtime.snapshotFlow
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.QueueMode
 import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.FloatingLyricsSettings
@@ -75,6 +76,8 @@ class FollowAppState(
     internal val resolved = mutableMapOf<String, PlayableTrack>()
     internal val subtitleUrls = mutableMapOf<String, String?>()
     internal val prepared = mutableSetOf<String>()
+    /** 正在请求音乐标签的曲目，避免播放与导入同时触发重复请求。 */
+    internal val metadataFetching = mutableSetOf<String>()
 
     // 曲库只读索引：trackById 在播放和浮层绘制中会被反复调用，
     // 按 tracks 引用缓存映射，避免每次线性扫描整个曲库；仅在曲库变更时重建。
@@ -97,6 +100,20 @@ class FollowAppState(
     // 必须是 Compose 状态：拖动排序每次移动都要立即反映到队列列表，
     // 否则松手前列表顺序不变，行位置与数据不一致会出现跳动。
     internal var playContext by mutableStateOf<List<String>>(emptyList())
+
+    /** 当前队列推进模式，随队列设置保存到文件。 */
+    var queueMode by mutableStateOf(QueueMode.Normal)
+        internal set
+
+    /** 是否按随机顺序播放；随机在队列层生成与打乱，不依赖播放器的 shuffle。 */
+    var queueShuffle by mutableStateOf(false)
+        internal set
+
+    /** 本次播放的来源顺序（曲库或歌单原顺序），关闭随机时用于恢复顺序。 */
+    internal var queueSourceOrder: List<String> = emptyList()
+
+    /** 由推荐器追加到队列的曲目 id；切回常规模式时据此清理待播推荐项。 */
+    internal var queueGeneratedIds by mutableStateOf<Set<String>>(emptySet())
 
     /** 本次播放里被用户屏蔽的曲目，只在当前会话有效，不动曲库。 */
     var hiddenFromQueue by mutableStateOf<Set<String>>(emptySet())
@@ -329,6 +346,7 @@ class FollowAppState(
         library = snapshot.library
         sync = SyncState(config = snapshot.syncConfig)
         appearance = snapshot.appearance
+        queueMode = snapshot.queueMode
         audioSettings = snapshot.audioSettings
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted
@@ -432,23 +450,43 @@ class FollowAppState(
         playCount = stored.playCount,
         listenedMs = stored.listenedMs,
         metadataSource = stored.metadataSource,
+        genres = stored.genres,
+        tags = stored.tags,
+        bpm = stored.bpm,
+        language = stored.language,
+        musicMetadataFetched = stored.musicMetadataFetched,
         localAudioUri = stored.localAudioUri ?: fresh.localAudioUri,
     )
 
     internal fun replaceTrack(track: Track, persist: Boolean = true) {
         val previous = library.tracks.firstOrNull { it.id == track.id }
 
+        // 标题或作者变化后旧的音乐标签不再可信，清空并允许下次播放重新获取。
+        val updatedTrack = if (
+            previous != null && (previous.title != track.title || previous.artist != track.artist)
+        ) {
+            track.copy(
+                genres = emptyList(),
+                tags = emptyList(),
+                bpm = 0,
+                language = "",
+                musicMetadataFetched = false,
+            )
+        } else {
+            track
+        }
+
         // 本地曲目更换封面（如匹配元数据后改为在线封面）时，删除原有的本地封面文件。
-        if (previous != null && previous.coverUrl != track.coverUrl && previous.isLocal) {
+        if (previous != null && previous.coverUrl != updatedTrack.coverUrl && previous.isLocal) {
             deleteLocalCover(previous.coverUrl)
         }
 
-        library = library.copy(tracks = library.tracks.map { if (it.id == track.id) track else it })
-        resolved[track.id]?.let { resolved[track.id] = it.copy(track = track) }
+        library = library.copy(tracks = library.tracks.map { if (it.id == updatedTrack.id) updatedTrack else it })
+        resolved[updatedTrack.id]?.let { resolved[updatedTrack.id] = it.copy(track = updatedTrack) }
 
         // 仅在元数据变化时更新播放器，只修改播放进度时不更新媒体项。
-        if (previous != null && previous.metadataChanged(track) && playback.value.trackId == track.id) {
-            Playback.controller.updateMetadata(track)
+        if (previous != null && previous.metadataChanged(updatedTrack) && playback.value.trackId == updatedTrack.id) {
+            Playback.controller.updateMetadata(updatedTrack)
         }
 
         if (persist) persistLibrary()

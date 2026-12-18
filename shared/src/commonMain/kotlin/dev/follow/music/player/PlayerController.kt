@@ -41,7 +41,6 @@ data class PlaybackState(
     val durationMs: Long = 0L,
     val queueIds: List<String> = emptyList(),
     val index: Int = 0,
-    val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.All,
     val error: String? = null,
 ) {
@@ -78,8 +77,6 @@ interface PlayerController {
     fun previous()
 
     fun seekTo(positionMs: Long)
-
-    fun setShuffle(enabled: Boolean)
 
     fun cycleRepeatMode()
 

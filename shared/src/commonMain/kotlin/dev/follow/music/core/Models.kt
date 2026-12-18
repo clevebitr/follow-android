@@ -25,6 +25,16 @@ data class Track(
     val addedAtMs: Long = 0L,
     val lyricSource: String? = null,
     val lyricOffsetMs: Long = 0L,
+    /** 曲风（如「流行-华语流行」），来自音乐标签接口；空表示未知。 */
+    val genres: List<String> = emptyList(),
+    /** 推荐标签（如「治愈」「放松」），与曲风来自同一接口。 */
+    val tags: List<String> = emptyList(),
+    /** 每分钟节拍数；0 表示未知。 */
+    val bpm: Int = 0,
+    /** 语种（如「国语」）；空表示未知。 */
+    val language: String = "",
+    /** 音乐标签是否已请求过：无结果也置真，避免每次播放重复请求。 */
+    val musicMetadataFetched: Boolean = false,
     /**
      * 上次暂停时停留的位置，用于再次播放时续播。
      *

@@ -4,12 +4,14 @@ import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.PlayRecord
 import dev.follow.music.core.PlayableTrack
+import dev.follow.music.core.QueueMode
 import dev.follow.music.core.Track
 import dev.follow.music.core.artistKey
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackProgress
 import dev.follow.music.player.PlaybackState
+import dev.follow.music.player.RepeatMode
 import kotlinx.coroutines.launch
 
 // 播放事件与进度分别由两个入口处理
@@ -39,6 +41,8 @@ internal fun FollowAppState.onPlaybackEvent(snapshot: PlaybackState) {
         trackedTrackId = id
         lastPositionMs = 0L
         if (id != null) {
+            // 已经成为当前曲目的条目不再算「已预排」，循环回绕时才能再次追加同一首。
+            prepared.remove(id)
             beginListening(id)
             // 自动切歌不经过 play()，需要在这里加载歌词，否则会继续显示上一首歌词。
             trackById(id)?.let { track -> loadLyrics(track, subtitleUrls[id]) }
@@ -98,6 +102,8 @@ private fun FollowAppState.beginListening(trackId: String) {
     val updated = library.tracks.firstOrNull { it.id == trackId } ?: track
     resolved[trackId]?.let { resolved[trackId] = it.copy(track = updated) }
     persistLibrary()
+    // 缺少曲风与 BPM 的曲目在播放时后台补齐，不阻塞当前播放。
+    ensureMusicMetadata(trackId)
 }
 
 /**
@@ -202,12 +208,15 @@ private fun FollowAppState.flushProgress(rememberPosition: Boolean?, force: Bool
  * 哔哩哔哩直链有有效期，因此只提前解析一首，不预取整个歌单。
  */
 internal fun FollowAppState.prepareNext(currentId: String) {
+    ensureQueueContinuation(currentId)
     val order = playContext.ifEmpty { tracksWithSource().map { it.id } }
     val index = order.indexOf(currentId)
     if (index < 0) return
 
     // 跳过本次会话中被屏蔽的曲目。
-    val nextId = order.drop(index + 1).firstOrNull { it !in hiddenFromQueue } ?: return
+    val nextId = order.drop(index + 1).firstOrNull { it !in hiddenFromQueue }
+        ?: loopBackId(order, currentId)
+        ?: return
     if (!prepared.add(nextId)) return
     val token = ++queuePrefetchToken
 
@@ -238,6 +247,15 @@ internal fun FollowAppState.prepareNext(currentId: String) {
             prepared.remove(nextId)
         }
     }
+}
+
+/** 常规模式播到来源末尾：仅循环全部时回到来源开头；只有一首时交给播放器的单曲循环。 */
+private fun FollowAppState.loopBackId(order: List<String>, currentId: String): String? {
+    if (queueMode != QueueMode.Normal) return null
+    if (playback.value.repeatMode != RepeatMode.All) return null
+    val loop = order.filterNot { it in hiddenFromQueue }
+    if (loop.size <= 1) return null
+    return loop.first().takeIf { it != currentId } ?: loop.getOrNull(1)
 }
 
 // 艺人统计按标准化名称累计并随曲库保存

@@ -3,6 +3,7 @@ package dev.follow.music.ui.components
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.follow.music.core.QueueMode
 import dev.follow.music.core.Track
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -65,6 +68,8 @@ fun QueueList(
     currentTrack: Track?,
     upcoming: List<Track>,
     hiddenCount: Int,
+    queueMode: QueueMode,
+    onSelectQueueMode: (QueueMode) -> Unit,
     onPlay: (Track) -> Unit,
     onMove: (Track, Int) -> Unit,
     onMoveCommitted: () -> Unit,
@@ -72,6 +77,7 @@ fun QueueList(
     onRestoreHidden: () -> Unit,
     modifier: Modifier = Modifier,
     onRegenerate: (() -> Unit)? = null,
+    generatedIds: Set<String> = emptySet(),
     rowColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     maxRows: Int? = null,
 ) {
@@ -96,6 +102,8 @@ fun QueueList(
     val latestCommit = rememberUpdatedState(onMoveCommitted)
 
     Column(modifier = modifier.fillMaxWidth()) {
+        QueueModeChips(current = queueMode, onSelect = onSelectQueueMode)
+
         if (currentTrack != null) {
             QueueRowHeader(track = currentTrack, playing = true)
         }
@@ -133,6 +141,7 @@ fun QueueList(
                         QueueRow(
                             index = index,
                             track = track,
+                            generated = track.id in generatedIds,
                             rowHeight = rowHeight,
                             modifier = Modifier.offset {
                                 val y = if (draggingId == track.id) {
@@ -223,6 +232,28 @@ fun QueueList(
     }
 }
 
+/** 队列模式切换：常规、智能推荐与无限。 */
+@Composable
+private fun QueueModeChips(
+    current: QueueMode,
+    onSelect: (QueueMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        QueueMode.entries.forEach { mode ->
+            FilterChip(
+                selected = mode == current,
+                onClick = { onSelect(mode) },
+                label = { Text(mode.label) },
+            )
+        }
+    }
+}
+
 /** 当前播放曲目行，只展示信息，不提供编辑操作。 */
 @Composable
 private fun QueueRowHeader(track: Track, playing: Boolean) {
@@ -261,6 +292,7 @@ private fun QueueRowHeader(track: Track, playing: Boolean) {
 private fun QueueRow(
     index: Int,
     track: Track,
+    generated: Boolean,
     rowHeight: Dp,
     rowColor: Color,
     modifier: Modifier = Modifier,
@@ -315,13 +347,27 @@ private fun QueueRow(
             Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (generated) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "推荐",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = track.displayArtist.ifBlank { "未知来源" },

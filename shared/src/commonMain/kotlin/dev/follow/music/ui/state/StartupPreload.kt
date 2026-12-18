@@ -2,12 +2,14 @@ package dev.follow.music.ui.state
 
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.FloatingLyricsSettings
+import dev.follow.music.core.QueueMode
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.data.OnboardingStore
+import dev.follow.music.data.QueueStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.ui.theme.AppearanceSettings
@@ -24,6 +26,7 @@ internal data class StartupSnapshot(
     val library: LibraryState,
     val syncConfig: WebDavConfig,
     val appearance: AppearanceSettings,
+    val queueMode: QueueMode,
     val audioSettings: AudioProcessingSettings,
     val onboardingCompleted: Boolean,
     val floatingLyrics: FloatingLyricsSettings,
@@ -71,6 +74,7 @@ internal object StartupPreload {
             library = LibraryStore.load(),
             syncConfig = WebDavStore.load(),
             appearance = AppearanceStore.load(),
+            queueMode = QueueStore.load().mode,
             audioSettings = AudioSettingsStore.load(),
             onboardingCompleted = OnboardingStore.load().completed,
             floatingLyrics = FloatingLyricsStore.load(),
