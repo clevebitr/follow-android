@@ -17,8 +17,8 @@ android {
         targetSdk = 37
         // 版本号默认值可在构建时用 -PfollowVersionName / -PfollowVersionCode 覆盖，
         // CI 按推送的标签（v1.2.3）注入对应版本。
-        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 4
-        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 10201
+        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.1"
     }
 
     buildFeatures {
