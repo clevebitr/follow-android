@@ -11,6 +11,7 @@ import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.QueueMode
+import dev.follow.music.core.defaultStatsLayout
 import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.FloatingLyricsSettings
@@ -258,6 +259,10 @@ class FollowAppState(
     var appearance by mutableStateOf(AppearanceSettings())
         internal set
 
+    /** 统计页小组件的顺序、尺寸与隐藏状态。 */
+    var statsLayout by mutableStateOf(defaultStatsLayout())
+        internal set
+
     /** 音频处理设置，包含响度均衡和歌曲交叉淡化。 */
     var audioSettings by mutableStateOf(AudioProcessingSettings())
         internal set
@@ -351,6 +356,7 @@ class FollowAppState(
         library = snapshot.library
         sync = SyncState(config = snapshot.syncConfig)
         appearance = snapshot.appearance
+        statsLayout = snapshot.statsLayout
         queueMode = snapshot.queueMode
         audioSettings = snapshot.audioSettings
         onboardingCompleted = snapshot.onboardingCompleted

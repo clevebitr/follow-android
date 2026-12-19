@@ -14,7 +14,7 @@ kotlin {
         compileSdk {
             version = release(37) { minorApiLevel = 2 }
         }
-        minSdk = 26
+        minSdk = 28
         // KMP 库须开启资源处理才打包字体
         // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#内置可变字体与字重
         androidResources.enable = true
@@ -50,6 +50,8 @@ kotlin {
             implementation(libs.coil.network.ktor3)
 
             implementation(libs.materialkolor)
+            implementation(libs.asgard)
+            implementation(libs.reorderable)
         }
 
         getByName("androidHostTest").dependencies {

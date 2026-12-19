@@ -45,7 +45,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.follow.music"
-        minSdk = 26
+        minSdk = 28
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName

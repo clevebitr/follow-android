@@ -4,6 +4,7 @@ import dev.follow.music.core.AppLog
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.QueueMode
+import dev.follow.music.core.StatsLayout
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.FloatingLyricsStore
@@ -13,6 +14,7 @@ import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.QueueStore
 import dev.follow.music.data.RemoteCatalogStore
+import dev.follow.music.data.StatsLayoutStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
 import dev.follow.music.ui.theme.AppearanceSettings
@@ -34,6 +36,7 @@ internal data class StartupSnapshot(
     val onboardingCompleted: Boolean,
     val floatingLyrics: FloatingLyricsSettings,
     val logEnabled: Boolean,
+    val statsLayout: StatsLayout,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -88,6 +91,7 @@ internal object StartupPreload {
             onboardingCompleted = OnboardingStore.load().completed,
             floatingLyrics = FloatingLyricsStore.load(),
             logEnabled = logSettings.enabled,
+            statsLayout = StatsLayoutStore.load(),
         )
     }
 }

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3DA639?style=flat-square" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square" alt="Platform: Android 8.0+" />
+  <img src="https://img.shields.io/badge/platform-Android%209.0%2B-3DDC84?style=flat-square" alt="Platform: Android 9.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
   <img src="https://img.shields.io/badge/Compose%20Multiplatform-1.13.0-4285F4?style=flat-square" alt="Compose Multiplatform 1.13.0" />
 </p>
@@ -20,7 +20,7 @@ Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 
 
 - Kotlin Multiplatform + Compose Multiplatform
 - Gradle 9.9.4 / AGP 9.4.0 / Kotlin 2.4.21 / Compose Multiplatform 1.13.0
-- compileSdk 37.2 / minSdk 26 / targetSdk 37 / JDK 17+
+- compileSdk 37.2 / minSdk 28 / targetSdk 37 / JDK 17+
 
 ## 构建
 
