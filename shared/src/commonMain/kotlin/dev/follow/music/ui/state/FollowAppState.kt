@@ -517,7 +517,8 @@ class FollowAppState(
         val history = library.history
         scope.launch(Dispatchers.Default) {
             val computed = listeningStats(tracks = tracks, history = history, nowMs = nowMs())
-            withContext(Dispatchers.Main) { stats = computed }
+            // 快照与上一次相同（元数据或设置触发的落盘）时不写状态，避免统计页整墙重组。
+            withContext(Dispatchers.Main) { if (computed != stats) stats = computed }
         }
     }
 

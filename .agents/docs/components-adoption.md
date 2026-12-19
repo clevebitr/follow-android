@@ -41,7 +41,7 @@
 | --- | --- | --- |
 | `ui/player/PlayerScreen.kt` 的 `TabSwitcher` | `Row` 增加 `Modifier.selectableGroup()`，标签 `clickable` 改为 `selectable(selected, role = Role.Tab)` | 保留 52dp 自绘视觉，补齐页签语义 |
 | `components/FloatingNavBar.kt` | 试换 `ShortNavigationBar` + `ShortNavigationBarItem` | 已回退；官方样式不如原手绘悬浮胶囊，原实现保留 |
-| `ui/stats/StatsWall.kt` | TodayHero、MetricCard、WeeklyCard、ArtistCard、TrackCard、RecentCard 改用 `AsgardSectionCard`，列表行改用 `AsgardListRow`，柱状图改用 `AsgardStackedBarChart`，进度与排行条改用官方 `LinearProgressIndicator`；HeatmapCard 改用 `AsgardCalendarHeatmap` | 统计页小组件改由现成组件承载，颜色与形状取自 `MaterialTheme` |
+| `ui/stats/StatsWall.kt` | TodayHero、MetricCard、WeeklyCard、ArtistCard、TrackCard、RecentCard 改用 `AsgardSectionCard`，列表行改用 `AsgardListRow`，柱状图改用 `AsgardStackedBarChart`，进度与排行条改用官方 `LinearProgressIndicator`；HeatmapCard 保留单块画布自绘（`AsgardCalendarHeatmap` 每格一个节点，语义树过重） | 统计页小组件改由现成组件承载，颜色与形状取自 `MaterialTheme` |
 | `ui/library/HomeHeader.kt` | `TodayListeningTile`、`ShuffleTile` 改用 `AsgardStatCard` | 首页双联改为两张指标卡；迷你柱状图与连续天数不再显示在首页，统计页保留 |
 | `shared/build.gradle.kts`、`androidApp/build.gradle.kts`、`README.md`、`gradle/libs.versions.toml` | 接入 `com.trinadhthatakula:asgard:2.2.0`，`minSdk` 26 → 28，README 改为 Android 9.0+ | 清单合并通过，debug 包可安装 |
 

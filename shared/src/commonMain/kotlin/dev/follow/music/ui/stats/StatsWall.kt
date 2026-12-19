@@ -2,6 +2,7 @@ package dev.follow.music.ui.stats
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,12 +57,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.valhalla.asgard.charts.AsgardBarStack
-import com.valhalla.asgard.charts.AsgardCalendarHeatmap
-import com.valhalla.asgard.charts.AsgardHeatmapEntry
 import com.valhalla.asgard.charts.AsgardStackedBarChart
 import com.valhalla.asgard.components.AsgardListRow
 import com.valhalla.asgard.components.AsgardSectionCard
@@ -95,12 +100,9 @@ import dev.follow.music.ui.state.updateStatsLayout
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import kotlin.math.roundToInt
-import kotlin.time.Instant
 
 /**
  * 统计组件墙。
@@ -235,57 +237,52 @@ fun StatsWall(
                 key = { it.id },
                 span = { config -> GridItemSpan(config.width.cellSpan(columns)) },
             ) { config ->
-                ReorderableItem(reorderState, key = config.id, enabled = editing) { isDragging ->
-                    val handleModifier = Modifier.longPressDraggableHandle(
-                        onDragStarted = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                        onDragStopped = { state.commitStatsLayout() },
-                    )
-                    val rowHeight = rowHeights[config.id]
-                        ?: statsWidgetTargetHeight(config.id, config.height)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                val scale = if (isDragging) 1.02f else 1f
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = if (isDragging) 0.94f else 1f
-                            },
-                    ) {
-                        if (editing) {
-                            StatsWidgetEditStrip(
-                                config = config,
-                                columns = columns,
-                                handleModifier = handleModifier,
-                                onTune = { tuneWidgetId = config.id },
-                                onHide = {
-                                    val current = state.statsLayout
-                                    state.updateStatsLayout(
-                                        current.copy(
-                                            widgets = current.widgets.map {
-                                                if (it.id == config.id) it.copy(hidden = true) else it
-                                            },
-                                        ),
-                                    )
-                                    tuneWidgetId = null
+                val rowHeight = rowHeights[config.id]
+                    ?: statsWidgetTargetHeight(config.id, config.height)
+                // 非编辑态不套排序包装：它会逐项启用位移动画并上报位置，只是浏览时这些工作都用不上。
+                if (editing) {
+                    ReorderableItem(reorderState, key = config.id) { isDragging ->
+                        StatsWidgetCell(
+                            config = config,
+                            rowHeight = rowHeight,
+                            columns = columns,
+                            stats = stats,
+                            editing = true,
+                            dragging = isDragging,
+                            handleModifier = Modifier.longPressDraggableHandle(
+                                onDragStarted = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(rowHeight),
-                        ) {
-                            StatsWidgetContent(
-                                config = config,
-                                stats = stats,
-                                editing = editing,
-                                onPlay = onPlay,
-                            )
-                        }
+                                onDragStopped = { state.commitStatsLayout() },
+                            ),
+                            onPlay = onPlay,
+                            onTune = { tuneWidgetId = config.id },
+                            onHide = {
+                                val current = state.statsLayout
+                                state.updateStatsLayout(
+                                    current.copy(
+                                        widgets = current.widgets.map {
+                                            if (it.id == config.id) it.copy(hidden = true) else it
+                                        },
+                                    ),
+                                )
+                                tuneWidgetId = null
+                            },
+                        )
                     }
+                } else {
+                    StatsWidgetCell(
+                        config = config,
+                        rowHeight = rowHeight,
+                        columns = columns,
+                        stats = stats,
+                        editing = false,
+                        dragging = false,
+                        handleModifier = Modifier,
+                        onPlay = onPlay,
+                        onTune = {},
+                        onHide = {},
+                    )
                 }
             }
 
@@ -352,6 +349,58 @@ fun StatsWall(
 
 /** 离屏且尚未打开过统计页时的占位空快照，不读取状态中枢的实时统计。 */
 private val EmptyListeningStats = ListeningStats()
+
+/** 统计页单个组件的外框：编辑态顶部附带尺寸与拖动手柄，卡片内容按行高铺满。 */
+@Composable
+private fun StatsWidgetCell(
+    config: StatsWidgetConfig,
+    rowHeight: Dp,
+    columns: Int,
+    stats: ListeningStats,
+    editing: Boolean,
+    dragging: Boolean,
+    handleModifier: Modifier,
+    onPlay: (Track) -> Unit,
+    onTune: () -> Unit,
+    onHide: () -> Unit,
+) {
+    Column(
+        modifier = if (dragging) {
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val scale = 1.02f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 0.94f
+                }
+        } else {
+            Modifier.fillMaxWidth()
+        },
+    ) {
+        if (editing) {
+            StatsWidgetEditStrip(
+                config = config,
+                columns = columns,
+                handleModifier = handleModifier,
+                onTune = onTune,
+                onHide = onHide,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight),
+        ) {
+            StatsWidgetContent(
+                config = config,
+                stats = stats,
+                editing = editing,
+                onPlay = onPlay,
+            )
+        }
+    }
+}
 
 /** 按组件类型渲染对应卡片；卡片高度由所在行决定，内容按实测可用宽高自适应。 */
 @Composable
@@ -927,26 +976,15 @@ private fun EmptyStats() {
  * 分档使用绝对分钟数而非相对峰值，否则数据较少时大多数格子都会是最亮档。
  * 格子边长同时受可用宽高约束：按宽度排满当前卡片，卡片越宽显示越多周；
  * 宽度放不下十二格时按高度定格子并少显示几周，始终不横向溢出。
+ * 整张图只画在一块画布上：按天拆成可组合项时三百多个格子各自的语义节点，
+ * 会把统计页的首次组合与语义树刷新各拖到几十毫秒。
  */
 @Composable
 private fun HeatmapCard(heatmap: List<List<DailyListening>>, modifier: Modifier = Modifier) {
-    val zone = remember { TimeZone.currentSystemDefault() }
-    val days = remember(heatmap) { heatmap.flatten() }
-    val entries = remember(days) {
-        days.map { day ->
-            val date = Instant.fromEpochMilliseconds(day.dayStartMs).toLocalDateTime(zone).date
-            AsgardHeatmapEntry(date = date, value = heatLevel(day.listenedMs).toDouble())
-        }
-    }
-    val minutesByDate = remember(days) {
-        days.associate { day ->
-            val date = Instant.fromEpochMilliseconds(day.dayStartMs).toLocalDateTime(zone).date
-            date to day.listenedMs / 60_000L
-        }
-    }
     val totalWeeks = heatmap.size
     val primary = MaterialTheme.colorScheme.primary
     val zeroColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val legendColors = remember(primary, zeroColor) { heatmapLegendColors(primary, zeroColor) }
 
     AsgardSectionCard(
         modifier = modifier,
@@ -981,32 +1019,21 @@ private fun HeatmapCard(heatmap: List<List<DailyListening>>, modifier: Modifier 
                 (usableWidth.value + spacing.value) / (cellSize.value + spacing.value) + 0.0001f
                 ).toInt().coerceAtLeast(1)
             val shownWeeks = minOf(totalWeeks, fitWeeks).coerceAtLeast(1)
-            val shownEntries = remember(entries, shownWeeks) { entries.takeLast(shownWeeks * 7) }
-            val start = shownEntries.firstOrNull()?.date
-            val end = shownEntries.lastOrNull()?.date
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (start != null && end != null) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsgardCalendarHeatmap(
-                            entries = shownEntries,
-                            start = start,
-                            endInclusive = end,
-                            maxValue = 4.0,
-                            intensityLevels = 4,
-                            cellSize = cellSize,
-                            spacing = spacing,
-                            zeroColor = zeroColor,
-                            activeColor = primary,
-                            missingColor = Color.Transparent,
-                            cellLabel = { date, _ -> "$date: ${minutesByDate[date] ?: 0} 分钟" },
-                        )
-                    }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    HeatmapGrid(
+                        weeks = heatmap,
+                        shownWeeks = shownWeeks,
+                        cellSize = cellSize,
+                        spacing = spacing,
+                        colors = legendColors,
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1019,7 +1046,7 @@ private fun HeatmapCard(heatmap: List<List<DailyListening>>, modifier: Modifier 
                     )
                     Spacer(Modifier.width(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        heatmapLegendColors(primary, zeroColor).forEach { color ->
+                        legendColors.forEach { color ->
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
@@ -1047,6 +1074,55 @@ private fun HeatmapCard(heatmap: List<List<DailyListening>>, modifier: Modifier 
         }
     }
 }
+
+/** 热力图本体：把最近 [shownWeeks] 周画在一块画布上，整张图只对外给出一句说明。 */
+// 逐格拆成组件会让语义树停在三百多个节点
+// agents see: .agents/memories/codes/ui-App.md#统计墙热力图用单块画布
+@Composable
+private fun HeatmapGrid(
+    weeks: List<List<DailyListening>>,
+    shownWeeks: Int,
+    cellSize: Dp,
+    spacing: Dp,
+    colors: List<Color>,
+) {
+    // 没有数据时不占位，避免卡片里留出一块空白
+    if (weeks.isEmpty()) return
+    val summary = remember(weeks, shownWeeks) {
+        val from = (weeks.size - shownWeeks).coerceAtLeast(0)
+        val trackedDays = weeks.drop(from).sumOf { week -> week.count { it.listenedMs > 0L } }
+        "收听热力图：最近 $shownWeeks 周，其中 $trackedDays 天有收听记录"
+    }
+    Canvas(
+        modifier = Modifier
+            .size(
+                width = cellSize * shownWeeks + spacing * (shownWeeks - 1),
+                height = cellSize * 7 + spacing * 6,
+            )
+            .semantics { contentDescription = summary },
+    ) {
+        val cell = cellSize.toPx()
+        val gap = spacing.toPx()
+        val radius = CornerRadius(minOf(HeatmapCellCorner.toPx(), cell / 2f))
+        val from = (weeks.size - shownWeeks).coerceAtLeast(0)
+        for (weekIndex in from until weeks.size) {
+            val week = weeks[weekIndex]
+            val x = (weekIndex - from) * (cell + gap)
+            for (day in 0 until 7) {
+                val level = heatLevel(week.getOrNull(day)?.listenedMs ?: 0L)
+                drawRoundRect(
+                    color = colors[level],
+                    topLeft = Offset(x, day * (cell + gap)),
+                    size = Size(cell, cell),
+                    cornerRadius = radius,
+                )
+            }
+        }
+    }
+}
+
+/** 热力图格子的圆角，与卡片内其他组件的圆角保持一致。 */
+private val HeatmapCellCorner = 4.dp
 
 /** 五档色阶：零值为容器色，其余四档与日历热力图的强度映射保持一致。 */
 private fun heatmapLegendColors(primary: Color, zeroColor: Color): List<Color> =
