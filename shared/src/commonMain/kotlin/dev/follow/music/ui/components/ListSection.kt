@@ -77,6 +77,8 @@ fun ListSection(
  * 分组列表中的单个条目。
  *
  * 左侧为图标位，中间为标题与说明，右侧为尾部内容；提供 [onClick] 时整行可点击。
+ * [warning] 不为空时在说明上方显示一行警示文字，用于调试版本等需要立即注意的提示。
+ * [titleMaxLines] 控制标题行数，版本号等较长标题可以换成两行显示。
  * [monospaceDetail] 为真时说明文字使用等宽字体，用于路径与文件名等需要逐字核对的内容。
  * [leading] 可替代图标放置色点等自绘图形，占位尺寸与图标相同，文字与分隔线随之对齐。
  *
@@ -88,6 +90,8 @@ fun ListSectionItem(
     title: String,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    warning: String? = null,
+    titleMaxLines: Int = 1,
     monospaceDetail: Boolean = false,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
@@ -141,9 +145,19 @@ fun ListSectionItem(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = titleColor,
-                    maxLines = 1,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!warning.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (!detail.isNullOrBlank()) {
                     Spacer(Modifier.height(2.dp))
                     Text(

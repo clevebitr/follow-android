@@ -1,10 +1,42 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.compose.multiplatform)
 }
+
+/** 执行 git 命令并返回标准输出；命令失败或输出为空时返回 null。 */
+fun gitOutput(vararg command: String): String? = runCatching {
+    val process = ProcessBuilder(*command)
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0) output.takeIf { it.isNotBlank() } else null
+}.getOrNull()
+
+// 版本号：CI 标签构建用 -PfollowVersionName / -PfollowVersionCode 注入正式版本；
+// 本地构建从最近的 git 标签取基础版本，无法取到时回退到固定版本。
+val defaultVersionName = "1.2.1"
+val ciVersionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() }
+val ciVersionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull()
+val tagVersionName = gitOutput("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+    ?.let { tag -> Regex("""^v(\d+\.\d+\.\d+)(?:-[rd])?$""").find(tag)?.groupValues?.get(1) }
+val appVersionName = ciVersionName ?: tagVersionName ?: defaultVersionName
+val versionCodePattern = Regex("""^(\d+)\.(\d+)\.(\d+)$""")
+fun versionCodeOf(versionName: String): Int? = versionCodePattern.find(versionName)?.let { match ->
+    val (major, minor, patch) = match.destructured
+    major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+}
+val appVersionCode = ciVersionCode ?: versionCodeOf(appVersionName) ?: versionCodeOf(defaultVersionName) ?: 1
+
+// 本地构建后缀沿用 CI 产物的「版本-短哈希-类型」顺序，并追加构建时间区分多次构建。
+val commitShort = gitOutput("git", "rev-parse", "--short=7", "HEAD") ?: "local"
+val buildTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmm"))
+val localVersionSuffix: (String) -> String = { kind -> "-$commitShort-$kind.$buildTime" }
 
 android {
     namespace = "dev.follow.music"
@@ -15,10 +47,8 @@ android {
         applicationId = "dev.follow.music"
         minSdk = 26
         targetSdk = 37
-        // 版本号默认值可在构建时用 -PfollowVersionName / -PfollowVersionCode 覆盖，
-        // CI 按推送的标签（v1.2.3）注入对应版本。
-        versionCode = (project.findProperty("followVersionCode") as String?)?.toIntOrNull() ?: 10201
-        versionName = (project.findProperty("followVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     buildFeatures {
@@ -56,7 +86,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 本地构建附加提交短哈希、构建类型与时间；CI 注入标签版本时不加后缀。
+            if (ciVersionName == null) versionNameSuffix = localVersionSuffix("d")
+        }
         release {
+            if (ciVersionName == null) versionNameSuffix = localVersionSuffix("r")
             isMinifyEnabled = false
             val useDebugSigning = (project.findProperty("followDebugSigning") as String?)?.toBoolean() == true
             when {

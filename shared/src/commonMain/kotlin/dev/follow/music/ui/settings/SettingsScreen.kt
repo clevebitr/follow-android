@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
@@ -64,6 +67,7 @@ import dev.follow.music.ui.state.selectBackdrop
 import dev.follow.music.ui.state.clearMediaCaches
 import dev.follow.music.ui.state.clearImageCache
 import dev.follow.music.ui.state.clearLogs
+import dev.follow.music.ui.state.setLogEnabled
 import dev.follow.music.ui.state.readLog
 import dev.follow.music.ui.state.clearPlaybackProgress
 import dev.follow.music.ui.state.clearLibrary
@@ -80,6 +84,7 @@ private val SettingsHelp = HelpContent(
         "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
         "控制面板律动背景的粒子颜色取自封面，亮度与扩散随播放音频的响度与低频变化；关闭后不再绘制也不再分析。",
         "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
+        "运行日志默认关闭，开启后才写入本机；关闭时已有的日志仍可查看与导出。",
         "WebDAV 上传只写远端，会先并入远端独有的数据；恢复只写本机，与远端按统计取大、歌单取并集的方式合并。",
     ),
 )
@@ -108,6 +113,7 @@ fun SettingsScreen(
     var exportFailed by remember { mutableStateOf(false) }
 
     val topBar = rememberFollowTopBarState()
+    val buildInfo = remember { appBuildInfo() }
 
     Column(modifier = modifier.fillMaxSize()) {
         FollowTopBar(
@@ -191,6 +197,23 @@ fun SettingsScreen(
 
             item {
                 ListSection("文件与日志") {
+                    ListSectionItem(
+                        title = "记录运行日志",
+                        detail = if (state.logEnabled) {
+                            "正在记录导入、解析、播放与网络请求的关键节点"
+                        } else {
+                            "默认关闭；开启后记录关键节点，便于排查问题"
+                        },
+                        icon = Icons.Rounded.BugReport,
+                        divider = true,
+                        trailing = {
+                            Switch(
+                                checked = state.logEnabled,
+                                onCheckedChange = { state.setLogEnabled(it) },
+                            )
+                        },
+                        onClick = { state.setLogEnabled(!state.logEnabled) },
+                    )
                     PathItem(
                         title = "应用数据目录",
                         path = storage.rootPath,
@@ -251,7 +274,9 @@ fun SettingsScreen(
                         onClick = { state.reopenOnboarding() },
                     )
                     ListSectionItem(
-                        title = "Follow 1.2.1",
+                        title = "Follow ${buildInfo.versionName}",
+                        titleMaxLines = 2,
+                        warning = if (buildInfo.isDebug) "调试版本，仅供测试，不要用于日常使用" else null,
                         detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
                             "播放内容由使用者自行指定，版权归各自权利人所有。",
                         icon = Icons.Rounded.Info,

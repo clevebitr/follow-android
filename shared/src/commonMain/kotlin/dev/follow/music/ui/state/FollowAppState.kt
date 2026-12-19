@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayableTrack
@@ -270,6 +271,10 @@ class FollowAppState(
     var floatingLyrics by mutableStateOf(FloatingLyricsSettings())
         internal set
 
+    /** 运行日志开关；默认关闭，开启后才写入新的日志。 */
+    var logEnabled by mutableStateOf(false)
+        internal set
+
     var batch by mutableStateOf(BatchState())
         internal set
 
@@ -351,6 +356,8 @@ class FollowAppState(
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted
         floatingLyrics = snapshot.floatingLyrics
+        logEnabled = snapshot.logEnabled
+        AppLog.setEnabled(snapshot.logEnabled)
         // 后台播放服务可能先于界面启动，因此读取完成后要把音频设置同步给运行时。
         AudioProcessingRuntime.update(audioSettings)
         MusicRhythm.enabled = appearance.panelRhythmEnabled

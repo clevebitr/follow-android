@@ -9,12 +9,22 @@ import kotlin.time.Clock
  * 轻量运行日志。
  *
  * 只记录导入、解析、获取歌词、播放这几条主链路的失败与关键节点，
- * 用于用户反馈问题后定位。日志超过上限时丢弃最早的约四成，防止文件无限增长。
+ * 用于用户反馈问题后定位。默认关闭，由设置页手动开启；关闭时所有写入直接跳过，
+ * 已有日志仍可查看与清空。日志超过上限时丢弃最早的约四成，防止文件无限增长。
  */
 object AppLog {
 
     private const val FILE = "logs/follow.log"
     private const val MAX_BYTES = 256 * 1024
+
+    /** 写入开关，由设置项更新；读取方可能在网络线程，因此用 @Volatile 保证可见性。 */
+    @Volatile
+    var enabled: Boolean = false
+        private set
+
+    fun setEnabled(enabled: Boolean) {
+        this.enabled = enabled
+    }
 
     /** 单条堆栈的长度上限，防止异常递归写满日志文件。 */
     private const val MAX_STACK_CHARS = 8_000
@@ -57,6 +67,7 @@ object AppLog {
     fun path(): String = FILE
 
     private fun write(level: String, tag: String, message: String) {
+        if (!enabled) return
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         val stamp = buildString {
             append(now.hour.toString().padStart(2, '0'))

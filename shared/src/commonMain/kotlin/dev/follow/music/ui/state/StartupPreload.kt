@@ -1,5 +1,6 @@
 package dev.follow.music.ui.state
 
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.QueueMode
@@ -8,6 +9,7 @@ import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.QueueStore
 import dev.follow.music.data.RemoteCatalogStore
@@ -31,6 +33,7 @@ internal data class StartupSnapshot(
     val audioSettings: AudioProcessingSettings,
     val onboardingCompleted: Boolean,
     val floatingLyrics: FloatingLyricsSettings,
+    val logEnabled: Boolean,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -69,6 +72,9 @@ internal object StartupPreload {
     }
 
     private fun load(): StartupSnapshot {
+        // 先应用日志开关，后续启动过程产生的日志才能按设置决定是否记录。
+        val logSettings = LogSettingsStore.load()
+        AppLog.setEnabled(logSettings.enabled)
         // 先把上次封面配色读入内存，首帧取色可以直接命中缓存。
         ArtworkPaletteCache.preload()
         // 旧版远端目录缓存是 remote/ 下的 JSON 文件，启动时一次性导入数据库。
@@ -81,6 +87,7 @@ internal object StartupPreload {
             audioSettings = AudioSettingsStore.load(),
             onboardingCompleted = OnboardingStore.load().completed,
             floatingLyrics = FloatingLyricsStore.load(),
+            logEnabled = logSettings.enabled,
         )
     }
 }
