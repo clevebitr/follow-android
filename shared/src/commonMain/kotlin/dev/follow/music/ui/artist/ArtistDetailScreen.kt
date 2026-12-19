@@ -54,13 +54,13 @@ import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.ImageThumbMedium
+import dev.follow.music.core.LocalTrackMatcher
 import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.Track
 import dev.follow.music.core.formatDate
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.formatYear
 import dev.follow.music.core.imageUrlFor
-import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.core.statFor
 import dev.follow.music.core.topListenTrackForArtist
 import dev.follow.music.platform.openBilibiliSearch
@@ -106,7 +106,8 @@ fun ArtistDetailScreen(
     var selectedSong by remember { mutableStateOf<RemoteSong?>(null) }
 
     val localMatches = remember(detail.songs, state.library.tracks) {
-        detail.songs.associateWith { song -> matchLocalTrack(state.library.tracks, song) }
+        val matcher = LocalTrackMatcher(state.library.tracks)
+        detail.songs.associateWith { song -> matcher.match(song.title, song.displayArtist) }
     }
     val artistName = detail.profile?.name?.takeIf { it.isNotBlank() } ?: detail.name
     val artistStat = remember(state.library.artistStats, artistName) {

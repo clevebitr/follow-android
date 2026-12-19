@@ -39,9 +39,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.LocalTrackMatcher
 import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.formatDate
-import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
@@ -81,7 +81,8 @@ fun AlbumDetailScreen(
 
     val songs = album?.songs.orEmpty()
     val localMatches = remember(songs, state.library.tracks) {
-        songs.associateWith { song -> matchLocalTrack(state.library.tracks, song) }
+        val matcher = LocalTrackMatcher(state.library.tracks)
+        songs.associateWith { song -> matcher.match(song.title, song.displayArtist) }
     }
     val listState = rememberLazyListState()
 

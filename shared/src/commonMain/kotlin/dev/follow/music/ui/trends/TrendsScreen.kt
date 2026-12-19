@@ -43,9 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ChartEntry
+import dev.follow.music.core.LocalTrackMatcher
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.Track
-import dev.follow.music.core.matchLocalTrack
 import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
@@ -81,9 +81,10 @@ fun TrendsScreen(
     val chart = state.chart
     val topBar = rememberFollowTopBarState()
 
-    // 提前计算每行的本地匹配，避免每行重复遍历曲库和归一化字符串拖慢页面切换。
+    // 提前算好每行的本地匹配：曲库归一化只做一次，逐行各自遍历会重复归一化整库。
     val localMatches = remember(chart.entries, state.library.tracks) {
-        chart.entries.associateWith { entry -> matchLocalTrack(state.library.tracks, entry) }
+        val matcher = LocalTrackMatcher(state.library.tracks)
+        chart.entries.associateWith { entry -> matcher.match(entry) }
     }
 
     val clipboard = LocalClipboardManager.current

@@ -1718,6 +1718,13 @@ private fun MainShell(
             }
         }
 
+        // 四个分区放在禁用滑动的分页中：访问过的页面保持组合，切换时只平移图层，
+        // 禁止手势滑动是因为曲库页内部已有横向分页。分页状态提前到这里，
+        // 环境色场要按它是否在动画中决定要不要暂停。
+        val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
+        val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
+        val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1728,9 +1735,11 @@ private fun MainShell(
             // 全局环境色场由四个分区共用同一层，切换分区时不会重建。
             // 歌单详情与悬浮歌词样式是分区的下级页，仍然透出同一层色场；
             // 播放页与详情层有自己的整屏内容或背景，此时停止相位推进，不在后台持续运行。
+            // 分区切换动画期间也暂停：色场重绘与两页平移抢同一帧的渲染时间。
             AmbientBackdrop(
                 paused = {
                     scrollActive.value ||
+                        tabPager.isScrollInProgress ||
                         state.detailStack.isNotEmpty() ||
                         !state.screen.hasAmbientBackdrop()
                 },
@@ -1751,12 +1760,8 @@ private fun MainShell(
                         if (position != contentOrigin) contentOrigin = position
                     },
             ) {
-                // 四个分区放在禁用滑动的分页中：访问过的页面保持组合，切换时只平移图层，禁止手势滑动是因为曲库页内部已有横向分页。
                 // 访问过的分区保持组合不重建
                 // agents see: .agents/memories/codes/ui-App.md#分区切页保留页面
-                val tabs = remember { listOf(Screen.Library, Screen.Trends, Screen.Stats, Screen.Settings) }
-                val targetIndex = tabIndexOf(activeScreen).coerceIn(0, tabs.lastIndex)
-                val tabPager = rememberPagerState(initialPage = targetIndex, pageCount = { tabs.size })
                 // 分区首次访问前只占位不组合，冷启动只构建当前分区，
                 // 避免统计墙与设置列表参与首帧组合与换色重组。
                 val visitedTabs = remember {
@@ -1773,6 +1778,29 @@ private fun MainShell(
                             page = targetIndex,
                             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                         )
+                    }
+                }
+
+                // 分区页首次组合要几十毫秒，落在切换帧上就是一次明显卡顿。
+                // 启动稳定后趁空闲把还没访问过的分区逐个预组合，切换时只剩平移图层。
+                // 换色与换封面会让常驻分区一起重组，所以预热要等首帧与胶囊入场收尾之后再开始。
+                // 分区首次访问的整页组合提前到空闲里做
+                // agents see: .agents/memories/codes/ui-App.md#分区预组合
+                LaunchedEffect(Unit) {
+                    delay(TabPrewarmStartDelayMs)
+                    for (index in tabs.indices) {
+                        if (visitedTabs[index].value) continue
+                        // 播放页展开、详情层与滚动期间不预热，避开动画帧
+                        while (
+                            scrollActive.value ||
+                            state.screen is Screen.Player ||
+                            state.detailStack.isNotEmpty()
+                        ) {
+                            delay(TabPrewarmRetryMs)
+                        }
+                        visitedTabs[index].value = true
+                        withFrameNanos { }
+                        delay(TabPrewarmGapMs)
                     }
                 }
 
@@ -1995,6 +2023,15 @@ private const val AmbientHeightFraction = 0.62f
 
 /** 停止滚动多久后恢复色场动画；过短会在惯性滑动收尾时反复启停，过长则恢复迟缓。 */
 private const val AmbientScrollIdleMs = 260L
+
+/** 分区预组合在启动后多久开始，留出首帧与胶囊入场的收尾时间。 */
+private const val TabPrewarmStartDelayMs = 800L
+
+/** 两个分区预组合之间的间隔，避免多页连续组合占满同一段空闲时间。 */
+private const val TabPrewarmGapMs = 400L
+
+/** 播放页或滚动占住渲染时，多久后重试预组合。 */
+private const val TabPrewarmRetryMs = 400L
 
 /** 仅有导航栏时底部占用的高度，首帧实测前用它估算。 */
 private val NavBarOnlyHeight: Dp = 82.dp

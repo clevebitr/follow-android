@@ -19,9 +19,11 @@ internal fun normalizePunctuationText(text: String): String =
     MatchPunctuation.replace(text.lowercase(), "")
 
 /** 判断两个名字是否存在包含关系，兼容合作者写法的差异。 */
-internal fun nameMatches(localName: String, remoteName: String): Boolean {
-    val local = normalizeMatchText(localName)
-    val remote = normalizeMatchText(remoteName)
+internal fun nameMatches(localName: String, remoteName: String): Boolean =
+    normalizedNameMatches(normalizeMatchText(localName), normalizeMatchText(remoteName))
+
+/** 与 [nameMatches] 规则相同，供已经归一化过名字的调用方使用。 */
+internal fun normalizedNameMatches(local: String, remote: String): Boolean {
     if (local.isEmpty() || remote.isEmpty()) return false
     return local.contains(remote) || remote.contains(local)
 }
