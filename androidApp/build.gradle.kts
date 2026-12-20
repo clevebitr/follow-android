@@ -92,7 +92,12 @@ android {
         }
         release {
             if (ciVersionName == null) versionNameSuffix = localVersionSuffix("r")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             val useDebugSigning = (project.findProperty("followDebugSigning") as String?)?.toBoolean() == true
             when {
                 canSignRelease -> signingConfig = signingConfigs.getByName("release")
