@@ -1,10 +1,13 @@
 package dev.follow.music.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
@@ -19,10 +22,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.dp
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamicColorScheme
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
@@ -31,12 +43,22 @@ import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
 import dev.follow.music.ui.theme.PresetPalette
 import dev.follow.music.ui.theme.ThemeMode
+import dev.follow.music.ui.theme.currentIsDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 预制方案的三色预览：主色、次色与三级色。 */
+private data class PresetPreviewColors(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+)
 
 /**
  * 外观分组。
  *
- * 明暗模式与配色来源各自从三个选项中选一个，预制方案各占一条条目，色点放在图标位置；
- * 背景样式二选一，最后是控制面板律动背景的开关与强度。
+ * 明暗模式与配色来源各自从三个选项中选一个；预制方案仅在选择预制调色板时展开，
+ * 每条用圆形色块预览主色、次色与三级色。背景样式二选一，最后是控制面板律动背景的开关与强度。
  */
 @Composable
 internal fun AppearanceGroup(
@@ -49,6 +71,34 @@ internal fun AppearanceGroup(
     onPreviewAppearance: (AppearanceSettings) -> Unit,
     onCommitAppearance: () -> Unit,
 ) {
+    val dark = currentIsDarkTheme
+    val presetsVisible = appearance.colorSource == ColorSource.Preset
+    val previewColors by produceState(
+        initialValue = emptyMap<PresetPalette, PresetPreviewColors>(),
+        key1 = dark,
+        key2 = presetsVisible,
+    ) {
+        if (!presetsVisible) {
+            value = emptyMap()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            PresetPalette.entries.associateWith { preset ->
+                val scheme = dynamicColorScheme(
+                    seedColor = Color(preset.seedArgb),
+                    isDark = dark,
+                    isAmoled = false,
+                    style = PaletteStyle.TonalSpot,
+                )
+                PresetPreviewColors(
+                    primary = scheme.primary,
+                    secondary = scheme.secondary,
+                    tertiary = scheme.tertiary,
+                )
+            }
+        }
+    }
+
     ListSection("外观") {
         ThemeMode.entries.forEach { mode ->
             ListSectionItem(
@@ -80,19 +130,30 @@ internal fun AppearanceGroup(
             )
         }
 
-        PresetPalette.entries.forEach { preset ->
-            ListSectionItem(
-                title = preset.label,
-                detail = preset.detail,
-                leading = { PaletteDot(color = Color(preset.seedArgb)) },
-                divider = true,
-                trailing = {
-                    SelectedMark(
-                        selected = appearance.colorSource == ColorSource.Preset && appearance.preset == preset,
+        AnimatedVisibility(
+            visible = presetsVisible,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                PresetPalette.entries.forEach { preset ->
+                    ListSectionItem(
+                        title = preset.label,
+                        detail = preset.detail,
+                        leading = {
+                            PaletteCircle(previewColors[preset] ?: presetFallbackColors(preset))
+                        },
+                        divider = true,
+                        trailing = {
+                            SelectedMark(
+                                selected = appearance.colorSource == ColorSource.Preset &&
+                                    appearance.preset == preset,
+                            )
+                        },
+                        onClick = { onSelectPreset(preset) },
                     )
-                },
-                onClick = { onSelectPreset(preset) },
-            )
+                }
+            }
         }
 
         BackdropStyle.entries.forEach { style ->
@@ -155,14 +216,39 @@ private fun SelectedMark(selected: Boolean) {
     )
 }
 
-/** 预制方案的颜色圆点，放在条目的图标位置。 */
+/** 三色配色在后台算完前，用种子色占位。 */
+private fun presetFallbackColors(preset: PresetPalette): PresetPreviewColors {
+    val seed = Color(preset.seedArgb)
+    return PresetPreviewColors(primary = seed, secondary = seed, tertiary = seed)
+}
+
+/** 圆形三色预览：主色占上半部，次色与三级色并排在下半部。 */
 @Composable
-private fun PaletteDot(color: Color) {
-    Box(
-        modifier = Modifier
-            .size(20.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), CircleShape),
-    )
+private fun PaletteCircle(colors: PresetPreviewColors) {
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val radius = size.minDimension / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val halfWidth = size.width / 2f
+        val halfHeight = size.height / 2f
+        clipPath(Path().apply { addOval(Rect(center, radius)) }) {
+            drawRect(color = colors.primary, size = Size(size.width, halfHeight))
+            drawRect(
+                color = colors.secondary,
+                topLeft = Offset(0f, halfHeight),
+                size = Size(halfWidth, halfHeight),
+            )
+            drawRect(
+                color = colors.tertiary,
+                topLeft = Offset(halfWidth, halfHeight),
+                size = Size(halfWidth, halfHeight),
+            )
+        }
+        drawCircle(
+            color = borderColor,
+            radius = radius - 0.5.dp.toPx(),
+            center = center,
+            style = Stroke(width = 1.dp.toPx()),
+        )
+    }
 }
