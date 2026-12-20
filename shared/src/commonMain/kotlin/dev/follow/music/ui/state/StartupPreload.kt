@@ -17,6 +17,7 @@ import dev.follow.music.data.RemoteCatalogStore
 import dev.follow.music.data.StatsLayoutStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.ArtworkPaletteCache
 import kotlinx.coroutines.CoroutineScope
@@ -75,8 +76,8 @@ internal object StartupPreload {
     }
 
     private fun load(): StartupSnapshot {
-        // 先应用日志开关，后续启动过程产生的日志才能按设置决定是否记录。
-        val logSettings = LogSettingsStore.load()
+        // 调试包首次安装默认开启日志，方便直接看 logcat 与应用内日志；用户关闭后仍以保存值为准。
+        val logSettings = LogSettingsStore.load(appBuildInfo().isDebug)
         AppLog.setEnabled(logSettings.enabled)
         // 先把上次封面配色读入内存，首帧取色可以直接命中缓存。
         ArtworkPaletteCache.preload()

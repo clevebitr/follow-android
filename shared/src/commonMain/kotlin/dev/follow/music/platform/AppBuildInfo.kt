@@ -9,6 +9,8 @@ data class AppBuildInfo(
     val versionName: String,
     val versionCode: Long,
     val isDebug: Boolean,
+    /** 是否显示调试面板与性能工具；debug 与 profile 性能包开启，正式 release 关闭。 */
+    val debugToolsEnabled: Boolean = isDebug,
 ) {
     companion object {
         /** 宿主上下文不可用时的保底值，界面仍需能正常显示。 */

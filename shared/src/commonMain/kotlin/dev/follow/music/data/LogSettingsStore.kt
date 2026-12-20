@@ -13,10 +13,10 @@ private const val LOG_SETTINGS_KEY = "settings.logging"
 /** 运行日志开关的持久化。 */
 object LogSettingsStore {
 
-    fun load(): LogSettings = readDbJson(
+    fun load(defaultEnabled: Boolean = false): LogSettings = readDbJson(
         LOG_SETTINGS_KEY,
         LogSettings.serializer(),
-        LogSettings(),
+        LogSettings(enabled = defaultEnabled),
     )
 
     fun save(settings: LogSettings) {

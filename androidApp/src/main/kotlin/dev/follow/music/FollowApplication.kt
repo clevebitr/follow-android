@@ -27,7 +27,7 @@ class FollowApplication : Application() {
                 // 预读尚未完成时先按设置应用日志开关，避免开启日志后漏记这一行。
                 runCatching {
                     val info = appBuildInfo()
-                    AppLog.setEnabled(LogSettingsStore.load().enabled)
+                    AppLog.setEnabled(LogSettingsStore.load(info.isDebug).enabled)
                     AppLog.info("app", "启动 ${info.versionName}（${info.versionCode}）")
                 }
             },

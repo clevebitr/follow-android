@@ -252,6 +252,12 @@ data class BackupState(
     val busy: Boolean get() = action != BackupAction.Idle
 }
 
+/** 调试面板的性能开关；只对当前进程有效，不写入设置。 */
+data class DebugPerformanceState(
+    val loggingEnabled: Boolean = false,
+    val overlayEnabled: Boolean = false,
+)
+
 /** 曲库行需要的轻量播放快照：只含当前曲目与播放/暂停，不含时长与缓冲。 */
 @Immutable
 data class PlayingUi(

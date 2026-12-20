@@ -1,6 +1,7 @@
 package dev.follow.music.core
 
 import dev.follow.music.data.LocalFiles
+import dev.follow.music.platform.writePlatformLog
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -78,6 +79,8 @@ object AppLog {
         }
 
         val line = "$stamp $level/$tag: ${message.replace('\n', ' ')}\n"
+        // logcat 镜像与文件写入互不阻塞；平台日志失败不能影响业务流程。
+        runCatching { writePlatformLog(level, tag, message) }
         // 日志失败不影响业务流程，例如宿主单测没有可用的应用上下文。
         synchronizedLog {
             runCatching {

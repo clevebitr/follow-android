@@ -253,6 +253,9 @@ class FollowAppState(
     var backup by mutableStateOf(BackupState())
         internal set
 
+    var debugPerformance by mutableStateOf(DebugPerformanceState())
+        internal set
+
     var chart by mutableStateOf(ChartState())
         internal set
 

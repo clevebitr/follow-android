@@ -16,7 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import dev.follow.music.platform.BackupArchiveLauncher
 import dev.follow.music.platform.LocalAudioPicker
+import dev.follow.music.platform.PerformanceWindowMonitor
 import dev.follow.music.platform.SharedPlaylistPicker
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.playback.FollowPlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 
     private val intentScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val debugToolsEnabled by lazy { appBuildInfo().debugToolsEnabled }
 
     private var sharedText by mutableStateOf<String?>(null)
     private var sharedPlaylistText by mutableStateOf<String?>(null)
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
         SharedPlaylistPicker.attach(playlistFileLauncher)
         LocalAudioPicker.attach(localAudioLauncher)
         BackupArchiveLauncher.attach(backupSaveLauncher, backupOpenLauncher)
+        if (debugToolsEnabled) PerformanceWindowMonitor.attach(window)
 
         // 仅在新建时处理 Intent，避免重建（进程恢复、主题切换）时重复解析同一条分享。
         if (savedInstanceState == null) {
@@ -103,6 +107,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (debugToolsEnabled) PerformanceWindowMonitor.detach(window)
         intentScope.cancel()
         super.onDestroy()
     }

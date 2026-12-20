@@ -49,6 +49,7 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        manifestPlaceholders["debugToolsEnabled"] = "false"
     }
 
     buildFeatures {
@@ -89,6 +90,7 @@ android {
         debug {
             // 本地构建附加提交短哈希、构建类型与时间；CI 注入标签版本时不加后缀。
             if (ciVersionName == null) versionNameSuffix = localVersionSuffix("d")
+            manifestPlaceholders["debugToolsEnabled"] = "true"
         }
         release {
             if (ciVersionName == null) versionNameSuffix = localVersionSuffix("r")
@@ -103,6 +105,17 @@ android {
                 canSignRelease -> signingConfig = signingConfigs.getByName("release")
                 // 本机装机验证性能时加 -PfollowDebugSigning=true 用调试签名出非调试包
                 useDebugSigning -> signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+        // 性能测试构建：继承 release 的 R8/资源收缩，但开启调试面板与 profileable，
+        // 便于在接近正式包的构建上使用叠加层、性能日志和 simpleperf。
+        create("profile") {
+            initWith(getByName("release"))
+            if (ciVersionName == null) versionNameSuffix = localVersionSuffix("p")
+            manifestPlaceholders["debugToolsEnabled"] = "true"
+            signingConfig = when {
+                canSignRelease -> signingConfigs.getByName("release")
+                else -> signingConfigs.getByName("debug")
             }
         }
     }

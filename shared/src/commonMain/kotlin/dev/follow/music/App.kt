@@ -178,6 +178,7 @@ import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
+import dev.follow.music.ui.debug.PerformanceOverlay
 import dev.follow.music.ui.theme.FollowTheme
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalArtworkPalette
@@ -1259,6 +1260,8 @@ fun App(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+
+            PerformanceOverlay(state = state)
         }
     }
 }

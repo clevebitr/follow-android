@@ -295,6 +295,20 @@ fun SettingsScreen(
                 }
             }
 
+            if (buildInfo.debugToolsEnabled) {
+                item {
+                    DebugGroup(
+                        state = state,
+                        buildInfo = buildInfo,
+                        onOpenLog = { logVisible = true },
+                        onCopyDiagnostics = { text ->
+                            clipboard.setText(AnnotatedString(text))
+                            state.showNotice("调试信息已复制")
+                        },
+                    )
+                }
+            }
+
             item {
                 ListSection("关于", help = AboutHelp) {
                     ListSectionItem(

@@ -26,6 +26,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Follow">
 
+        <!-- debug 与 profile 构建启用调试面板和性能工具；正式 release 为 false。 -->
+        <meta-data
+            android:name="dev.follow.music.DEBUG_TOOLS"
+            android:value="${debugToolsEnabled}" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
