@@ -43,7 +43,6 @@ import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
-import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.ListSection
@@ -73,19 +72,34 @@ import dev.follow.music.ui.state.clearPlaybackProgress
 import dev.follow.music.ui.state.clearLibrary
 import dev.follow.music.ui.state.selectThemeMode
 
-/** 设置页的帮助内容，在顶栏问号面板中展示。 */
-private val SettingsHelp = HelpContent(
-    title = "关于这些设置",
+/** 播放与数据分组的帮助内容。 */
+private val PlaybackDataHelp = HelpContent(
+    title = "播放与数据说明",
     paragraphs = listOf(
-        "缓存、日志与播放数据都存放在应用私有目录，卸载应用会一并清除。",
-        "「清理歌词与封面」只删缓存文件，歌词与封面之后会重新取；「只清封面」保留歌词缓存。",
-        "「清空曲库与歌单」只删应用内的数据，不影响哔哩哔哩上的内容。",
-        "音量均衡实时按目标响度调整，整首播完后记住响度，下次直接按固定增益处理。",
-        "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
-        "控制面板律动背景的粒子颜色取自封面，亮度与扩散随播放音频的响度与低频变化；关闭后不再绘制也不再分析。",
-        "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
-        "运行日志默认关闭，开启后才写入本机；关闭时已有的日志仍可查看与导出。",
-        "WebDAV 上传只写远端，会先并入远端独有的数据；恢复只写本机，与远端按统计取大、歌单取并集的方式合并。",
+        "清空续播位置：清除所有曲目「继续上次」的暂停点，曲目与歌单数据保留。",
+        "清空曲库与歌单：只删除应用内的曲目、歌单与收听记录，不影响哔哩哔哩上的内容；操作不可撤销。",
+        "缓存、日志与播放数据都存放在应用私有目录，应用卸载时会一并清除。",
+    ),
+)
+
+/** 文件与日志分组的帮助内容。 */
+private val FilesLogsHelp = HelpContent(
+    title = "文件与日志说明",
+    paragraphs = listOf(
+        "记录运行日志：默认关闭，开启后才写入导入、解析、播放与网络请求的关键节点；关闭时已有日志仍可查看、复制与清空。",
+        "应用数据目录与运行日志条目显示绝对地址，右侧按钮可复制路径。",
+        "查看日志：搜索、筛选、复制、分享或导出运行日志，支持多选。",
+        "导出日志到下载目录：导出为 follow-log.txt，文件管理器与电脑均可读取。",
+        "清空日志：只清除运行日志文件，不影响曲库、设置与缓存。",
+    ),
+)
+
+/** 关于分组的帮助内容。 */
+private val AboutHelp = HelpContent(
+    title = "关于说明",
+    paragraphs = listOf(
+        "新手引导：重新查看导入、播放、队列与设置的使用说明，不改变引导完成状态。",
+        "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，播放内容由使用者自行指定，版权归各自权利人所有。",
     ),
 )
 
@@ -93,7 +107,7 @@ private val SettingsHelp = HelpContent(
  * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、文件与日志等分组。
  *
  * 每组使用一张卡片，组内条目结构一致并用分隔线区分。
- * 说明文字集中在顶栏问号按钮打开的帮助面板中；路径显示绝对地址并可复制。
+ * 说明文字按分组收在标题旁的帮助面板中；条目下只保留数值、路径与当前状态。
  */
 @Composable
 fun SettingsScreen(
@@ -119,7 +133,6 @@ fun SettingsScreen(
         FollowTopBar(
             title = "设置",
             state = topBar,
-            actions = { HelpHint(help = SettingsHelp) },
         )
 
         LazyColumn(
@@ -158,17 +171,15 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("播放与数据") {
+                ListSection("播放与数据", help = PlaybackDataHelp) {
                     ListSectionItem(
                         title = "清空续播位置",
-                        detail = "清掉所有曲目「继续上次」的暂停点",
                         icon = Icons.Rounded.RestartAlt,
                         divider = true,
                         onClick = { state.clearPlaybackProgress() },
                     )
                     ListSectionItem(
                         title = "清空曲库与歌单",
-                        detail = "只删应用内的数据，不影响哔哩哔哩上的内容",
                         icon = Icons.Rounded.DeleteSweep,
                         destructive = true,
                         onClick = { confirmClearLibrary = true },
@@ -196,14 +207,10 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("文件与日志") {
+                ListSection("文件与日志", help = FilesLogsHelp) {
                     ListSectionItem(
                         title = "记录运行日志",
-                        detail = if (state.logEnabled) {
-                            "正在记录导入、解析、播放与网络请求的关键节点"
-                        } else {
-                            "默认关闭；开启后记录关键节点，便于排查问题"
-                        },
+                        detail = if (state.logEnabled) "正在记录导入、解析、播放与网络请求的关键节点" else null,
                         icon = Icons.Rounded.BugReport,
                         divider = true,
                         trailing = {
@@ -236,14 +243,12 @@ fun SettingsScreen(
                     )
                     ListSectionItem(
                         title = "查看日志",
-                        detail = "搜索、筛选、复制、分享或导出运行日志",
                         icon = Icons.Rounded.Description,
                         divider = true,
                         onClick = { logVisible = true },
                     )
                     ListSectionItem(
                         title = "导出日志到下载目录",
-                        detail = "导出成 follow-log.txt，文件管理器和电脑都能读",
                         icon = Icons.Rounded.SaveAlt,
                         divider = true,
                         onClick = {
@@ -265,10 +270,9 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("关于") {
+                ListSection("关于", help = AboutHelp) {
                     ListSectionItem(
                         title = "新手引导",
-                        detail = "重新查看导入、播放、队列与设置的使用说明",
                         icon = Icons.Rounded.AutoStories,
                         divider = true,
                         onClick = { state.reopenOnboarding() },
@@ -277,8 +281,6 @@ fun SettingsScreen(
                         title = "Follow ${buildInfo.versionName}",
                         titleMaxLines = 2,
                         warning = if (buildInfo.isDebug) "调试版本，仅供测试，不要用于日常使用" else null,
-                        detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
-                            "播放内容由使用者自行指定，版权归各自权利人所有。",
                         icon = Icons.Rounded.Info,
                     )
                 }

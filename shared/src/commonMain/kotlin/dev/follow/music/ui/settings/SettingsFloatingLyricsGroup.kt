@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.follow.music.platform.FloatingLyricsHost
+import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionValue
@@ -21,6 +22,16 @@ import dev.follow.music.ui.state.setFloatingLyricsEnabled
 import dev.follow.music.ui.state.setFloatingLyricsLocked
 import dev.follow.music.ui.state.refreshFloatingLyrics
 import dev.follow.music.ui.state.openFloatingLyricsStyle
+
+/** 悬浮歌词分组的帮助内容。 */
+private val FloatingLyricsHelp = HelpContent(
+    title = "悬浮歌词说明",
+    paragraphs = listOf(
+        "悬浮窗歌词：需要在系统设置中授予「显示在其他应用上层」权限；首次开启会跳到授权页，授权后再次打开开关生效。浮层跟随本应用播放显示当前歌词，开启后未运行可再点一次重新拉起，失败原因见运行日志。",
+        "位置锁定：锁定后浮层不接收触摸，拖动不会挪动浮层；可在通知栏或本页解锁。",
+        "样式与位置：进入后调整字号、字重、文字颜色、底板、圆角与内边距，并选择对齐方式与浮层位置。",
+    ),
+)
 
 /**
  * 悬浮歌词设置分组。
@@ -51,14 +62,14 @@ internal fun FloatingLyricsGroup(state: FollowAppState) {
         }
     }
 
-    ListSection("悬浮歌词") {
+    ListSection("悬浮歌词", help = FloatingLyricsHelp) {
         ListSectionItem(
             title = "悬浮窗歌词",
             detail = when {
                 !granted -> "需要「显示在其他应用上层」权限，点一下去授权"
                 enabled && running -> "已开启，跟随本应用的播放显示"
-                enabled -> failure ?: "已开启但浮层没在运行，点一下重新拉起，详情见运行日志"
-                else -> "在桌面或其他应用上显示当前歌词"
+                enabled -> failure ?: "已开启但浮层没在运行，点一下重新拉起"
+                else -> null
             },
             divider = true,
             trailing = {
@@ -92,7 +103,7 @@ internal fun FloatingLyricsGroup(state: FollowAppState) {
             detail = if (state.floatingLyrics.locked) {
                 "已锁定：浮层不接收触摸，可在通知栏或这里解锁"
             } else {
-                "锁住后拖动不会挪动浮层，适合放开手看歌词"
+                "未锁定"
             },
             icon = Icons.Rounded.Lock,
             divider = true,
@@ -105,7 +116,6 @@ internal fun FloatingLyricsGroup(state: FollowAppState) {
         )
         ListSectionItem(
             title = "样式与位置",
-            detail = "字号、颜色、底板与对齐",
             icon = Icons.Rounded.Style,
             trailing = { ListSectionValue("编辑") },
             onClick = { state.openFloatingLyricsStyle() },

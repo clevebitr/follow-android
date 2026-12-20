@@ -48,21 +48,40 @@ private val IconTextInset = 50.dp
  * 分组列表。
  *
  * 同一组条目共用一张卡片，组标题在卡片外，条目之间用带缩进的分隔线分隔。
+ * 传入 [help] 时在组标题旁显示问号入口，本组说明收进该面板而不占用条目行。
  * 设置页按此结构排列，避免每处各写一套卡片与留白。
  */
 @Composable
 fun ListSection(
     title: String,
     modifier: Modifier = Modifier,
+    help: HelpContent? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = FollowTypeEmphasized.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 10.dp, bottom = 8.dp),
-        )
+        if (help == null) {
+            Text(
+                text = title,
+                style = FollowTypeEmphasized.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 10.dp, bottom = 8.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = FollowTypeEmphasized.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                HelpHint(help = help)
+            }
+        }
         Surface(
             shape = RoundedCornerShape(FollowRadius.extraLarge),
             color = MaterialTheme.colorScheme.surfaceContainer,

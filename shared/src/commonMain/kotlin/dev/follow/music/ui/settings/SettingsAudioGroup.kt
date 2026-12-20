@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import dev.follow.music.core.AudioProcessingSettings
+import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
@@ -15,6 +16,15 @@ import dev.follow.music.ui.state.previewAudioSettings
 import dev.follow.music.ui.state.commitAudioSettings
 import dev.follow.music.ui.state.setNormalizeEnabled
 import dev.follow.music.ui.state.setCrossfadeEnabled
+
+/** 音频处理分组的帮助内容。 */
+private val AudioProcessingHelp = HelpContent(
+    title = "音频处理说明",
+    paragraphs = listOf(
+        "音量均衡：实时按目标响度调整增益，整首播完后记住该曲目的响度，下次播放直接按固定增益处理；关闭时保持原始音量。目标响度可调范围为 -20 至 -12 LUFS。",
+        "歌曲交叉淡化：下一首提前淡入并与当前曲目重叠，只在自然播完自动切歌时生效；手动切歌与拖动跳转立即生效。过渡时长为 0 秒表示不淡化。",
+    ),
+)
 
 /**
  * 音频处理分组。
@@ -26,14 +36,9 @@ import dev.follow.music.ui.state.setCrossfadeEnabled
 internal fun AudioProcessingGroup(state: FollowAppState) {
     val settings = state.audioSettings
 
-    ListSection("音频处理") {
+    ListSection("音频处理", help = AudioProcessingHelp) {
         ListSectionItem(
             title = "音量均衡",
-            detail = if (settings.normalizeEnabled) {
-                "实时按目标响度调增益，整首播完后记住这首歌，下次直接按固定增益处理"
-            } else {
-                "关闭：保持原始音量"
-            },
             icon = Icons.Rounded.GraphicEq,
             divider = true,
             trailing = {
@@ -61,7 +66,6 @@ internal fun AudioProcessingGroup(state: FollowAppState) {
 
         ListSectionItem(
             title = "歌曲交叉淡化",
-            detail = "下一首提前淡入并与当前曲目重叠，只在自动切歌时生效",
             icon = Icons.Rounded.SwapHoriz,
             divider = true,
             trailing = {

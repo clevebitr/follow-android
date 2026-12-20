@@ -1,10 +1,9 @@
 package dev.follow.music.platform
 
-/** 一项存储占用，包含标题、字节数与补充说明。 */
+/** 一项存储占用，包含标题与字节数。 */
 data class StorageUsage(
     val label: String,
     val bytes: Long,
-    val detail: String = "",
 )
 
 /**

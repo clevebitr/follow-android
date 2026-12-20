@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.data.WebDavConfig
+import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionValue
@@ -42,6 +43,19 @@ internal enum class WebDavField(val title: String, val placeholder: String) {
     }
 }
 
+/** WebDAV 同步分组的帮助内容。 */
+private val WebDavHelp = HelpContent(
+    title = "WebDAV 同步说明",
+    paragraphs = listOf(
+        "服务器地址、用户名与密码：保存后用于连接 WebDAV 服务器；地址未写协议时按 https 处理，末尾斜杠会自动去掉。",
+        "允许不加密的 HTTP 连接：默认关闭；局域网自建 WebDAV 需要 HTTP 时开启，流量与凭据不加密。",
+        "测试连接：验证地址与凭据是否可用，不写入远端数据。",
+        "上传到云端：合并远端已有数据后写回，不改动本机曲库，远端独有的曲目统计会一并保留。",
+        "从云端恢复：拉取远端数据并与本机合并后只写入本机，不回写远端；远端没有数据时不会合并空数据。",
+        "密码以明文存在应用私有目录，只有本应用可读；设备被 root 或安装同签名调试包时可能被读取。",
+    ),
+)
+
 /**
  * WebDAV 同步分组，提供地址与凭据编辑、HTTP 开关、连接测试、上传与恢复。
  *
@@ -64,7 +78,7 @@ internal fun WebDavGroup(
         "从未同步"
     }
 
-    ListSection("WebDAV 同步") {
+    ListSection("WebDAV 同步", help = WebDavHelp) {
         ListSectionItem(
             title = "服务器地址",
             detail = config.normalizedUrl.ifBlank { "未设置" },
@@ -92,11 +106,6 @@ internal fun WebDavGroup(
         )
         ListSectionItem(
             title = "允许不加密的 HTTP 连接",
-            detail = if (config.allowInsecureHttp) {
-                "已允许：自建 NAS 的 HTTP 地址可用，流量不加密"
-            } else {
-                "默认关闭：仅局域网自建 WebDAV 需要时开启"
-            },
             icon = Icons.Rounded.CloudSync,
             divider = true,
             trailing = {
@@ -109,7 +118,6 @@ internal fun WebDavGroup(
         )
         ListSectionItem(
             title = "测试连接",
-            detail = "验证地址与凭据是否可用",
             icon = Icons.Rounded.CloudSync,
             divider = true,
             trailing = {
@@ -127,7 +135,6 @@ internal fun WebDavGroup(
         )
         ListSectionItem(
             title = "上传到云端",
-            detail = "合并远端已有数据后写回，不改动本机曲库",
             icon = Icons.Rounded.CloudUpload,
             divider = true,
             trailing = {
@@ -145,7 +152,7 @@ internal fun WebDavGroup(
         )
         ListSectionItem(
             title = "从云端恢复",
-            detail = "拉取远端并与本机合并 · 上次同步：$lastSyncedText",
+            detail = "上次同步：$lastSyncedText",
             icon = Icons.Rounded.CloudDownload,
             trailing = {
                 if (sync.action == SyncAction.Restoring) {

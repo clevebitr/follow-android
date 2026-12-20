@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
+import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
@@ -46,6 +47,18 @@ import dev.follow.music.ui.theme.ThemeMode
 import dev.follow.music.ui.theme.currentIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** 外观分组的帮助内容：各条目说明集中在此面板。 */
+private val AppearanceHelp = HelpContent(
+    title = "外观说明",
+    paragraphs = listOf(
+        "明暗模式：跟随系统时读取系统的深色开关；浅色与深色固定使用对应配色，不受系统设置影响。",
+        "配色来源：封面取色从当前曲目封面生成整套配色；系统取色跟随壁纸（Android 12 起，不可用时回退到封面取色）；预制调色板从下方方案中选一套。",
+        "预制方案：紫灰为默认方案，中性偏冷；海蓝清透，松绿沉静，暮橙温暖，樱粉柔和。圆形预览上半部为主色，下半部左为次色、右为三级色。",
+        "背景样式：静态模糊使用封面模糊后铺满整页；动态流体不用封面图，按封面取色绘制流动色场，不受配色来源设置影响。",
+        "控制面板律动：播放页控制面板的星尘粒子背景跟随音乐律动，粒子颜色取自封面，亮度与扩散随音频响度与低频变化；关闭后不再绘制也不再分析音频。",
+    ),
+)
 
 /** 预制方案的三色预览：主色、次色与三级色。 */
 private data class PresetPreviewColors(
@@ -59,6 +72,7 @@ private data class PresetPreviewColors(
  *
  * 明暗模式与配色来源各自从三个选项中选一个；预制方案仅在选择预制调色板时展开，
  * 每条用圆形色块预览主色、次色与三级色。背景样式二选一，最后是控制面板律动背景的开关与强度。
+ * 条目说明集中在分组标题旁的帮助面板中。
  */
 @Composable
 internal fun AppearanceGroup(
@@ -99,11 +113,10 @@ internal fun AppearanceGroup(
         }
     }
 
-    ListSection("外观") {
+    ListSection("外观", help = AppearanceHelp) {
         ThemeMode.entries.forEach { mode ->
             ListSectionItem(
                 title = mode.label,
-                detail = mode.detail,
                 icon = when (mode) {
                     ThemeMode.System -> Icons.Rounded.BrightnessAuto
                     ThemeMode.Light -> Icons.Rounded.LightMode
@@ -118,7 +131,6 @@ internal fun AppearanceGroup(
         ColorSource.entries.forEach { source ->
             ListSectionItem(
                 title = source.label,
-                detail = source.detail,
                 icon = when (source) {
                     ColorSource.Artwork -> Icons.Rounded.Palette
                     ColorSource.System -> Icons.Rounded.ColorLens
@@ -139,7 +151,6 @@ internal fun AppearanceGroup(
                 PresetPalette.entries.forEach { preset ->
                     ListSectionItem(
                         title = preset.label,
-                        detail = preset.detail,
                         leading = {
                             PaletteCircle(previewColors[preset] ?: presetFallbackColors(preset))
                         },
@@ -159,7 +170,6 @@ internal fun AppearanceGroup(
         BackdropStyle.entries.forEach { style ->
             ListSectionItem(
                 title = style.label,
-                detail = style.detail,
                 icon = Icons.Rounded.BlurOn,
                 divider = true,
                 trailing = { SelectedMark(selected = appearance.backdrop == style) },
@@ -169,7 +179,6 @@ internal fun AppearanceGroup(
 
         ListSectionItem(
             title = "控制面板律动",
-            detail = "播放页控制面板的星尘粒子背景跟随音乐律动，颜色取自封面",
             icon = Icons.Rounded.AutoAwesome,
             divider = true,
             trailing = {
