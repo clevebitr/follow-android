@@ -1418,7 +1418,15 @@ private fun snackbarBottomInset(screen: Screen, barsHeight: Dp): Dp {
 }
 
 /** 分页页面的稳定键：页面保留在组合中，键必须能区分四个分区。 */
-private fun tabScreenKey(screen: Screen): String = "tab-${screen::class.simpleName}"
+private fun tabScreenKey(screen: Screen): String = when (screen) {
+    Screen.Library -> "tab-library"
+    Screen.Trends -> "tab-trends"
+    Screen.Stats -> "tab-stats"
+    Screen.Settings -> "tab-settings"
+    is Screen.PlaylistDetail -> "tab-playlist-${screen.playlistId}"
+    Screen.Player -> "tab-player"
+    Screen.FloatingLyrics -> "tab-floating-lyrics"
+}
 
 /** 根组合与迷你条各自只订阅用到的播放字段，避免无关快照变化带动整棵组合树重组。 */
 @Immutable
