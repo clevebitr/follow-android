@@ -7,6 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -39,6 +42,7 @@ import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.BackdropStyle
 import dev.follow.music.ui.theme.ColorSource
@@ -71,7 +75,7 @@ private data class PresetPreviewColors(
  * 外观分组。
  *
  * 明暗模式与配色来源各自从三个选项中选一个；预制方案仅在选择预制调色板时展开，
- * 每条用圆形色块预览主色、次色与三级色。背景样式二选一，最后是控制面板律动背景的开关与强度。
+ * 每条用圆形色块预览主色、次色与三级色。背景样式与控制面板律动放在「动态效果」子分组。
  * 条目说明集中在分组标题旁的帮助面板中。
  */
 @Composable
@@ -113,99 +117,113 @@ internal fun AppearanceGroup(
         }
     }
 
-    ListSection("外观", help = AppearanceHelp) {
-        ThemeMode.entries.forEach { mode ->
-            ListSectionItem(
-                title = mode.label,
-                icon = when (mode) {
-                    ThemeMode.System -> Icons.Rounded.BrightnessAuto
-                    ThemeMode.Light -> Icons.Rounded.LightMode
-                    ThemeMode.Dark -> Icons.Rounded.DarkMode
-                },
-                divider = true,
-                trailing = { SelectedMark(selected = appearance.themeMode == mode) },
-                onClick = { onSelectThemeMode(mode) },
-            )
+    ListSection(
+        title = "外观",
+        help = AppearanceHelp,
+        contentPadding = PaddingValues(8.dp),
+    ) {
+        ListSectionSubgroup(title = "明暗模式") {
+            ThemeMode.entries.forEachIndexed { index, mode ->
+                ListSectionItem(
+                    title = mode.label,
+                    icon = when (mode) {
+                        ThemeMode.System -> Icons.Rounded.BrightnessAuto
+                        ThemeMode.Light -> Icons.Rounded.LightMode
+                        ThemeMode.Dark -> Icons.Rounded.DarkMode
+                    },
+                    divider = index < ThemeMode.entries.lastIndex,
+                    trailing = { SelectedMark(selected = appearance.themeMode == mode) },
+                    onClick = { onSelectThemeMode(mode) },
+                )
+            }
         }
 
-        ColorSource.entries.forEach { source ->
-            ListSectionItem(
-                title = source.label,
-                icon = when (source) {
-                    ColorSource.Artwork -> Icons.Rounded.Palette
-                    ColorSource.System -> Icons.Rounded.ColorLens
-                    ColorSource.Preset -> Icons.Rounded.Style
-                },
-                divider = true,
-                trailing = { SelectedMark(selected = appearance.colorSource == source) },
-                onClick = { onSelectSource(source) },
-            )
-        }
+        Spacer(Modifier.height(8.dp))
 
-        AnimatedVisibility(
-            visible = presetsVisible,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            Column {
-                PresetPalette.entries.forEach { preset ->
-                    ListSectionItem(
-                        title = preset.label,
-                        leading = {
-                            PaletteCircle(previewColors[preset] ?: presetFallbackColors(preset))
-                        },
-                        divider = true,
-                        trailing = {
-                            SelectedMark(
-                                selected = appearance.colorSource == ColorSource.Preset &&
-                                    appearance.preset == preset,
-                            )
-                        },
-                        onClick = { onSelectPreset(preset) },
-                    )
+        ListSectionSubgroup(title = "主题颜色") {
+            ColorSource.entries.forEachIndexed { index, source ->
+                ListSectionItem(
+                    title = source.label,
+                    icon = when (source) {
+                        ColorSource.Artwork -> Icons.Rounded.Palette
+                        ColorSource.System -> Icons.Rounded.ColorLens
+                        ColorSource.Preset -> Icons.Rounded.Style
+                    },
+                    divider = presetsVisible || index < ColorSource.entries.lastIndex,
+                    trailing = { SelectedMark(selected = appearance.colorSource == source) },
+                    onClick = { onSelectSource(source) },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = presetsVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column {
+                    PresetPalette.entries.forEachIndexed { index, preset ->
+                        ListSectionItem(
+                            title = preset.label,
+                            leading = {
+                                PaletteCircle(previewColors[preset] ?: presetFallbackColors(preset))
+                            },
+                            divider = index < PresetPalette.entries.lastIndex,
+                            trailing = {
+                                SelectedMark(
+                                    selected = appearance.colorSource == ColorSource.Preset &&
+                                        appearance.preset == preset,
+                                )
+                            },
+                            onClick = { onSelectPreset(preset) },
+                        )
+                    }
                 }
             }
         }
 
-        BackdropStyle.entries.forEach { style ->
-            ListSectionItem(
-                title = style.label,
-                icon = Icons.Rounded.BlurOn,
-                divider = true,
-                trailing = { SelectedMark(selected = appearance.backdrop == style) },
-                onClick = { onSelectBackdrop(style) },
-            )
-        }
+        Spacer(Modifier.height(8.dp))
 
-        ListSectionItem(
-            title = "控制面板律动",
-            icon = Icons.Rounded.AutoAwesome,
-            divider = true,
-            trailing = {
-                Switch(
-                    checked = appearance.panelRhythmEnabled,
-                    onCheckedChange = onSetPanelRhythmEnabled,
+        ListSectionSubgroup(title = "动态效果") {
+            BackdropStyle.entries.forEach { style ->
+                ListSectionItem(
+                    title = style.label,
+                    icon = Icons.Rounded.BlurOn,
+                    divider = true,
+                    trailing = { SelectedMark(selected = appearance.backdrop == style) },
+                    onClick = { onSelectBackdrop(style) },
                 )
-            },
-            onClick = { onSetPanelRhythmEnabled(!appearance.panelRhythmEnabled) },
-        )
-        ListSectionContent {
-            AudioSliderRow(
-                label = "律动强度",
-                valueText = when {
-                    appearance.panelRhythmStrength < 0.35f -> "轻"
-                    appearance.panelRhythmStrength < 0.75f -> "标准"
-                    else -> "强"
+            }
+
+            ListSectionItem(
+                title = "控制面板律动",
+                icon = Icons.Rounded.AutoAwesome,
+                divider = true,
+                trailing = {
+                    Switch(
+                        checked = appearance.panelRhythmEnabled,
+                        onCheckedChange = onSetPanelRhythmEnabled,
+                    )
                 },
-                value = appearance.panelRhythmStrength,
-                range = 0f..1f,
-                steps = 2,
-                enabled = appearance.panelRhythmEnabled,
-                onChange = { value ->
-                    onPreviewAppearance(appearance.copy(panelRhythmIntensity = value))
-                },
-                onChangeFinished = onCommitAppearance,
+                onClick = { onSetPanelRhythmEnabled(!appearance.panelRhythmEnabled) },
             )
+            ListSectionContent {
+                AudioSliderRow(
+                    label = "律动强度",
+                    valueText = when {
+                        appearance.panelRhythmStrength < 0.35f -> "轻"
+                        appearance.panelRhythmStrength < 0.75f -> "标准"
+                        else -> "强"
+                    },
+                    value = appearance.panelRhythmStrength,
+                    range = 0f..1f,
+                    steps = 2,
+                    enabled = appearance.panelRhythmEnabled,
+                    onChange = { value ->
+                        onPreviewAppearance(appearance.copy(panelRhythmIntensity = value))
+                    },
+                    onChangeFinished = onCommitAppearance,
+                )
+            }
         }
     }
 }

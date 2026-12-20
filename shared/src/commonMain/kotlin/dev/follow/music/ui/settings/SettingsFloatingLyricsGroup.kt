@@ -1,5 +1,8 @@
 package dev.follow.music.ui.settings
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Style
@@ -10,10 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import dev.follow.music.platform.FloatingLyricsHost
 import dev.follow.music.ui.components.HelpContent
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
@@ -62,63 +68,73 @@ internal fun FloatingLyricsGroup(state: FollowAppState) {
         }
     }
 
-    ListSection("悬浮歌词", help = FloatingLyricsHelp) {
-        ListSectionItem(
-            title = "悬浮窗歌词",
-            detail = when {
-                !granted -> "需要「显示在其他应用上层」权限，点一下去授权"
-                enabled && running -> "已开启，跟随本应用的播放显示"
-                enabled -> failure ?: "已开启但浮层没在运行，点一下重新拉起"
-                else -> null
-            },
-            divider = true,
-            trailing = {
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = { value ->
-                        if (!value) {
-                            state.setFloatingLyricsEnabled(false)
-                            FloatingLyricsHost.stop()
-                        } else if (FloatingLyricsHost.start()) {
-                            state.setFloatingLyricsEnabled(true)
-                        } else {
-                            FloatingLyricsHost.openOverlayPermissionSettings()
-                        }
-                    },
-                )
-            },
-            onClick = {
-                if (enabled) {
-                    state.setFloatingLyricsEnabled(false)
-                    FloatingLyricsHost.stop()
-                } else if (FloatingLyricsHost.start()) {
-                    state.setFloatingLyricsEnabled(true)
+    ListSection(
+        title = "悬浮歌词",
+        help = FloatingLyricsHelp,
+        contentPadding = PaddingValues(8.dp),
+    ) {
+        ListSectionSubgroup(title = "显示控制") {
+            ListSectionItem(
+                title = "悬浮窗歌词",
+                detail = when {
+                    !granted -> "需要「显示在其他应用上层」权限，点一下去授权"
+                    enabled && running -> "已开启，跟随本应用的播放显示"
+                    enabled -> failure ?: "已开启但浮层没在运行，点一下重新拉起"
+                    else -> null
+                },
+                divider = true,
+                trailing = {
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { value ->
+                            if (!value) {
+                                state.setFloatingLyricsEnabled(false)
+                                FloatingLyricsHost.stop()
+                            } else if (FloatingLyricsHost.start()) {
+                                state.setFloatingLyricsEnabled(true)
+                            } else {
+                                FloatingLyricsHost.openOverlayPermissionSettings()
+                            }
+                        },
+                    )
+                },
+                onClick = {
+                    if (enabled) {
+                        state.setFloatingLyricsEnabled(false)
+                        FloatingLyricsHost.stop()
+                    } else if (FloatingLyricsHost.start()) {
+                        state.setFloatingLyricsEnabled(true)
+                    } else {
+                        FloatingLyricsHost.openOverlayPermissionSettings()
+                    }
+                },
+            )
+            ListSectionItem(
+                title = "位置锁定",
+                detail = if (state.floatingLyrics.locked) {
+                    "已锁定：浮层不接收触摸，可在通知栏或这里解锁"
                 } else {
-                    FloatingLyricsHost.openOverlayPermissionSettings()
-                }
-            },
-        )
-        ListSectionItem(
-            title = "位置锁定",
-            detail = if (state.floatingLyrics.locked) {
-                "已锁定：浮层不接收触摸，可在通知栏或这里解锁"
-            } else {
-                "未锁定"
-            },
-            icon = Icons.Rounded.Lock,
-            divider = true,
-            trailing = {
-                Switch(
-                    checked = state.floatingLyrics.locked,
-                    onCheckedChange = { value -> state.setFloatingLyricsLocked(value) },
-                )
-            },
-        )
-        ListSectionItem(
-            title = "样式与位置",
-            icon = Icons.Rounded.Style,
-            trailing = { ListSectionValue("编辑") },
-            onClick = { state.openFloatingLyricsStyle() },
-        )
+                    "未锁定"
+                },
+                icon = Icons.Rounded.Lock,
+                trailing = {
+                    Switch(
+                        checked = state.floatingLyrics.locked,
+                        onCheckedChange = { value -> state.setFloatingLyricsLocked(value) },
+                    )
+                },
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        ListSectionSubgroup(title = "样式设置") {
+            ListSectionItem(
+                title = "样式与位置",
+                icon = Icons.Rounded.Style,
+                trailing = { ListSectionValue("编辑") },
+                onClick = { state.openFloatingLyricsStyle() },
+            )
+        }
     }
 }

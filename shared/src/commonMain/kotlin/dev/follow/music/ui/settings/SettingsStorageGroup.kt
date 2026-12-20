@@ -1,5 +1,8 @@
 package dev.follow.music.ui.settings
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -21,6 +24,7 @@ import dev.follow.music.ui.components.ListSectionActions
 import dev.follow.music.ui.components.ListSectionButton
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.components.ListSectionValue
 import dev.follow.music.ui.state.StorageState
 
@@ -41,34 +45,44 @@ internal fun StorageGroup(
     onClearAll: () -> Unit,
     onClearImages: () -> Unit,
 ) {
-    ListSection("存储占用", help = StorageHelp) {
-        // 本组条目没有图标，分隔线由每行绘制，使其起点与内边距对齐。
-        storage.usages.forEach { usage ->
-            UsageItem(usage = usage, divider = true)
-        }
+    ListSection(
+        title = "存储占用",
+        help = StorageHelp,
+        contentPadding = PaddingValues(8.dp),
+    ) {
+        ListSectionSubgroup(title = "占用统计") {
+            // 本组条目没有图标，分隔线由每行绘制，使其起点与内边距对齐。
+            storage.usages.forEachIndexed { index, usage ->
+                UsageItem(usage = usage, divider = index < storage.usages.lastIndex)
+            }
 
-        storage.message?.let { message ->
-            ListSectionContent(divider = true) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            storage.message?.let { message ->
+                ListSectionContent {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
 
-        ListSectionActions {
-            ListSectionButton(
-                text = "清理歌词与封面",
-                icon = Icons.Rounded.DeleteSweep,
-                onClick = onClearAll,
-            )
-            ListSectionButton(
-                text = "只清封面",
-                icon = Icons.Rounded.Image,
-                tonal = false,
-                onClick = onClearImages,
-            )
+        Spacer(Modifier.height(8.dp))
+
+        ListSectionSubgroup(title = "清理缓存") {
+            ListSectionActions {
+                ListSectionButton(
+                    text = "清理歌词与封面",
+                    icon = Icons.Rounded.DeleteSweep,
+                    onClick = onClearAll,
+                )
+                ListSectionButton(
+                    text = "只清封面",
+                    icon = Icons.Rounded.Image,
+                    tonal = false,
+                    onClick = onClearImages,
+                )
+            }
         }
     }
 }

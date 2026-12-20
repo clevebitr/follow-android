@@ -48,6 +48,7 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -221,65 +222,76 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("文件与日志", help = FilesLogsHelp) {
-                    ListSectionItem(
-                        title = "记录运行日志",
-                        detail = if (state.logEnabled) "正在记录导入、解析、播放与网络请求的关键节点" else null,
-                        icon = Icons.Rounded.BugReport,
-                        divider = true,
-                        trailing = {
-                            Switch(
-                                checked = state.logEnabled,
-                                onCheckedChange = { state.setLogEnabled(it) },
-                            )
-                        },
-                        onClick = { state.setLogEnabled(!state.logEnabled) },
-                    )
-                    PathItem(
-                        title = "应用数据目录",
-                        path = storage.rootPath,
-                        icon = Icons.Rounded.Folder,
-                        divider = true,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.rootPath))
-                            copiedPath = storage.rootPath
-                        },
-                    )
-                    PathItem(
-                        title = "运行日志",
-                        path = storage.logPath,
-                        icon = Icons.Rounded.Description,
-                        divider = true,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.logPath))
-                            copiedPath = storage.logPath
-                        },
-                    )
-                    ListSectionItem(
-                        title = "查看日志",
-                        icon = Icons.Rounded.Description,
-                        divider = true,
-                        onClick = { logVisible = true },
-                    )
-                    ListSectionItem(
-                        title = "导出日志到下载目录",
-                        icon = Icons.Rounded.SaveAlt,
-                        divider = true,
-                        onClick = {
-                            scope.launch {
-                                val path = withContext(Dispatchers.Default) {
-                                    exportLogToDownloads("follow-log.txt", state.readLog())
+                ListSection(
+                    title = "文件与日志",
+                    help = FilesLogsHelp,
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    ListSectionSubgroup(title = "日志记录") {
+                        ListSectionItem(
+                            title = "记录运行日志",
+                            detail = if (state.logEnabled) "正在记录导入、解析、播放与网络请求的关键节点" else null,
+                            icon = Icons.Rounded.BugReport,
+                            divider = true,
+                            trailing = {
+                                Switch(
+                                    checked = state.logEnabled,
+                                    onCheckedChange = { state.setLogEnabled(it) },
+                                )
+                            },
+                            onClick = { state.setLogEnabled(!state.logEnabled) },
+                        )
+                        ListSectionItem(
+                            title = "查看日志",
+                            icon = Icons.Rounded.Description,
+                            divider = true,
+                            onClick = { logVisible = true },
+                        )
+                        ListSectionItem(
+                            title = "导出日志到下载目录",
+                            icon = Icons.Rounded.SaveAlt,
+                            divider = true,
+                            onClick = {
+                                scope.launch {
+                                    val path = withContext(Dispatchers.Default) {
+                                        exportLogToDownloads("follow-log.txt", state.readLog())
+                                    }
+                                    exportedPath = path
+                                    exportFailed = path == null
                                 }
-                                exportedPath = path
-                                exportFailed = path == null
-                            }
-                        },
-                    )
-                    ListSectionItem(
-                        title = "清空日志",
-                        icon = Icons.Rounded.Build,
-                        onClick = { state.clearLogs() },
-                    )
+                            },
+                        )
+                        ListSectionItem(
+                            title = "清空日志",
+                            icon = Icons.Rounded.Build,
+                            onClick = { state.clearLogs() },
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    ListSectionSubgroup(title = "存储位置") {
+                        PathItem(
+                            title = "应用数据目录",
+                            path = storage.rootPath,
+                            icon = Icons.Rounded.Folder,
+                            divider = true,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(storage.rootPath))
+                                copiedPath = storage.rootPath
+                            },
+                        )
+                        PathItem(
+                            title = "运行日志",
+                            path = storage.logPath,
+                            icon = Icons.Rounded.Description,
+                            divider = false,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(storage.logPath))
+                                copiedPath = storage.logPath
+                            },
+                        )
+                    }
                 }
             }
 

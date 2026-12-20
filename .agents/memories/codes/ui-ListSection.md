@@ -14,6 +14,21 @@
 - 整行点击只加 `Modifier.clickable`，不再套一层可点击容器：
   嵌套点击区域会让水波纹落在外层之外，看起来像没反应。
 
+# 第二级子分组
+
+- 大类仍用一张外层卡片；内部需要分组时给 `ListSection` 传 8dp 的 `contentPadding`，
+  每个子组再用 `ListSectionSubgroup` 铺一张浅色小卡片，避免每个条目各自成卡片。
+- 内卡片颜色要比外层浅：深色模式用 `surfaceContainerHigh`，浅色模式用 `surfaceContainerLow`；
+  `surfaceContainerHigh` 在浅色模式下反而更深，不能用同一个令牌兼顾两种明暗。
+- 外圆角 `extraLarge` 为 28dp，减去 8dp 内边距后内卡片用 `largeIncreased` 20dp，
+  子卡片之间留 8dp；子组标题用 `FollowTypeEmphasized.labelMedium` 放在卡片内部顶部。
+- 子卡片内最后一条不画分隔线，其它条目仍由自身 `divider` 控制缩进；
+  预制方案展开/收起时，前一条配色来源的分隔线要随展开状态出现或消失。
+- 设置页各大类按语义拆子组：外观（明暗模式 / 主题颜色 / 动态效果）、
+  音频处理（响度均衡 / 歌曲过渡）、悬浮歌词（显示控制 / 样式设置）、
+  WebDAV（服务器配置 / 连接与同步）、存储占用（占用统计 / 清理缓存）、
+  文件与日志（日志记录 / 存储位置）；条目少的组保持单卡片。
+
 # 帮助收进面板
 
 - 界面上只留操作本身：数据存在哪、清理会删什么、接口怎么用，收进 `HelpHint`

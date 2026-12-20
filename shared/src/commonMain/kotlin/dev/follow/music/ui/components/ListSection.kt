@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.currentIsDarkTheme
 
 /** 无图标条目的文字左缩进，与条目的水平内边距一致。 */
 private val PlainTextInset = 16.dp
@@ -49,6 +51,7 @@ private val IconTextInset = 50.dp
  *
  * 同一组条目共用一张卡片，组标题在卡片外，条目之间用带缩进的分隔线分隔。
  * 传入 [help] 时在组标题旁显示问号入口，本组说明收进该面板而不占用条目行。
+ * [contentPadding] 用于放置 [ListSectionSubgroup] 时给卡片内层留出边距，普通条目保持零内边距。
  * 设置页按此结构排列，避免每处各写一套卡片与留白。
  */
 @Composable
@@ -56,6 +59,7 @@ fun ListSection(
     title: String,
     modifier: Modifier = Modifier,
     help: HelpContent? = null,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -87,7 +91,47 @@ fun ListSection(
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(content = content)
+            Column(
+                modifier = Modifier.padding(contentPadding),
+                content = content,
+            )
+        }
+    }
+}
+
+// 子分组卡片底色更浅，内圆角等于外圆角减内边距
+// agents see: .agents/memories/codes/ui-ListSection.md#第二级子分组
+/**
+ * 分组列表内的第二级子分组卡片。
+ *
+ * 用在带 [ListSection.contentPadding] 的外层卡片里，用比外层更浅的底色和内圆角包住一组相关条目；
+ * 外层圆角减去内边距得到内层圆角，避免两层转角宽度不一致。
+ */
+@Composable
+fun ListSectionSubgroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // 深色模式下 high 比 container 亮，浅色模式下 low 比 container 亮，子卡片始终比外层浅。
+    val containerColor = if (currentIsDarkTheme) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    Surface(
+        shape = RoundedCornerShape(FollowRadius.largeIncreased),
+        color = containerColor,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Text(
+                text = title,
+                style = FollowTypeEmphasized.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp),
+            )
+            content()
         }
     }
 }
