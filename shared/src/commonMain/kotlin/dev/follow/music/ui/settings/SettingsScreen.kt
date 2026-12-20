@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.follow.music.platform.appBuildInfo
+import dev.follow.music.core.formatDateTime
 import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
@@ -56,6 +57,11 @@ import dev.follow.music.ui.state.testWebDavConnection
 import dev.follow.music.ui.state.uploadWebDav
 import dev.follow.music.ui.state.restoreWebDav
 import dev.follow.music.ui.state.StorageState
+import dev.follow.music.ui.state.PendingBackupRestore
+import dev.follow.music.ui.state.createLocalBackup
+import dev.follow.music.ui.state.pickLocalBackupRestore
+import dev.follow.music.ui.state.confirmPendingBackupRestore
+import dev.follow.music.ui.state.cancelPendingBackupRestore
 import dev.follow.music.ui.state.reopenOnboarding
 import dev.follow.music.ui.state.previewAppearance
 import dev.follow.music.ui.state.commitAppearance
@@ -104,7 +110,7 @@ private val AboutHelp = HelpContent(
 )
 
 /**
- * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、文件与日志等分组。
+ * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、备份、文件与日志等分组。
  *
  * 每组使用一张卡片，组内条目结构一致并用分隔线区分。
  * 说明文字按分组收在标题旁的帮助面板中；条目下只保留数值、路径与当前状态。
@@ -207,6 +213,14 @@ fun SettingsScreen(
             }
 
             item {
+                BackupGroup(
+                    backup = state.backup,
+                    onBackup = { state.createLocalBackup() },
+                    onRestore = { state.pickLocalBackupRestore() },
+                )
+            }
+
+            item {
                 ListSection("文件与日志", help = FilesLogsHelp) {
                     ListSectionItem(
                         title = "记录运行日志",
@@ -290,6 +304,20 @@ fun SettingsScreen(
         }
     }
 
+    state.backup.pendingRestore?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { state.cancelPendingBackupRestore() },
+            title = { Text("恢复备份？") },
+            text = { Text(restoreConfirmText(pending)) },
+            confirmButton = {
+                TextButton(onClick = { state.confirmPendingBackupRestore() }) { Text("覆盖并恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.cancelPendingBackupRestore() }) { Text("取消") }
+            },
+        )
+    }
+
     if (confirmClearLibrary) {
         AlertDialog(
             onDismissRequest = { confirmClearLibrary = false },
@@ -371,4 +399,14 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+/** 恢复确认面板的摘要：备份时间、内容数量与覆盖影响。 */
+private fun restoreConfirmText(pending: PendingBackupRestore): String = buildString {
+    append("备份时间：")
+    append(if (pending.createdAtMs > 0L) formatDateTime(pending.createdAtMs) else "未知")
+    append("\n包含 ${pending.trackCount} 首曲目、${pending.playlistCount} 张歌单")
+    if (pending.coverCount > 0) append("、${pending.coverCount} 个本地封面")
+    append("。")
+    append("\n恢复会覆盖当前曲库、设置与本地封面，并停止正在播放的曲目，操作不可撤销。")
 }

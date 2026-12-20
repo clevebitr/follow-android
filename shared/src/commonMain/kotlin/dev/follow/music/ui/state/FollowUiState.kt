@@ -9,6 +9,7 @@ import dev.follow.music.core.ChartEntry
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.Track
+import dev.follow.music.data.LocalBackupPayload
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.lyrics.LyricCandidate
 import dev.follow.music.platform.StorageUsage
@@ -228,6 +229,28 @@ data class SyncState(
 
 /** WebDAV 同步动作；同一时间只允许一个动作执行。 */
 enum class SyncAction { Idle, Testing, Uploading, Restoring }
+
+/** 本地备份动作；同一时间只允许执行一个。 */
+enum class BackupAction { Idle, Exporting, Restoring }
+
+/** 已解析、等待用户确认覆盖的本地备份。 */
+data class PendingBackupRestore(
+    val createdAtMs: Long,
+    val trackCount: Int,
+    val playlistCount: Int,
+    val coverCount: Int,
+    val payload: LocalBackupPayload,
+    val covers: Map<String, ByteArray>,
+)
+
+/** 本地备份与恢复状态。 */
+data class BackupState(
+    val action: BackupAction = BackupAction.Idle,
+    val pendingRestore: PendingBackupRestore? = null,
+) {
+    /** 任意备份动作进行中时，不允许并发发起另一个动作。 */
+    val busy: Boolean get() = action != BackupAction.Idle
+}
 
 /** 曲库行需要的轻量播放快照：只含当前曲目与播放/暂停，不含时长与缓冲。 */
 @Immutable

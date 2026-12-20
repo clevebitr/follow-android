@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import dev.follow.music.platform.BackupArchiveLauncher
 import dev.follow.music.platform.LocalAudioPicker
 import dev.follow.music.platform.SharedPlaylistPicker
 import dev.follow.music.playback.FollowPlaybackService
@@ -55,11 +56,23 @@ class MainActivity : ComponentActivity() {
             LocalAudioPicker.deliver(uris)
         }
 
+    // 本地备份保存与恢复选择：保存用创建文档，恢复用打开文档，均只把 URI 交给共享层。
+    private val backupSaveLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            BackupArchiveLauncher.deliverSave(uri)
+        }
+
+    private val backupOpenLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            BackupArchiveLauncher.deliverOpen(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SharedPlaylistPicker.attach(playlistFileLauncher)
         LocalAudioPicker.attach(localAudioLauncher)
+        BackupArchiveLauncher.attach(backupSaveLauncher, backupOpenLauncher)
 
         // 仅在新建时处理 Intent，避免重建（进程恢复、主题切换）时重复解析同一条分享。
         if (savedInstanceState == null) {

@@ -22,6 +22,7 @@ import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.FollowHttp
+import dev.follow.music.platform.BackupArchive
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.deleteLocalCover
@@ -247,6 +248,9 @@ class FollowAppState(
         internal set
 
     var sync by mutableStateOf(SyncState())
+        internal set
+
+    var backup by mutableStateOf(BackupState())
         internal set
 
     var chart by mutableStateOf(ChartState())
@@ -553,6 +557,25 @@ class FollowAppState(
             return
         }
         persistRequests.trySend(LibraryPersistRequest(revision, snapshot))
+    }
+
+    /**
+     * 用备份内容整体替换曲库与本地封面，并在写完后重新读取规范化。
+     *
+     * 先递增版本作废排队中的旧快照，避免备份写入后被旧数据覆盖；
+     * 文件操作与数据库写入均在后台线程执行。
+     */
+    internal suspend fun replaceLibraryFromBackup(state: LibraryState, covers: Map<String, ByteArray>) {
+        libraryRevision += 1
+        val loaded = libraryWriteLock.withLock {
+            withContext(Dispatchers.Default) {
+                check(BackupArchive.writeLocalCovers(covers)) { "写入本地封面失败" }
+                LibraryStore.save(state)
+                LibraryStore.load()
+            }
+        }
+        library = loaded
+        refreshStats()
     }
 
     internal fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
