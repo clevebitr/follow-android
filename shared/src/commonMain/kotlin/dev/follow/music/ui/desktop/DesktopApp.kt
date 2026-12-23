@@ -72,10 +72,12 @@ import dev.follow.music.ui.components.tabIndexOf
 import dev.follow.music.ui.debug.PerformanceOverlay
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.library.ImportMusicSheet
+import dev.follow.music.ui.library.IncomingPushSheet
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistExportSheet
 import dev.follow.music.ui.library.PlaylistNameDialog
+import dev.follow.music.ui.library.PushPanelSheet
 import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
@@ -112,6 +114,7 @@ import dev.follow.music.ui.state.refreshStorage
 import dev.follow.music.ui.state.regenerateQueue
 import dev.follow.music.ui.state.restoreQueue
 import dev.follow.music.ui.state.savePlaylistName
+import dev.follow.music.ui.state.setAppForeground
 import dev.follow.music.ui.state.setQueueMode
 import dev.follow.music.ui.state.submitInput
 import dev.follow.music.ui.state.updatePlaylistDescription
@@ -219,6 +222,10 @@ fun DesktopApp(
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state) {
         state.notices.collect { message -> notice = message }
+    }
+    LaunchedEffect(Unit) { state.setAppForeground(true) }
+    DisposableEffect(Unit) {
+        onDispose { state.setAppForeground(false) }
     }
     LaunchedEffect(notice) {
         if (notice == null) return@LaunchedEffect
@@ -516,6 +523,9 @@ private fun DesktopOverlays(state: FollowAppState) {
         onConfirm = state::savePlaylistName,
         onDismiss = state::closePlaylistDialog,
     )
+
+    PushPanelSheet(state = state)
+    IncomingPushSheet(state = state)
 
     if (state.artistPicker.visible) {
         MediaActionSheet(

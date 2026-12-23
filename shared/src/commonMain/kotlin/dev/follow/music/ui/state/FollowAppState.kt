@@ -20,8 +20,10 @@ import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AudioProcessingRuntime
+import dev.follow.music.data.LanPushSettings
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.lan.lanDeviceName
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.FollowHttp
 import dev.follow.music.platform.BackupArchive
@@ -61,6 +63,11 @@ object AppState {
     fun preload() = StartupPreload.start()
 
     fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
+
+    /** 退出前在后台线程停止局域网服务；尚未创建状态时直接跳过。 */
+    fun stopLanIfCreated() {
+        instance?.lanHost?.stopImmediately()
+    }
 }
 
 // 续播位置只在用户主动暂停时记录
@@ -258,6 +265,31 @@ class FollowAppState(
     var debugPerformance by mutableStateOf(DebugPerformanceState())
         internal set
 
+    /** 局域网推送设置；启动时由 StartupPreload 读取，开关变化后立即写回数据库。 */
+    var lanPushSettings by mutableStateOf(LanPushSettings())
+        internal set
+
+    /** 推送面板状态：打开时固化推送载荷并开始扫描局域网设备。 */
+    var push by mutableStateOf(PushPanelState())
+        internal set
+
+    /** 等待用户确认的接收推送；按到达顺序逐条展示。 */
+    var incomingPushes by mutableStateOf<List<IncomingLanPush>>(emptyList())
+        internal set
+
+    /** 局域网服务状态：是否运行、是否已广播以及本机地址。 */
+    var lanStatus by mutableStateOf(LanHostStatus())
+        internal set
+
+    /** 应用是否位于前台；只在前后台切换时更新，用于启停局域网服务。 */
+    internal var lanForeground: Boolean = false
+
+    /** 局域网服务宿主：内嵌 HTTP 服务、mDNS 广告与 DLNA 媒体令牌表。 */
+    internal val lanHost = FollowLanHost(this)
+
+    internal var lanScanJob: Job? = null
+    internal var lanScanToken: Long = 0L
+
     var chart by mutableStateOf(ChartState())
         internal set
 
@@ -340,6 +372,7 @@ class FollowAppState(
     val playingUi: State<PlayingUi> get() = playingUiState
 
     init {
+        lanStatus = LanHostStatus(deviceName = lanDeviceName(), localAddress = null)
         // 冷启动预热 HTTP 客户端
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch(Dispatchers.Default) {
@@ -376,6 +409,7 @@ class FollowAppState(
         onboardingVisible = !snapshot.onboardingCompleted
         floatingLyrics = snapshot.floatingLyrics
         bilibiliAccount = snapshot.bilibiliAccount
+        lanPushSettings = snapshot.lanPush
         BilibiliSession.cookie = snapshot.bilibiliAccount.cookie
         logEnabled = snapshot.logEnabled
         AppLog.setEnabled(snapshot.logEnabled)
@@ -384,6 +418,7 @@ class FollowAppState(
         MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
         bootLoaded = true
+        refreshLanRuntime()
         startPlaybackCollectors()
     }
 

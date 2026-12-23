@@ -115,6 +115,8 @@ import dev.follow.music.ui.components.expandMorphSourceAlpha
 import dev.follow.music.ui.components.tabIndexOf
 import dev.follow.music.ui.floating.FloatingLyricsStyleScreen
 import dev.follow.music.ui.library.ImportMusicSheet
+import dev.follow.music.ui.library.IncomingPushSheet
+import dev.follow.music.ui.library.PushPanelSheet
 import dev.follow.music.ui.library.LibraryScreen
 import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistExportSheet
@@ -1223,6 +1225,9 @@ fun App(
                 onConfirm = state::savePlaylistName,
                 onDismiss = state::closePlaylistDialog,
             )
+
+            PushPanelSheet(state = state)
+            IncomingPushSheet(state = state)
 
             if (state.artistPicker.visible) {
                 MediaActionSheet(

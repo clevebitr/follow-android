@@ -20,6 +20,8 @@ import dev.follow.music.platform.PerformanceWindowMonitor
 import dev.follow.music.platform.SharedPlaylistPicker
 import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.playback.FollowPlaybackService
+import dev.follow.music.ui.state.AppState
+import dev.follow.music.ui.state.setAppForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,6 +98,16 @@ class MainActivity : ComponentActivity() {
                 onOpenPlayerConsumed = { openPlayerRequested = false },
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppState.get().setAppForeground(true)
+    }
+
+    override fun onStop() {
+        AppState.get().setAppForeground(false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

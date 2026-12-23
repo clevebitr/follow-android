@@ -51,6 +51,8 @@ kotlin {
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.serialization.json)
+            implementation(libs.ktor.server.core)
+            implementation(libs.ktor.server.cio)
 
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
@@ -58,6 +60,18 @@ kotlin {
             implementation(libs.materialkolor)
             implementation(libs.reorderable)
         }
+
+        // 发现、HTTP 服务与 DLNA 代理共用 JVM 侧实现，Android 与桌面端各自引用。
+        // Android 与桌面端共用 JmDNS 与发现实现，放在自定义 JVM 共享源集
+        // agents see: .agents/memories/architecture/构建-jvmCommon共享源集.md#自定义共享源集
+        val jvmCommonMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.jmdns)
+            }
+        }
+        getByName("androidMain").dependsOn(jvmCommonMain)
+        getByName("desktopMain").dependsOn(jvmCommonMain)
 
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))

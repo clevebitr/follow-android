@@ -134,6 +134,7 @@ import dev.follow.music.ui.state.startBatchMetadata
 import dev.follow.music.ui.state.cancelBatch
 import dev.follow.music.ui.state.dismissBatch
 import dev.follow.music.ui.state.openImportSheet
+import dev.follow.music.ui.state.openPushPanelForTracks
 import dev.follow.music.ui.state.importFromClipboard
 import dev.follow.music.ui.state.chooseLocalAudioFiles
 import dev.follow.music.ui.state.play
@@ -564,6 +565,13 @@ private fun BatchBar(
                 text = "全选",
                 onClick = onSelectAll,
                 enabled = selectedCount < totalCount,
+            )
+            SelectionAction(
+                text = "推送到…",
+                onClick = {
+                    state.openPushPanelForTracks(selectedIds.toList())
+                    onClearSelection()
+                },
             )
             SelectionAction(
                 text = "解析音轨",

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,6 +75,7 @@ import dev.follow.music.ui.state.addTrackToPlaylist
 import dev.follow.music.ui.state.removeTrackFromPlaylist
 import dev.follow.music.ui.state.openEditTrack
 import dev.follow.music.ui.state.openMatch
+import dev.follow.music.ui.state.openPushPanelForTrack
 import dev.follow.music.ui.state.submitInput
 import dev.follow.music.ui.state.dismissImportSheet
 import dev.follow.music.ui.state.retryImport
@@ -326,6 +328,16 @@ private fun ImportedTrackContent(
             onClick = {
                 state.dismissImportSheet()
                 state.play(track)
+            },
+        )
+        ListSectionItem(
+            title = "推送到…",
+            detail = "发送到局域网中的 Follow 或 DLNA 设备",
+            icon = Icons.Rounded.Send,
+            divider = true,
+            onClick = {
+                state.dismissImportSheet()
+                state.openPushPanelForTrack(track)
             },
         )
         ListSectionItem(

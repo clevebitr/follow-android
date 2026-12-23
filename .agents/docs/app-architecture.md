@@ -491,3 +491,14 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   网页端搜索接口 `/api/search/get/web` 风控后长期返回 405，不要再使用。
 - 音频数据两级缓存：直链解析结果存 SQLite（20 分钟）；音频本体在后台下载到
   `audio-cache/`，512MB 上限、按最久未使用淘汰，已缓存曲目可离线播放。
+
+## 附录：2026-12 增补（局域网推送与 DLNA）
+
+### 局域网设备互推与单曲投送
+
+- Follow 设备通过 mDNS 发现、Ktor 内嵌 HTTP 传输 JSON 载荷；载荷只含标题、艺人、专辑与来源链接，
+  不含音频直链。接收端前台时监听，用户确认后单曲入曲库、歌单建歌单，缺少链接的条目保存为待补源占位。
+- DLNA 渲染器通过 SSDP 发现，经 AVTransport 的 `SetAVTransportURI` 与 `Play` 投送单曲；
+  媒体地址指向本机媒体代理，本地音频与缓存文件直接回应 Range，在线曲目带 Referer/Cookie 转发上游 Range。
+- 发现与服务代码分在 `core/`、`lan/`、`jvmCommonMain` 与平台 `LanMediaFiles`，界面入口、设置开关与
+  接收确认面板在共享 `ui` 层，Android 与桌面端共用同一实现。完整结构与边界见 [lan-push.md](lan-push.md)。

@@ -7,6 +7,8 @@ import dev.follow.music.ui.components.FollowSheet
 
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -97,6 +100,7 @@ import dev.follow.music.ui.state.confirmPlaylistExport
 import dev.follow.music.ui.state.deletePlaylist
 import dev.follow.music.ui.state.navigateTo
 import dev.follow.music.ui.state.openPlaylistEditor
+import dev.follow.music.ui.state.openPushPanelForPlaylist
 import dev.follow.music.ui.state.pickSharedPlaylist
 import dev.follow.music.ui.state.playFromPlaylist
 import dev.follow.music.ui.state.playPlaylist
@@ -166,6 +170,7 @@ fun PlaylistsPage(
                 coverUrl = covers[playlist.id],
                 preview = previews[playlist.id].orEmpty(),
                 onClick = { state.navigateTo(Screen.PlaylistDetail(playlist.id)) },
+                onPush = { state.openPushPanelForPlaylist(playlist.id) },
                 onRename = { state.openPlaylistEditor(playlist) },
                 onDelete = { state.deletePlaylist(playlist) },
                 modifier = Modifier.animateItem(),
@@ -206,17 +211,20 @@ fun PlaylistsMoreMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistRow(
     playlist: Playlist,
     coverUrl: String?,
     preview: String,
     onClick: () -> Unit,
+    onPush: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var actionsOpen by remember { mutableStateOf(false) }
 
     val count = playlist.trackIds.size
     val createdLabel = if (playlist.createdAtMs > 0L) formatDate(playlist.createdAtMs) else null
@@ -241,14 +249,17 @@ private fun PlaylistRow(
         )
     }
     Surface(
-        onClick = {
-            origins?.request(playlist.id)
-            onClick()
-        },
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
+            .combinedClickable(
+                onClick = {
+                    origins?.request(playlist.id)
+                    onClick()
+                },
+                onLongClick = { actionsOpen = true },
+            )
             .onGloballyPositioned { coordinates ->
                 rowRect = coordinates.boundsInRoot()
                 reportBounds()
@@ -311,11 +322,48 @@ private fun PlaylistRow(
                 }
 
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("推送到…") }, onClick = { menuOpen = false; onPush() })
                     DropdownMenuItem(text = { Text("编辑信息") }, onClick = { menuOpen = false; onRename() })
                     DropdownMenuItem(text = { Text("删除歌单") }, onClick = { menuOpen = false; onDelete() })
                 }
             }
         }
+    }
+
+    if (actionsOpen) {
+        MediaActionSheet(
+            title = playlist.name,
+            subtitle = subtitle,
+            coverUrl = coverUrl,
+            actions = listOf(
+                MediaSheetAction(
+                    label = "推送到…",
+                    icon = Icons.Rounded.Send,
+                    onClick = {
+                        actionsOpen = false
+                        onPush()
+                    },
+                ),
+                MediaSheetAction(
+                    label = "编辑信息",
+                    icon = Icons.Rounded.Edit,
+                    onClick = {
+                        actionsOpen = false
+                        onRename()
+                    },
+                ),
+                MediaSheetAction(
+                    label = "删除歌单",
+                    icon = Icons.Rounded.RemoveCircleOutline,
+                    destructive = true,
+                    onClick = {
+                        actionsOpen = false
+                        onDelete()
+                    },
+                ),
+            ),
+            onDismiss = { actionsOpen = false },
+        )
     }
 }
 
@@ -533,6 +581,10 @@ fun PlaylistDetailScreen(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("推送到…") },
+                        onClick = { menuOpen = false; state.openPushPanelForPlaylist(playlist.id) },
+                    )
                     DropdownMenuItem(
                         text = { Text("编辑信息") },
                         onClick = { menuOpen = false; state.openPlaylistEditor(playlist) },
