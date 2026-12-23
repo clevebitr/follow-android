@@ -156,6 +156,21 @@ jobs:
           .\gradlew.bat "-PfollowVersionName=$env:VERSION" "-PfollowVersionCode=$env:CODE" `
             "-PfollowRelease=true" :desktopApp:packageMsi --console=plain
 
+      - name: 输出打包日志
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path desktopApp/build/compose/logs/packageMsi) {
+            Get-ChildItem desktopApp/build/compose/logs/packageMsi | ForEach-Object {
+              Write-Host "=== $($_.Name)"
+              Get-Content $_.FullName -Tail 100
+            }
+          }
+          if (Test-Path desktopApp/build/compose/tmp/packageMsi.args.txt) {
+            Write-Host "=== args"
+            Get-Content desktopApp/build/compose/tmp/packageMsi.args.txt
+          }
+
       - name: 重命名产物
         shell: pwsh
         env:
