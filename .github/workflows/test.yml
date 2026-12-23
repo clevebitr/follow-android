@@ -39,3 +39,7 @@ jobs:
 
       - name: 运行单元测试
         run: ./gradlew :shared:testAndroidHostTest --console=plain
+
+      # 桌面端在 PR 阶段就参与编译，避免打包问题拖到标签发布时才暴露。
+      - name: 编译桌面端
+        run: ./gradlew :desktopApp:compileKotlinDesktop --console=plain

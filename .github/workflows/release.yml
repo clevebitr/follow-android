@@ -1,7 +1,7 @@
 name: release
 
-# 正式版只由 vX.Y.Z 或 vX.Y.Z-r 标签触发，只产出 release 签名包。
-# 已存在 Release 的标签不重复构建。
+# 正式版只由 vX.Y.Z 或 vX.Y.Z-r 标签触发，产出 release 签名 APK、Windows MSI 与 Linux DEB。
+# 三类产物全部构建完成后由 publish 任务统一发布到同一个 Release；已存在的 Release 不重复构建。
 on:
   push:
     tags: ["v*"]
@@ -51,8 +51,8 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
-    name: 构建正式版
+  build-android:
+    name: 构建 Android 正式版
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -112,9 +112,134 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-release
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-apk
           path: dist/*.apk
           retention-days: 14
+
+  build-desktop-windows:
+    name: 构建 Windows 桌面端（MSI）
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      # :shared 同时声明了 Android 目标，配置阶段需要 Android SDK 许可已接受。
+      - name: 接受 Android SDK 许可
+        shell: pwsh
+        run: |
+          $sdkmanager = Join-Path $env:ANDROID_HOME "cmdline-tools\latest\bin\sdkmanager.bat"
+          if (Test-Path $sdkmanager) {
+            try { ("y`n" * 30) | & $sdkmanager --licenses | Out-Null } catch { }
+          }
+
+      - name: 打包 MSI
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          .\gradlew.bat "-PfollowVersionName=$env:VERSION" "-PfollowVersionCode=$env:CODE" `
+            "-PfollowRelease=true" :desktopApp:packageMsi --console=plain
+
+      - name: 重命名产物
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          $short = git rev-parse --short=7 HEAD
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item desktopApp/build/compose/binaries/main/msi/*.msi "dist/follow-$env:VERSION-$short-r.msi"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-msi
+          path: dist/*.msi
+          retention-days: 14
+
+  build-desktop-linux:
+    name: 构建 Linux 桌面端（DEB）
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      - name: 接受 Android SDK 许可
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: 安装打包依赖
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+
+      - name: 打包 DEB
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          ./gradlew \
+            -PfollowVersionName="$VERSION" \
+            -PfollowVersionCode="$CODE" \
+            -PfollowRelease=true \
+            :desktopApp:packageDeb --console=plain
+
+      - name: 重命名产物
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          SHORT=$(git rev-parse --short=7 HEAD)
+          mkdir -p dist
+          cp desktopApp/build/compose/binaries/main/deb/*.deb "dist/follow-$VERSION-$SHORT-r.deb"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-deb
+          path: dist/*.deb
+          retention-days: 14
+
+  publish:
+    name: 发布 Release
+    needs: [preflight, build-android, build-desktop-windows, build-desktop-linux]
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # 汇总 APK、MSI、DEB 三类产物到同一目录。
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          pattern: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-*
+          merge-multiple: true
 
       - name: 生成版本说明
         env:
@@ -133,14 +258,15 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
+          ls -l dist
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --title "Follow $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release upload "$TAG" dist/*.apk --clobber
+            gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" \
               --title "Follow $VERSION" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
-              dist/*.apk
+              dist/*
           fi
 
       # Issue/PR 之外，只有 Discussions 是官方支持 @mention 通知的公告场景。
