@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,7 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +87,7 @@ import dev.follow.music.ui.components.MediaActionSheet
 import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.MetricCell
 import dev.follow.music.ui.components.topEdgeFade
+import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
@@ -104,6 +109,7 @@ import dev.follow.music.ui.state.togglePlaylistExport
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.theme.WindowWidthClass
 
 /**
  * 歌单页，展示自建歌单列表。
@@ -477,6 +483,8 @@ fun PlaylistDetailScreen(
     hideHeaderCover: Boolean = false,
 ) {
     val playlist = state.playlistById(playlistId)
+    val window = LocalWindowSize.current
+    val bottomInset = LocalBottomBarsInset.current.value
 
     if (playlist == null) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -537,68 +545,87 @@ fun PlaylistDetailScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .topEdgeFade(),
-            contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 4.dp,
-                bottom = LocalBottomBarsInset.current.value + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item(key = "header") {
-                PlaylistHeader(
-                    playlist = playlist,
-                    trackCount = tracks.size,
-                    pendingCount = pendingCount,
-                    coverUrl = coverUrl,
-                    metadataBusy = state.playlistMetadataBusy == playlist.id,
-                    metadataEnabled = state.playlistMetadataBusy == null,
-                    hasPlayable = playableTracks.isNotEmpty(),
-                    hideCover = hideHeaderCover,
-                    onPickCover = { coverPickerOpen = true },
-                    onResolveMetadata = { state.resolvePlaylistMetadata(playlist.id) },
-                    onPlay = { state.playPlaylist(playlist) },
-                )
+        val twoColumn = LocalDesktopLayout.current &&
+            window.widthClass == WindowWidthClass.Expanded
+        if (twoColumn) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f)
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.38f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp + bottomInset),
+                ) {
+                    PlaylistHeader(
+                        playlist = playlist,
+                        trackCount = tracks.size,
+                        pendingCount = pendingCount,
+                        coverUrl = coverUrl,
+                        metadataBusy = state.playlistMetadataBusy == playlist.id,
+                        metadataEnabled = state.playlistMetadataBusy == null,
+                        hasPlayable = playableTracks.isNotEmpty(),
+                        hideCover = hideHeaderCover,
+                        onPickCover = { coverPickerOpen = true },
+                        onResolveMetadata = { state.resolvePlaylistMetadata(playlist.id) },
+                        onPlay = { state.playPlaylist(playlist) },
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.62f)
+                        .fillMaxHeight()
+                        .topEdgeFade(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomInset),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    playlistTracksSection(
+                        playlist = playlist,
+                        tracks = tracks,
+                        state = state,
+                        onOpenPlaceholder = { selectedPlaceholder = it },
+                    )
+                }
             }
-
-            if (tracks.isEmpty()) {
-                item(key = "empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "歌单里还没有歌",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .topEdgeFade(),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 4.dp,
+                    bottom = LocalBottomBarsInset.current.value + 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "header") {
+                    PlaylistHeader(
+                        playlist = playlist,
+                        trackCount = tracks.size,
+                        pendingCount = pendingCount,
+                        coverUrl = coverUrl,
+                        metadataBusy = state.playlistMetadataBusy == playlist.id,
+                        metadataEnabled = state.playlistMetadataBusy == null,
+                        hasPlayable = playableTracks.isNotEmpty(),
+                        hideCover = hideHeaderCover,
+                        onPickCover = { coverPickerOpen = true },
+                        onResolveMetadata = { state.resolvePlaylistMetadata(playlist.id) },
+                        onPlay = { state.playPlaylist(playlist) },
+                    )
                 }
-            } else {
-                items(tracks, key = { it.id }) { track ->
-                    if (track.pendingSource) {
-                        PlaceholderTrackRow(
-                            track = track,
-                            pendingMetadata = playlist.pendingMetadata,
-                            onOpen = { selectedPlaceholder = track },
-                            onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    } else {
-                        PlaylistTrackRow(
-                            track = track,
-                            onPlay = { state.playFromPlaylist(playlist, track) },
-                            onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                }
+                playlistTracksSection(
+                    playlist = playlist,
+                    tracks = tracks,
+                    state = state,
+                    onOpenPlaceholder = { selectedPlaceholder = it },
+                )
             }
         }
     }
@@ -1085,4 +1112,49 @@ fun PlaylistNameDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+
+/** 歌单曲目区块：空态与曲目行，单栏与桌面分栏共用。 */
+private fun LazyListScope.playlistTracksSection(
+    playlist: Playlist,
+    tracks: List<Track>,
+    state: FollowAppState,
+    onOpenPlaceholder: (Track) -> Unit,
+) {
+    if (tracks.isEmpty()) {
+        item(key = "empty") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "歌单里还没有歌",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    } else {
+        items(tracks, key = { it.id }) { track ->
+            if (track.pendingSource) {
+                PlaceholderTrackRow(
+                    track = track,
+                    pendingMetadata = playlist.pendingMetadata,
+                    onOpen = { onOpenPlaceholder(track) },
+                    onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
+                    modifier = Modifier.animateItem(),
+                )
+            } else {
+                PlaylistTrackRow(
+                    track = track,
+                    onPlay = { state.playFromPlaylist(playlist, track) },
+                    onRemove = { state.removeTrackFromPlaylist(playlist.id, track.id) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+    }
 }

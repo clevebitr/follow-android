@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.BilibiliAccount
+import dev.follow.music.core.BilibiliSession
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayableTrack
@@ -280,6 +282,10 @@ class FollowAppState(
         internal set
 
     /** 悬浮歌词设置，包含开关、样式与位置；写入文件后通知浮层重新读取。 */
+    /** 哔哩哔哩登录账号；未登录时凭据为空。 */
+    var bilibiliAccount by mutableStateOf(BilibiliAccount())
+        internal set
+
     var floatingLyrics by mutableStateOf(FloatingLyricsSettings())
         internal set
 
@@ -369,6 +375,8 @@ class FollowAppState(
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted
         floatingLyrics = snapshot.floatingLyrics
+        bilibiliAccount = snapshot.bilibiliAccount
+        BilibiliSession.cookie = snapshot.bilibiliAccount.cookie
         logEnabled = snapshot.logEnabled
         AppLog.setEnabled(snapshot.logEnabled)
         // 后台播放服务可能先于界面启动，因此读取完成后要把音频设置同步给运行时。

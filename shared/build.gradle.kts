@@ -26,6 +26,12 @@ kotlin {
         withHostTest {}
     }
 
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
     sourceSets {
         commonMain.dependencies {
             implementation(compose.runtime)
@@ -50,12 +56,36 @@ kotlin {
             implementation(libs.coil.network.ktor3)
 
             implementation(libs.materialkolor)
-            implementation(libs.asgard)
             implementation(libs.reorderable)
         }
 
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
+        }
+
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.sqlite.jdbc)
+                implementation(libs.jaudiotagger)
+                implementation(libs.jna)
+                implementation(libs.zxing.core)
+                // JavaFX 原生库按构建机器所在平台选择分类器，Windows 打包 MSI、Linux 打包 DEB 各自使用对应产物。
+                val javafxPlatform = run {
+                    val os = System.getProperty("os.name").lowercase()
+                    val arch = System.getProperty("os.arch").lowercase()
+                    when {
+                        os.contains("win") -> "win"
+                        os.contains("mac") -> if (arch.contains("aarch64")) "mac-aarch64" else "mac"
+                        else -> if (arch.contains("aarch64")) "linux-aarch64" else "linux"
+                    }
+                }
+                implementation("org.openjfx:javafx-base:${libs.versions.javafx.get()}:$javafxPlatform")
+                implementation("org.openjfx:javafx-graphics:${libs.versions.javafx.get()}:$javafxPlatform")
+                implementation("org.openjfx:javafx-media:${libs.versions.javafx.get()}:$javafxPlatform")
+            }
         }
 
         androidMain.dependencies {
@@ -69,6 +99,7 @@ kotlin {
             implementation(libs.media3.datasource.okhttp)
 
             implementation(libs.androidx.palette)
+            implementation(libs.zxing.core)
         }
     }
 }

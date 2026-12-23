@@ -7,6 +7,8 @@ data class DeviceDiagnostics(
     val androidVersion: String,
     val sdkInt: Int,
     val abis: String,
+    /** 平台名称：Android 或 Windows，用于调试面板按平台拼接说明。 */
+    val platformName: String = "Android",
 )
 
 /** 读取当前设备与系统版本；读取失败时返回安全的占位值。 */

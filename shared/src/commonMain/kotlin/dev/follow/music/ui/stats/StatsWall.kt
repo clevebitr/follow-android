@@ -63,10 +63,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.valhalla.asgard.charts.AsgardBarStack
-import com.valhalla.asgard.charts.AsgardStackedBarChart
-import com.valhalla.asgard.components.AsgardListRow
-import com.valhalla.asgard.components.AsgardSectionCard
+import dev.follow.music.ui.components.BarStack
+import dev.follow.music.ui.components.StackedBarChart
+import dev.follow.music.ui.components.ListRow
+import dev.follow.music.ui.components.SectionCard
 import dev.follow.music.core.ArtistListening
 import dev.follow.music.core.DailyListening
 import dev.follow.music.core.ListeningStats
@@ -86,6 +86,7 @@ import dev.follow.music.core.cellSpan
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.core.formatRelativeTime
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.components.FollowSectionCaption
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.LocalBottomBarsInset
@@ -249,12 +250,19 @@ fun StatsWall(
                             stats = stats,
                             editing = true,
                             dragging = isDragging,
-                            handleModifier = Modifier.longPressDraggableHandle(
-                                onDragStarted = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDragStopped = { state.commitStatsLayout() },
-                            ),
+                            // 桌面端按下手柄即可拖动；触屏保留长按，避免误触。
+                            handleModifier = if (LocalDesktopLayout.current) {
+                                Modifier.draggableHandle(
+                                    onDragStopped = { state.commitStatsLayout() },
+                                )
+                            } else {
+                                Modifier.longPressDraggableHandle(
+                                    onDragStarted = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDragStopped = { state.commitStatsLayout() },
+                                )
+                            },
                             onPlay = onPlay,
                             onTune = { tuneWidgetId = config.id },
                             onHide = {
@@ -451,7 +459,7 @@ private val NarrowContentWidth = 190.dp
 private fun TodayHero(stats: ListeningStats, modifier: Modifier = Modifier) {
     val entrance = rememberEntrance()
     val content = MaterialTheme.colorScheme.onPrimaryContainer
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "今日收听",
         titleColor = content.copy(alpha = 0.7f),
@@ -543,7 +551,7 @@ private fun MetricCard(
     caption: String,
     modifier: Modifier = Modifier,
 ) {
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = label,
         titleColor = MaterialTheme.colorScheme.onSurface,
@@ -606,7 +614,7 @@ private fun WeeklyCard(daily: List<DailyListening>, modifier: Modifier = Modifie
     val entrance = rememberEntrance()
     val peak = daily.maxOfOrNull { it.listenedMs }?.coerceAtLeast(1L) ?: 1L
     val primary = MaterialTheme.colorScheme.primary
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "近七日",
         titleColor = MaterialTheme.colorScheme.onSurface,
@@ -624,9 +632,9 @@ private fun WeeklyCard(daily: List<DailyListening>, modifier: Modifier = Modifie
         ) {
             val compactWidth = maxWidth < NarrowContentWidth
             Column(modifier = Modifier.fillMaxSize()) {
-                AsgardStackedBarChart(
+                StackedBarChart(
                     bars = daily.mapIndexed { index, entry ->
-                        AsgardBarStack(
+                        BarStack(
                             values = listOf(entry.listenedMs.toFloat()),
                             dimmed = index != daily.lastIndex,
                         )
@@ -673,7 +681,7 @@ private fun WeeklyCard(daily: List<DailyListening>, modifier: Modifier = Modifie
 private fun ArtistCard(artists: List<ArtistListening>, modifier: Modifier = Modifier) {
     val peak = artists.maxOfOrNull { it.listenedMs }?.coerceAtLeast(1L) ?: 1L
     val primary = MaterialTheme.colorScheme.primary
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "常听艺人",
         titleColor = MaterialTheme.colorScheme.onSurface,
@@ -787,7 +795,7 @@ private fun TrackCard(
     onPlay: ((Track) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "听得最多",
         titleColor = MaterialTheme.colorScheme.onSurface,
@@ -827,7 +835,7 @@ private fun TrackCard(
                             )
                         }
                     }
-                    AsgardListRow(
+                    ListRow(
                         title = entry.track.title,
                         subtitle = "${entry.track.displayArtist.ifBlank { "未知艺人" }} · ${entry.playCount} 次",
                         leading = {
@@ -868,7 +876,7 @@ private fun RecentCard(
     modifier: Modifier = Modifier,
 ) {
     val nowMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "最近播放",
         titleColor = MaterialTheme.colorScheme.onSurface,
@@ -900,7 +908,7 @@ private fun RecentCard(
                             )
                         }
                     }
-                    AsgardListRow(
+                    ListRow(
                         title = entry.track.title,
                         trailing = trailing,
                         onClick = onPlay?.let { play -> { play(entry.track) } },
@@ -986,7 +994,7 @@ private fun HeatmapCard(heatmap: List<List<DailyListening>>, modifier: Modifier 
     val zeroColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val legendColors = remember(primary, zeroColor) { heatmapLegendColors(primary, zeroColor) }
 
-    AsgardSectionCard(
+    SectionCard(
         modifier = modifier,
         title = "收听热力图",
         titleColor = MaterialTheme.colorScheme.onSurface,

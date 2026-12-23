@@ -40,10 +40,10 @@ private val DebugHelp = HelpContent(
     title = "调试面板说明",
     paragraphs = listOf(
         "调试面板只在 debug 与 profile 性能构建中显示，正式发布包不会出现；构建与设备信息、当前播放、曲库队列和会话缓存都用于快速确认运行状态。",
-        "调试包首次安装默认开启运行日志；关闭后日志文件与 logcat 都不再输出。",
-        "logcat 是 Android 系统日志。开启运行日志后，应用日志会以固定标签 Follow 同步输出；电脑连接设备后在终端执行 adb logcat -s Follow 即可实时查看，执行 adb logcat -c 可清空旧日志。",
+        "调试包首次安装默认开启运行日志；关闭后日志文件与平台日志都不再输出。",
+        "平台日志：Android 端以固定标签 Follow 写入 logcat（adb logcat -s Follow 查看）；桌面端输出到标准错误流。",
         "复制调试信息会复制构建、设备、日志开关、当前播放、曲库队列与会话缓存摘要，可直接粘贴到问题记录里。",
-        "性能日志每秒写入一行 perf 标签，走运行日志文件与 logcat；首次开启性能日志时会同时打开运行日志，之后关闭运行日志也会停写性能日志。应用内叠加层显示在屏幕上，可拖动位置、点一下折叠成小圆点再点恢复，两个开关只在当前进程有效，重启应用后恢复关闭。",
+        "性能日志每秒写入一行 perf 标签，走运行日志文件与平台日志；首次开启性能日志时会同时打开运行日志，之后关闭运行日志也会停写性能日志。应用内叠加层显示在屏幕上，可拖动位置、点一下折叠成小圆点再点恢复，两个开关只在当前进程有效，重启应用后恢复关闭。",
         "性能指标中，FPS 是本窗口每秒渲染帧数，帧耗时为平均/最大值，卡顿帧是单帧耗时超过当前刷新率一帧预算的次数，内存为进程 PSS，CPU 是采样区间内本进程 CPU 时间占单核的百分比。静止页面没有新帧时 FPS 与帧耗时接近 0 属于正常。",
     ),
 )
@@ -81,8 +81,12 @@ internal fun DebugGroup(
             )
             ListSectionItem(
                 title = "设备信息",
-                detail = "${device.manufacturer} ${device.model} · Android ${device.androidVersion} " +
-                    "(API ${device.sdkInt}) · ${device.abis}",
+                detail = if (device.platformName == "Android") {
+                    "${device.manufacturer} ${device.model} · Android ${device.androidVersion} " +
+                        "(API ${device.sdkInt}) · ${device.abis}"
+                } else {
+                    "${device.model} · ${device.platformName} ${device.androidVersion} · ${device.abis}"
+                },
                 icon = Icons.Rounded.Build,
             )
         }
@@ -93,9 +97,9 @@ internal fun DebugGroup(
             ListSectionItem(
                 title = "记录运行日志",
                 detail = if (state.logEnabled) {
-                    "已开启：写入日志文件并镜像到 logcat（标签 Follow）"
+                    "已开启：写入日志文件并镜像到平台日志（标签 Follow）"
                 } else {
-                    "已关闭：不写文件也不输出 logcat"
+                    "已关闭：不写文件也不输出平台日志"
                 },
                 icon = Icons.Rounded.BugReport,
                 divider = true,
@@ -132,7 +136,7 @@ internal fun DebugGroup(
             ListSectionItem(
                 title = "性能日志",
                 detail = if (state.debugPerformance.loggingEnabled) {
-                    "每秒写入运行日志与 logcat（标签 perf）"
+                    "每秒写入运行日志与平台日志（标签 perf）"
                 } else {
                     "关闭"
                 },

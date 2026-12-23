@@ -1,6 +1,7 @@
 package dev.follow.music.data
 
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.BilibiliSession
 import dev.follow.music.net.BILIBILI_REFERER
 import dev.follow.music.net.FOLLOW_USER_AGENT
 import dev.follow.music.net.FollowHttp
@@ -102,6 +103,8 @@ object AudioCache {
             // 哔哩哔哩的音轨地址绑定来源页，缺少 Referer 会返回 403
             if (url.contains("bilivideo") || url.contains("bilibili")) {
                 header("Referer", BILIBILI_REFERER)
+                val cookie = BilibiliSession.cookie
+                if (cookie.isNotBlank()) header("Cookie", cookie)
             }
         }
         if (response.status.value !in 200..299) {

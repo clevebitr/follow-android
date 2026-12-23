@@ -2,11 +2,13 @@ package dev.follow.music.ui.state
 
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.AudioProcessingSettings
+import dev.follow.music.core.BilibiliAccount
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.QueueMode
 import dev.follow.music.core.StatsLayout
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioSettingsStore
+import dev.follow.music.data.BilibiliAccountStore
 import dev.follow.music.data.FloatingLyricsStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
@@ -38,6 +40,7 @@ internal data class StartupSnapshot(
     val floatingLyrics: FloatingLyricsSettings,
     val logEnabled: Boolean,
     val statsLayout: StatsLayout,
+    val bilibiliAccount: BilibiliAccount,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -93,6 +96,7 @@ internal object StartupPreload {
             floatingLyrics = FloatingLyricsStore.load(),
             logEnabled = logSettings.enabled,
             statsLayout = StatsLayoutStore.load(),
+            bilibiliAccount = BilibiliAccountStore.load(),
         )
     }
 }

@@ -1,5 +1,6 @@
 package dev.follow.music.player
 
+import dev.follow.music.core.AudioQuality
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,8 @@ data class PlaybackState(
     val index: Int = 0,
     val repeatMode: RepeatMode = RepeatMode.All,
     val error: String? = null,
+    /** 当前音轨的采样率、码率与编码；播放器尚未解析出参数时为空对象。 */
+    val audioQuality: AudioQuality = AudioQuality(),
 ) {
     val hasTrack: Boolean get() = trackId != null
 }
@@ -89,5 +92,13 @@ expect fun createPlayerController(): PlayerController
 
 /** 全应用共用的播放控制器，界面各处通过它订阅状态。 */
 object Playback {
-    val controller: PlayerController by lazy { createPlayerController() }
+    private var instance: PlayerController? = null
+
+    val controller: PlayerController
+        @Synchronized get() = instance ?: createPlayerController().also { instance = it }
+
+    /** 仅释放已经创建的控制器；退出清理时调用，避免为释放而启动播放器。 */
+    fun releaseIfCreated() {
+        synchronized(this) { instance }?.release()
+    }
 }

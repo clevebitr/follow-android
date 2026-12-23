@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.ui.components.HelpContent
+import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionContent
 import dev.follow.music.ui.components.ListSectionItem
@@ -41,6 +42,18 @@ private val AudioProcessingHelp = HelpContent(
 @Composable
 internal fun AudioProcessingGroup(state: FollowAppState) {
     val settings = state.audioSettings
+
+    // 桌面端播放器暂不处理响度均衡与交叉淡化，避免开关看起来可用但实际无效。
+    if (LocalDesktopLayout.current) {
+        ListSection(title = "音频处理", help = AudioProcessingHelp) {
+            ListSectionItem(
+                title = "桌面端暂不支持",
+                detail = "音量均衡与歌曲交叉淡化目前仅在 Android 端生效；桌面端会忽略这两个开关。",
+                icon = Icons.Rounded.GraphicEq,
+            )
+        }
+        return
+    }
 
     ListSection(
         title = "音频处理",

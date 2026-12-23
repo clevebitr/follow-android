@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -45,6 +48,7 @@ import dev.follow.music.core.formatDate
 import dev.follow.music.platform.openBilibiliSearch
 import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.DetailEmptyCaption
 import dev.follow.music.ui.components.DetailFailureRow
 import dev.follow.music.ui.components.DetailLoadingRow
@@ -53,10 +57,13 @@ import dev.follow.music.ui.components.ExpandableDescription
 import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.RemoteMediaSheet
 import dev.follow.music.ui.components.RemoteSongRow
+import dev.follow.music.ui.desktop.LocalDesktopLayout
+import dev.follow.music.ui.state.AlbumDetailState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import dev.follow.music.ui.theme.LocalWindowSize
+import dev.follow.music.ui.theme.WindowWidthClass
 import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.popDetail
 import dev.follow.music.ui.state.refreshTopDetail
@@ -76,6 +83,7 @@ fun AlbumDetailScreen(
     val detailState = state.albumDetail
     val album = detailState.detail
     val window = LocalWindowSize.current
+    val bottomInset = LocalBottomBarsInset.current.value
     val clipboard = LocalClipboardManager.current
     var selectedSong by remember { mutableStateOf<RemoteSong?>(null) }
 
@@ -128,17 +136,64 @@ fun AlbumDetailScreen(
                     }
                 }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .widthIn(max = window.contentMaxWidth)
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    when {
-                        album != null -> {
+                val twoColumn = LocalDesktopLayout.current &&
+                    window.widthClass == WindowWidthClass.Expanded
+                if (twoColumn) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.38f)
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 28.dp + bottomInset),
+                        ) {
+                            if (album != null) {
+                                AlbumHeader(
+                                    coverUrl = album.coverUrl,
+                                    name = album.name,
+                                    artists = album.artists,
+                                    publishTimeMs = album.publishTimeMs,
+                                    company = album.company,
+                                    songCount = album.songs.size,
+                                    description = album.description,
+                                    onSelectArtist = { artist -> state.openArtist(artist.name, artist.id) },
+                                )
+                            } else {
+                                albumStatusRows(detailState, state)
+                            }
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.weight(0.62f).fillMaxSize(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp + bottomInset),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            albumTracksSection(
+                                album = album,
+                                detailState = detailState,
+                                localMatches = localMatches,
+                                state = state,
+                                onSelectSong = { selectedSong = it },
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .widthIn(max = window.contentMaxWidth)
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (album != null) {
                             item(key = "header") {
                                 AlbumHeader(
                                     coverUrl = album.coverUrl,
@@ -151,42 +206,14 @@ fun AlbumDetailScreen(
                                     onSelectArtist = { artist -> state.openArtist(artist.name, artist.id) },
                                 )
                             }
-
-                            item(key = "tracks-title") {
-                                DetailSectionTitle(
-                                    if (album.songs.isNotEmpty()) "曲目 · ${album.songs.size} 首" else "曲目",
-                                )
-                            }
-
-                            if (album.songs.isEmpty()) {
-                                item(key = "tracks-empty") { DetailEmptyCaption("暂无曲目") }
-                            } else {
-                                itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
-                                    RemoteSongRow(
-                                        song = song,
-                                        localMatched = localMatches[song] != null,
-                                        leadingNumber = song.trackNumber.takeIf { it > 0 } ?: (index + 1),
-                                        onClick = { selectedSong = song },
-                                    )
-                                }
-                            }
                         }
-
-                        detailState.loading -> item(key = "loading") {
-                            DetailLoadingRow("正在拉取专辑详情")
-                        }
-
-                        detailState.failure != null -> item(key = "failure") {
-                            DetailFailureRow(
-                                message = detailState.failure,
-                                title = "专辑详情拉取失败",
-                                onRetry = { state.refreshTopDetail() },
-                            )
-                        }
-
-                        else -> item(key = "empty") {
-                            DetailEmptyCaption(detailState.name.ifBlank { "专辑" })
-                        }
+                        albumTracksSection(
+                            album = album,
+                            detailState = detailState,
+                            localMatches = localMatches,
+                            state = state,
+                            onSelectSong = { selectedSong = it },
+                        )
                     }
                 }
             }
@@ -292,5 +319,71 @@ private fun AlbumHeader(
             Spacer(Modifier.size(12.dp))
             ExpandableDescription(text = description, collapsedLines = 4)
         }
+    }
+}
+
+
+/** 曲目区块：标题、状态行与曲目列表，单栏与桌面分栏共用。 */
+private fun LazyListScope.albumTracksSection(
+    album: dev.follow.music.core.AlbumDetail?,
+    detailState: AlbumDetailState,
+    localMatches: Map<RemoteSong, dev.follow.music.core.Track?>,
+    state: FollowAppState,
+    onSelectSong: (RemoteSong) -> Unit,
+) {
+    when {
+        album != null -> {
+            item(key = "tracks-title") {
+                DetailSectionTitle(
+                    if (album.songs.isNotEmpty()) "曲目 · ${album.songs.size} 首" else "曲目",
+                )
+            }
+
+            if (album.songs.isEmpty()) {
+                item(key = "tracks-empty") { DetailEmptyCaption("暂无曲目") }
+            } else {
+                itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
+                    RemoteSongRow(
+                        song = song,
+                        localMatched = localMatches[song] != null,
+                        leadingNumber = song.trackNumber.takeIf { it > 0 } ?: (index + 1),
+                        onClick = { onSelectSong(song) },
+                    )
+                }
+            }
+        }
+
+        detailState.loading -> item(key = "loading") {
+            DetailLoadingRow("正在拉取专辑详情")
+        }
+
+        detailState.failure != null -> item(key = "failure") {
+            DetailFailureRow(
+                message = detailState.failure,
+                title = "专辑详情拉取失败",
+                onRetry = { state.refreshTopDetail() },
+            )
+        }
+
+        else -> item(key = "empty") {
+            DetailEmptyCaption(detailState.name.ifBlank { "专辑" })
+        }
+    }
+}
+
+/** 桌面分栏左栏在没有专辑详情时显示加载或失败状态。 */
+@Composable
+private fun albumStatusRows(
+    detailState: AlbumDetailState,
+    state: FollowAppState,
+) {
+    when {
+        detailState.loading -> DetailLoadingRow("正在拉取专辑详情")
+        detailState.failure != null -> DetailFailureRow(
+            message = detailState.failure,
+            title = "专辑详情拉取失败",
+            onRetry = { state.refreshTopDetail() },
+        )
+        else -> DetailEmptyCaption(detailState.name.ifBlank { "专辑" })
     }
 }

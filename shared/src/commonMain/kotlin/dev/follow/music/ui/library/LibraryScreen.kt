@@ -79,6 +79,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -161,6 +168,11 @@ fun LibraryScreen(
     // agents see: .agents/memories/codes/ui-HomeHeader.md#首次进入页面的搜索与导入入口
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+    // 展开搜索框后自动聚焦，桌面端可以直接输入。
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) runCatching { searchFocusRequester.requestFocus() }
+    }
 
     // 外部状态（从歌单详情返回、点击分类徽章）与左右滑动互相同步，避免两处各自保存页码。
     LaunchedEffect(page) {
@@ -229,6 +241,11 @@ fun LibraryScreen(
                 LibrarySearchField(
                     value = query,
                     onValueChange = { query = it },
+                    focusRequester = searchFocusRequester,
+                    onClose = {
+                        searchOpen = false
+                        query = ""
+                    },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
                 )
             }
@@ -266,13 +283,26 @@ fun LibraryScreen(
 private fun LibrarySearchField(
     value: String,
     onValueChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            // 搜索框内的 Esc 关闭搜索，避免被窗口级快捷键当成返回上一级。
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    onClose()
+                    true
+                } else {
+                    false
+                }
+            },
         placeholder = { Text("搜索曲名、艺人或专辑") },
         trailingIcon = {
             if (value.isNotEmpty()) {

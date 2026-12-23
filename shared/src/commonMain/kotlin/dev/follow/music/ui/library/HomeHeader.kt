@@ -49,7 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.valhalla.asgard.components.AsgardStatCard
+import dev.follow.music.ui.components.StatCard
 import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.ImageThumbMedium
 import dev.follow.music.core.ListeningStats
@@ -428,7 +428,7 @@ private fun TodayListeningTile(
     stats: ListeningStats,
     modifier: Modifier = Modifier,
 ) {
-    AsgardStatCard(
+    StatCard(
         label = "今日收听",
         value = formatListenDuration(stats.todayPlayedMs),
         modifier = modifier.height(WidgetTileHeight),
@@ -453,7 +453,7 @@ private fun ShuffleTile(
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AsgardStatCard(
+    StatCard(
         label = "随机播放",
         value = "来一首",
         modifier = modifier.height(WidgetTileHeight),

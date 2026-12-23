@@ -50,18 +50,22 @@ fun FollowAppState.debugDiagnosticsText(
         else -> ""
     }
     appendLine("Follow ${buildInfo.versionName} (${buildInfo.versionCode})${if (buildKind.isNotEmpty()) " · $buildKind" else ""}")
-    appendLine("设备：${device.manufacturer} ${device.model} · Android ${device.androidVersion} (API ${device.sdkInt}) · ${device.abis}")
+    if (device.platformName == "Android") {
+        appendLine("设备：${device.manufacturer} ${device.model} · Android ${device.androidVersion} (API ${device.sdkInt}) · ${device.abis}")
+    } else {
+        appendLine("设备：${device.model} · ${device.platformName} ${device.androidVersion} · ${device.abis}")
+    }
     appendLine("日志：${if (logEnabled) "开启" else "关闭"}")
     appendLine("播放：${debugPlaybackText(snapshot)}")
     appendLine("曲库：${debugLibrarySummary()}")
     appendLine("会话：${debugSessionSummary()}")
 }
 
-/** 写入一条测试日志，用于确认日志文件与 logcat 镜像是否工作。 */
+/** 写入一条测试日志，用于确认日志文件与平台日志镜像是否工作。 */
 fun FollowAppState.writeDebugTestLog() {
     AppLog.info("debug", "测试日志：${nowMs()} · ${debugPlaybackText(playback.value)}")
     if (logEnabled) {
-        notify("已写入测试日志，可用 adb logcat -s Follow 查看")
+        notify("已写入测试日志，可在运行日志中查看")
     } else {
         notify("运行日志当前关闭，请先开启后再试")
     }

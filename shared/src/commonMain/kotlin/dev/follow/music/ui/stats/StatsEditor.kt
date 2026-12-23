@@ -27,8 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.valhalla.asgard.components.AsgardListRow
-import com.valhalla.asgard.components.AsgardSectionCard
+import dev.follow.music.ui.components.ListRow
+import dev.follow.music.ui.components.SectionCard
 import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.StatsWidgetArtists
 import dev.follow.music.core.StatsWidgetConfig
@@ -51,7 +51,7 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 /** 统计卡片的统一圆角，与页面其他卡片保持一致。 */
 internal val StatsCardShape = RoundedCornerShape(FollowRadius.extraLarge)
 
-/** Asgard 分组卡片的默认纵向内边距；标题区块自带上下留白。 */
+/** 分组卡片的默认纵向内边距；标题区块自带上下留白。 */
 internal val StatsSectionPadding = PaddingValues(vertical = 4.dp)
 
 /** 统计页小组件的显示名。 */
@@ -329,7 +329,7 @@ internal fun HiddenWidgetsCard(
     onRestore: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AsgardSectionCard(
+    SectionCard(
         title = "已隐藏的组件",
         titleColor = MaterialTheme.colorScheme.onSurface,
         titleStyle = FollowTypeEmphasized.titleSmall,
@@ -347,7 +347,7 @@ internal fun HiddenWidgetsCard(
             )
         }
         hidden.forEach { config ->
-            AsgardListRow(
+            ListRow(
                 title = statsWidgetTitle(config.id),
                 trailing = {
                     TextButton(onClick = { onRestore(config.id) }) {
