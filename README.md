@@ -11,7 +11,7 @@
 
 ## 概述
 
-Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建。  
+Follow 是一款本地音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建，同时提供 Android 与 Windows 桌面端。  
 界面采用 Material 3 Expressive 设计。
 
 应用不提供或分发任何音视频内容，音频源由使用者自行准备。
@@ -26,6 +26,7 @@ Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 
 
 ```sh
 ./gradlew :androidApp:assembleDebug      # 产物： androidApp/build/outputs/apk/debug/
+./gradlew :desktopApp:run                # 运行 Windows 桌面端
 ./gradlew :shared:testAndroidHostTest    # 单元测试
 ```
 

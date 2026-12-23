@@ -22,7 +22,7 @@
 | 文件 | 触发 | 职责 |
 | --- | --- | --- |
 | `.github/workflows/test.yml` | PR、push main、手动 | 运行 `:shared:testAndroidHostTest` |
-| `.github/workflows/release.yml` | 推送标签 `v*` | 仅处理正式标签，只出 release 包并在 Discussions 发公告 |
+| `.github/workflows/release.yml` | 推送标签 `v*` | 仅处理正式标签，出 release 包（APK / MSI / DEB）并在 Discussions 发公告 |
 | `.github/workflows/debug.yml` | 推送标签 `v*-d` | 仅处理调试标签，只出 debug 包 |
 | `.github/workflows/ai-review.yml` | PR 与 PR 评论命令 | PR-Agent 自动评审与摘要 |
 | `.github/workflows/cache-maintenance.yml` | 每周定时与手动 | 滚动清理 Actions 缓存 |
@@ -33,8 +33,11 @@
 
 ### 标签与产物约定
 
-- 正式标签：`vX.Y.Z` 或 `vX.Y.Z-r`，只运行 `:androidApp:assembleRelease`，
-  产物命名为 `follow-<version>-<short>-r.apk`，发布为正式 Release。
+- 正式标签：`vX.Y.Z` 或 `vX.Y.Z-r`，三个构建任务并行：
+  Android 运行 `:androidApp:assembleRelease`，产物 `follow-<version>-<short>-r.apk`；
+  Windows 运行 `:desktopApp:packageMsi`，产物 `follow-<version>-<short>-r.msi`；
+  Linux 运行 `:desktopApp:packageDeb`，产物 `follow-<version>-<short>-r.deb`。
+  三个产物由 `publish` 任务汇总后发布到同一个正式 Release。
 - 调试标签：`vX.Y.Z-d`，只运行 `:androidApp:assembleDebug`，
   产物命名为 `follow-<version>-<short>-d.apk`，发布为 prerelease。
 - 其它 `v*` 标签（如旧格式）会被两个发布流程跳过，不产生构建。
@@ -93,4 +96,7 @@ Release 正文里的 `@` 不会触发通知，只有 Issue、PR、Discussion 等
 `release.yml` 还需要 `discussions: write` 权限，该权限已写入工作流配置。
 
 `FOLLOW_KEY_ALIAS` 在正式版流程中固定为 `follow`，如需修改口令相关行为，
-同步调整 `androidApp/build.gradle.kts` 与 `release.yml`。
+同步调整 `androidApp/build.gradle.kts`、`desktopApp/build.gradle.kts` 与 `release.yml`。
+桌面端的版本号由 `desktopApp/build.gradle.kts` 生成 `DesktopBuildInfo` 常量，入口启动时写入 `DesktopBuildConfig`；
+安装包版本使用纯数字的 `baseVersionName`，本地构建的显示版本另加提交短哈希与构建时间后缀。
+正式包传入 `-PfollowRelease=true` 关闭调试标记。

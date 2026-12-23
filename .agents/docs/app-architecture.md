@@ -6,8 +6,8 @@
 技术栈为 Kotlin Multiplatform + Compose Multiplatform，界面遵循 Material 3 Expressive，
 歌词页以 Apple Music 效果为验收标准。
 
-当前只启用 Android 目标，但业务代码全部位于 `commonMain`，平台能力通过 expect/actual 隔离，
-后续增加 iOS 或桌面端不需要重写业务层。
+当前启用 Android 与桌面（JVM）两个目标，业务代码全部位于 `commonMain`，平台能力通过 expect/actual 隔离；
+桌面端的结构与实现见 `windows-desktop-shell.md`。
 
 分层与依赖方向（自外向内）：
 
