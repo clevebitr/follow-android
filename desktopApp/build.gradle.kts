@@ -98,7 +98,7 @@ compose.desktop {
             packageName = "Follow"
             // 安装包版本必须是纯数字版本号；本地构建的显示版本后缀不进入包版本。
             packageVersion = baseVersionName
-            description = "Follow 本地音乐播放器"
+            description = "Follow local music player"
             vendor = "Follow"
             windows {
                 upgradeUuid = "b7a0e5c2-1f0e-4a51-9f2e-6c3d8a1e7f40"
