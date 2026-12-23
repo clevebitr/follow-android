@@ -91,6 +91,7 @@ internal class FollowLanHost(private val state: FollowAppState) {
             )
             return@withLock
         }
+        AppLog.info("lan", "局域网服务已启动：端口 $port，mDNS 已注册")
         state.updateLanStatus(running = true, advertising = true, port = port, error = null)
     }
 

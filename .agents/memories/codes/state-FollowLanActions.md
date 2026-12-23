@@ -7,7 +7,8 @@
 - JmDNS 注销与 Ktor 停服都是阻塞调用，必须在 `Dispatchers.IO` 中执行；设备名与网卡地址的解析也不能放在主线程，
   否则 `onStop` 切换前后台会卡顿，并且与 DLNA 请求的 Main 读取互相等待。
 - Android 前台回调放在 `MainActivity.onStart/onStop`，桌面端在 `DesktopApp` 的 `LaunchedEffect`/`DisposableEffect` 中通知；
-  `bootLoaded` 前只记录前台标记，待快照应用后再同步服务。
+  `bootLoaded` 前只记录前台标记，待快照应用后再同步服务。Android 切后台、锁屏或切换到桌面 PC 测试时会进入 `onStop`，
+  监听端口 47831 与 mDNS 都会关闭，表现为另一台设备连接被拒绝、搜索不到本机。
 - 桌面退出前 `DesktopShutdown.run` 在 IO 线程调用 `AppState.stopLanIfCreated()`，先停 LAN 服务再关闭数据库。
 - 发送回调写回面板前要同时校验 `lanScanToken` 与 `sendingKey` 仍是本次发送，避免关闭后重开面板被旧结果串改。
 

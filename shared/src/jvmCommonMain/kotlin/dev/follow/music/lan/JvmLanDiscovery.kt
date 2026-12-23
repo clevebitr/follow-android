@@ -161,9 +161,11 @@ private class JvmLanDiscovery : LanDiscovery {
     }
 
     private fun serviceInfoToPeer(info: ServiceInfo, selfId: String): LanFollowPeer? {
-        val id = info.getPropertyString("id")?.trim()?.takeIf { it.isNotEmpty() } ?: info.name ?: return null
+        // JmDNS 会从缓存发出缺少 TXT 记录的 serviceResolved 事件；不能退回到实例名，
+        // 否则会把本机广告当成另一台设备，也会产生重复条目。
+        val id = info.getPropertyString("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (id == selfId) return null
-        val protocol = info.getPropertyString(LAN_PUSH_PROPERTY_PROTOCOL)?.toIntOrNull() ?: LAN_PUSH_PROTOCOL_VERSION
+        val protocol = info.getPropertyString(LAN_PUSH_PROPERTY_PROTOCOL)?.toIntOrNull() ?: return null
         if (protocol <= 0 || protocol > LAN_PUSH_PROTOCOL_VERSION) return null
         val port = info.port
         if (port <= 0) return null

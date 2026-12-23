@@ -6,6 +6,9 @@
   扫描完成后在 `finally` 里关闭临时 JmDNS 并释放锁，否则部分机型收不到组播响应且持续耗电。
 - 扫描不能调用阻塞式 `list(type)`，否则超时前一直阻塞在解析线程；只用 `addServiceListener` 并在 `serviceAdded`
   中调用 `requestServiceInfo`，等待超时后取 `serviceResolved` 收集的设备。
+- JmDNS 会从缓存重复发出缺少 TXT 记录的 `serviceResolved` 事件（`getTextString()` 为空，`id`/`name`/`platform` 均为 null），
+  绝对不能用 `info.name`（实例名）回退充当 `id` 或设备名，否则会把本机广告当成另一台设备并产生重复条目；
+  解析设备时必须要求 `id` 与 `proto` 属性存在且非空，缺失时直接忽略该事件。
 - 网卡选择不能只连 `8.8.8.8` 取默认路由：手机双网时可能选到蜂窝或 VPN。实现先遍历接口，
   跳过 `rmnet`/`ccmni`/虚拟网桥等名字，优先站点本地 IPv4 与非点对点接口，最后才回退默认路由。
 - SSDP 搜索同时发送 MediaRenderer 与 AVTransport 两个目标，`LOCATION` 去重后并发读取设备描述；

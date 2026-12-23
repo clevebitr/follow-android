@@ -185,6 +185,7 @@ private fun FollowAppState.startPushScan() {
         val followDevices = follow.await()
         val dlnaDevices = dlna.await()
         if (token != lanScanToken || !push.visible) return@launch
+        AppLog.info("lan", "扫描完成：Follow ${followDevices.size} 台，DLNA ${dlnaDevices.size} 台")
         push = push.copy(
             followDevices = followDevices,
             dlnaDevices = dlnaDevices,
