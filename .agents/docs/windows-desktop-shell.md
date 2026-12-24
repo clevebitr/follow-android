@@ -24,6 +24,7 @@
 
 - `shared` 新增 `jvm("desktop")` 目标，源码集为 `desktopMain`，提供全部 expect 声明的 actual（含桌面新增的二维码编码与鼠标指针）。
 - `desktopApp` 是薄壳模块，只有 `Main.kt`：初始化日志与图片加载器、预读状态，然后打开主窗口并组合 `DesktopApp()`。
+- 窗口与安装包使用与 Android 端相同的四条声波 logo，但桌面端改用透明背景、放大主体与樱粉 `#D97FA0` 色系（四根音波各用一档纯色，不使用渐变）；Windows 使用独立多尺寸图标集（`shared/src/desktopMain/resources/windows/follow_logo.ico` 与 `windows/icons/follow_logo_*.png`，Windows 构建与运行时窗口图标引用该集合），Linux 使用 `follow_logo.png`；深色圆角背景白色 logo 仅保留给 Android/TV。桌面应用内标题栏左上角不显示 logo。
 - 桌面端与 Android 共用同一份状态单例、数据库结构与数据目录布局规则，只是根目录改为 `%APPDATA%/Follow`。
 
 ### 分层与依赖方向
@@ -111,7 +112,7 @@
 
 ### 窗口外壳
 
-- 主窗口为无边框窗口（`undecorated = true`），由 `DesktopTitleBar` 提供应用样式标题栏：图标、标题、可拖拽区域、
+- 主窗口为无边框窗口（`undecorated = true`），由 `DesktopTitleBar` 提供应用样式标题栏：标题、可拖拽区域、
   最小化/最大化/关闭按钮与双击最大化；拖拽通过独立线程轮询光标并直接 `SetWindowPos` 移动原生窗口。
 - 最小窗口 1000×660dp；初始尺寸 1280×820dp，屏幕可用区域不足时按 92% 收缩并居中。
 - Windows 11 通过 DWM 请求系统圆角与深色边框（按 `os.name` 或注册表构建号 ≥22000 判断），Windows 10 保持直角。

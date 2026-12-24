@@ -101,11 +101,13 @@ compose.desktop {
             description = "Follow local music player"
             vendor = "Follow"
             windows {
+                iconFile.set(rootProject.file("shared/src/desktopMain/resources/windows/follow_logo.ico"))
                 upgradeUuid = "b7a0e5c2-1f0e-4a51-9f2e-6c3d8a1e7f40"
                 menuGroup = "Follow"
                 shortcut = true
             }
             linux {
+                iconFile.set(rootProject.file("shared/src/desktopMain/resources/follow_logo.png"))
                 packageName = "follow"
                 menuGroup = "Audio"
                 shortcut = true
