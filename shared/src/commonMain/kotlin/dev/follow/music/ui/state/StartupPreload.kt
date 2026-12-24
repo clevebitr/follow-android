@@ -10,6 +10,8 @@ import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioSettingsStore
 import dev.follow.music.data.BilibiliAccountStore
 import dev.follow.music.data.FloatingLyricsStore
+import dev.follow.music.data.LanLinkSettings
+import dev.follow.music.data.LanLinkStore
 import dev.follow.music.data.LanPushSettings
 import dev.follow.music.data.LanPushStore
 import dev.follow.music.data.LibraryState
@@ -44,6 +46,7 @@ internal data class StartupSnapshot(
     val statsLayout: StatsLayout,
     val bilibiliAccount: BilibiliAccount,
     val lanPush: LanPushSettings,
+    val lanLink: LanLinkSettings,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -101,6 +104,7 @@ internal object StartupPreload {
             statsLayout = StatsLayoutStore.load(),
             bilibiliAccount = BilibiliAccountStore.load(),
             lanPush = LanPushStore.load(),
+            lanLink = LanLinkStore.load(),
         )
     }
 }

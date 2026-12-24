@@ -38,6 +38,7 @@ internal fun SettingsLanPushGroup(state: FollowAppState) {
             title = "允许推送歌曲/歌单到本设备",
             detail = when {
                 !enabled -> "关闭时其他设备无法发现本机；发送功能仍可使用"
+                !state.lanPermissionGranted -> "需要授予本地网络访问权限才能被发现和接收推送"
                 status.advertising && status.addressLine != null -> "正在监听 ${status.addressLine}"
                 status.error != null -> status.error
                 status.running -> "正在注册局域网服务…"

@@ -79,6 +79,8 @@ data class FollowLanDeviceInfo(
     val name: String,
     val platform: String,
     val protocolVersion: Int = LAN_PUSH_PROTOCOL_VERSION,
+    /** 本机是否已开启局域网互联；仅用于设备列表提示，不改变推送接收开关。 */
+    val linkEnabled: Boolean = false,
 )
 
 /** 推送载荷的编解码配置：忽略未知字段，便于后续版本增加可选字段。 */

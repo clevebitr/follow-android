@@ -186,6 +186,10 @@ fun SettingsScreen(
             }
 
             item {
+                SettingsLanLinkGroup(state = state)
+            }
+
+            item {
                 ListSection("播放与数据", help = PlaybackDataHelp) {
                     ListSectionItem(
                         title = "清空续播位置",

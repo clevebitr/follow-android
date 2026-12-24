@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,6 +60,7 @@ internal fun DesktopNavRail(
     current: Screen,
     onSelect: (Screen) -> Unit,
     modifier: Modifier = Modifier,
+    linkSlot: @Composable () -> Unit = {},
 ) {
     val items = rememberNavEntries()
     val currentIndex = tabIndexOf(current)
@@ -109,7 +111,14 @@ internal fun DesktopNavRail(
                         onClick = { onSelect(entry.screen) },
                     )
                 }
-                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    linkSlot()
+                }
             }
         }
     }

@@ -2,6 +2,7 @@ package dev.follow.music.lan
 
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.FollowLanDeviceInfo
+import dev.follow.music.core.LAN_LINK_MAX_BODY_BYTES
 import dev.follow.music.core.LAN_PUSH_MAX_BODY_BYTES
 import dev.follow.music.core.LanPushPayload
 import dev.follow.music.core.decodeLanPushPayload
@@ -51,6 +52,7 @@ class LanPushServer(
     private val canReceive: () -> Boolean,
     private val onPush: suspend (LanPushPayload, String) -> Boolean,
     private val openMedia: suspend (token: String, rangeHeader: String?) -> LanMediaResponse?,
+    private val linkHandler: (suspend (LanLinkHttpRequest) -> LanLinkHttpResponse)? = null,
 ) {
     private var server: EmbeddedServer<*, *>? = null
 
@@ -148,10 +150,76 @@ class LanPushServer(
                 get { handleMedia(call, includeBody = true) }
                 head { handleMedia(call, includeBody = false) }
             }
+            post("/follow/link/pair/request") { handleLink(call, "POST") }
+            post("/follow/link/pair/accept") { handleLink(call, "POST") }
+            get("/follow/link/state") { handleLink(call, "GET") }
+            post("/follow/link/command") { handleLink(call, "POST") }
+            post("/follow/link/push") { handleLink(call, "POST") }
+            post("/follow/link/playlist") { handleLink(call, "POST") }
         }
     }
 
-    private suspend fun readLimitedRequestBody(call: ApplicationCall): String? {
+    private suspend fun handleLink(call: ApplicationCall, method: String) {
+        val handler = linkHandler
+        if (handler == null) {
+            call.respond(HttpStatusCode.NotFound)
+            return
+        }
+        val body = if (method == "GET") {
+            ""
+        } else {
+            val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            if (declared != null && declared > LAN_LINK_MAX_BODY_BYTES) {
+                call.respondText(
+                    text = "{\"error\":\"payload_too_large\"}",
+                    contentType = ContentType.Application.Json,
+                    status = HttpStatusCode.PayloadTooLarge,
+                )
+                return
+            }
+            val text = readLimitedBody(call, LAN_LINK_MAX_BODY_BYTES)
+            if (text == null) {
+                call.respondText(
+                    text = "{\"error\":\"payload_too_large\"}",
+                    contentType = ContentType.Application.Json,
+                    status = HttpStatusCode.PayloadTooLarge,
+                )
+                return
+            }
+            text
+        }
+        val requestHeaders = call.request.headers
+        val headers = requestHeaders.names().associate { name ->
+            name.lowercase() to requestHeaders[name].orEmpty()
+        }
+        val remote = runCatching { call.request.origin.remoteHost }.getOrDefault("")
+        val response = try {
+            handler(
+                LanLinkHttpRequest(
+                    method = method,
+                    path = call.request.path(),
+                    headers = headers,
+                    body = body,
+                    remoteAddress = remote,
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            AppLog.warn("lan", "局域网互联请求处理失败：${call.request.path()} / ${error.message}")
+            LanLinkHttpResponse(500, "{\"error\":\"internal_error\"}")
+        }
+        call.respondText(
+            text = response.body,
+            contentType = ContentType.Application.Json,
+            status = HttpStatusCode.fromValue(response.status),
+        )
+    }
+
+    private suspend fun readLimitedRequestBody(call: ApplicationCall): String? =
+        readLimitedBody(call, LAN_PUSH_MAX_BODY_BYTES)
+
+    private suspend fun readLimitedBody(call: ApplicationCall, limitBytes: Int): String? {
         val channel = call.receiveChannel()
         val chunks = mutableListOf<ByteArray>()
         var total = 0
@@ -161,7 +229,7 @@ class LanPushServer(
             if (read == -1) break
             if (read <= 0) continue
             total += read
-            if (total > LAN_PUSH_MAX_BODY_BYTES) return null
+            if (total > limitBytes) return null
             chunks += buffer.copyOf(read)
         }
         val bytes = ByteArray(total)

@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
@@ -50,6 +52,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,6 +81,9 @@ import dev.follow.music.ui.library.PlaylistDetailScreen
 import dev.follow.music.ui.library.PlaylistExportSheet
 import dev.follow.music.ui.library.PlaylistNameDialog
 import dev.follow.music.ui.library.PushPanelSheet
+import dev.follow.music.ui.link.LanLinkCapsule
+import dev.follow.music.ui.link.LinkPanelContent
+import dev.follow.music.ui.link.LinkPairDialog
 import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
@@ -93,6 +99,7 @@ import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.back
 import dev.follow.music.ui.state.closeEditTrack
 import dev.follow.music.ui.state.closeLyricOffsetPanel
+import dev.follow.music.ui.state.closeLinkPanel
 import dev.follow.music.ui.state.closeLyricSearch
 import dev.follow.music.ui.state.closeMatch
 import dev.follow.music.ui.state.closePlaylistDialog
@@ -116,6 +123,7 @@ import dev.follow.music.ui.state.restoreQueue
 import dev.follow.music.ui.state.savePlaylistName
 import dev.follow.music.ui.state.setAppForeground
 import dev.follow.music.ui.state.setQueueMode
+import dev.follow.music.ui.state.toggleLinkPanel
 import dev.follow.music.ui.state.submitInput
 import dev.follow.music.ui.state.updatePlaylistDescription
 import dev.follow.music.ui.state.updatePlaylistName
@@ -310,6 +318,7 @@ private fun DesktopShell(
     }
     val activeScreen = state.screen
     val hasTrack = trackDisplay != null || displayPlayback.trackId != null
+    val showLinkCapsule = state.lanLinkSettings.enabled && state.lanLinkSettings.paired.isNotEmpty()
 
     // 快捷键由窗口统一分发：点击按钮或输入框后焦点会离开根布局，根级按键监听会收不到事件。
     val latestTogglePlayer = rememberUpdatedState { if (hasTrack) playerExpanded = !playerExpanded }
@@ -376,6 +385,16 @@ private fun DesktopShell(
                     modifier = Modifier
                         .fillMaxHeight()
                         .width(DesktopNavRailWidth),
+                    linkSlot = {
+                        if (showLinkCapsule) {
+                            LanLinkCapsule(
+                                state = state,
+                                expanded = state.linkPanelExpanded,
+                                onClick = { state.toggleLinkPanel() },
+                                compact = true,
+                            )
+                        }
+                    },
                 )
                 Row(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     CompositionLocalProvider(
@@ -438,6 +457,29 @@ private fun DesktopShell(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
             )
+            if (showLinkCapsule && state.linkPanelExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { state.closeLinkPanel() })
+                        },
+                )
+                Surface(
+                    shape = RoundedCornerShape(FollowRadius.extraLarge),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = DesktopNavRailWidth + 10.dp)
+                        .width(380.dp)
+                        .heightIn(max = 520.dp),
+                ) {
+                    LinkPanelContent(state = state, onClose = { state.closeLinkPanel() })
+                }
+            }
         }
 
         // 提示条位于底部播放条上方，不遮挡播放控制。
@@ -526,6 +568,7 @@ private fun DesktopOverlays(state: FollowAppState) {
 
     PushPanelSheet(state = state)
     IncomingPushSheet(state = state)
+    LinkPairDialog(state = state)
 
     if (state.artistPicker.visible) {
         MediaActionSheet(
@@ -662,6 +705,7 @@ private fun handleDesktopKey(
                 state.edit.visible -> state.closeEditTrack()
                 state.playlistDialog.visible -> state.closePlaylistDialog()
                 state.importSession.visible -> state.dismissImportSheet()
+                state.linkPanelExpanded -> state.closeLinkPanel()
                 state.detailStack.isNotEmpty() -> state.back()
                 state.queuePanel != QueuePanel.Hidden -> state.closeQueuePanel()
                 // 播放面板展开时先收起面板，再考虑返回上一级页面。

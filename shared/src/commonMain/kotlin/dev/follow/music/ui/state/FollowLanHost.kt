@@ -36,6 +36,7 @@ internal class FollowLanHost(private val state: FollowAppState) {
     private val registry = DlnaMediaRegistry()
     private val mutex = Mutex()
     private var advertising = false
+    private var advertisedInfo: FollowLanDeviceInfo? = null
 
     val server = LanPushServer(
         deviceInfo = { state.lanPushDeviceInfo() },
@@ -46,6 +47,7 @@ internal class FollowLanHost(private val state: FollowAppState) {
             }
         },
         openMedia = { token, rangeHeader -> state.openDlnaMedia(token, rangeHeader) },
+        linkHandler = { request -> state.handleLanLinkRequest(request) },
     )
 
     val localAddress: String?
@@ -54,10 +56,12 @@ internal class FollowLanHost(private val state: FollowAppState) {
     val serverPort: Int?
         get() = server.port.takeIf { it > 0 }
 
-    /** 按当前前台与接收开关同步服务状态；多次调用按最新状态结算。 */
+    /** 按当前前台、推送接收开关与互联开关同步服务状态；多次调用按最新状态结算。 */
     suspend fun sync(desired: () -> LanDesiredState) = mutex.withLock {
         val target = desired()
-        if (!target.foreground || !target.receiveEnabled) {
+        if (!target.foreground || !target.permissionGranted ||
+            (!target.receiveEnabled && !target.linkEnabled)
+        ) {
             stopLocked()
             state.updateLanStatus(running = false, advertising = false, port = null, error = null)
             return@withLock
@@ -76,9 +80,11 @@ internal class FollowLanHost(private val state: FollowAppState) {
             return@withLock
         }
         try {
-            if (!advertising) {
-                discovery.advertise(state.lanPushDeviceInfo(), port)
+            val info = state.lanPushDeviceInfo()
+            if (!advertising || advertisedInfo != info) {
+                discovery.advertise(info, port)
                 advertising = true
+                advertisedInfo = info
             }
         } catch (error: Throwable) {
             AppLog.warn("lan", "注册局域网服务失败：${error.message}")
@@ -133,6 +139,7 @@ internal class FollowLanHost(private val state: FollowAppState) {
         if (!advertising) return
         runCatching { discovery.stopAdvertising() }
         advertising = false
+        advertisedInfo = null
     }
 
     /** 关停阶段在后台线程关闭广告与 HTTP 服务；不清理数据库或更新界面状态。 */
@@ -152,10 +159,12 @@ internal class FollowLanHost(private val state: FollowAppState) {
         discovery.discoverDlnaRenderers(timeoutMs)
 }
 
-/** 宿主启动条件快照：只有前台且启动数据已载入时运行。 */
+/** 宿主启动条件快照：前台且推送接收或局域网互联任一开启时运行。 */
 internal data class LanDesiredState(
     val foreground: Boolean,
     val receiveEnabled: Boolean,
+    val linkEnabled: Boolean,
+    val permissionGranted: Boolean = true,
 )
 
 internal fun FollowAppState.lanPushDeviceInfo(): FollowLanDeviceInfo = FollowLanDeviceInfo(
@@ -163,6 +172,7 @@ internal fun FollowAppState.lanPushDeviceInfo(): FollowLanDeviceInfo = FollowLan
     name = lanDeviceName(),
     platform = lanPlatformLabel(),
     protocolVersion = LAN_PUSH_PROTOCOL_VERSION,
+    linkEnabled = lanLinkSettings.enabled,
 )
 
 /** 更新设置页展示的服务状态；设备名与网卡地址在后台线程解析，避免主线程阻塞。 */

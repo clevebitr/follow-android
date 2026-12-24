@@ -138,6 +138,8 @@ import dev.follow.music.ui.player.PlayerScreen
 import dev.follow.music.ui.player.PlayerViewportTransform
 import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.TrackEditDialog
+import dev.follow.music.ui.link.LanLinkIslandHost
+import dev.follow.music.ui.link.LinkPairDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
 import dev.follow.music.ui.state.DetailPage
@@ -146,6 +148,7 @@ import dev.follow.music.ui.state.QueuePanel
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.back
 import dev.follow.music.ui.state.closeEditTrack
+import dev.follow.music.ui.state.closeLinkPanel
 import dev.follow.music.ui.state.closeLyricOffsetPanel
 import dev.follow.music.ui.state.closeLyricSearch
 import dev.follow.music.ui.state.closeMatch
@@ -895,10 +898,13 @@ fun App(
     PlatformBackHandler(
         enabled = !state.onboardingVisible && (
             state.screen !is Screen.Library || overlayVisible ||
-                state.detailStack.isNotEmpty() || state.artistPicker.visible
+                state.detailStack.isNotEmpty() || state.artistPicker.visible ||
+                state.linkPanelExpanded || state.incomingLinkRequests.isNotEmpty() ||
+                state.outgoingLinkRequest != null
             ),
     ) {
         when {
+            state.linkPanelExpanded -> state.closeLinkPanel()
             state.artistPicker.visible -> state.dismissArtistPicker()
             state.search.visible -> state.closeLyricSearch()
             state.match.visible -> state.closeMatch()
@@ -1091,6 +1097,15 @@ fun App(
                 onOpenDragCancel = onOpenDragCancel,
             ) { screen -> TabContent(state = state, screen = screen) }
 
+            // 顶栏上方的互联胶囊：固定在根层，不随分区顶栏标题折叠滚动而移动。
+            if (
+                state.screen !is Screen.Player &&
+                state.detailStack.isEmpty() &&
+                !state.onboardingVisible
+            ) {
+                LanLinkIslandHost(state = state, modifier = Modifier.fillMaxSize())
+            }
+
             // 播放页隐藏准备期间挡住分区手势，避免快速滑动被曲库分页接收而切走页面。
             if (state.screen is Screen.Player && (!keepPlayer || playerPreparing)) {
                 Box(
@@ -1228,6 +1243,7 @@ fun App(
 
             PushPanelSheet(state = state)
             IncomingPushSheet(state = state)
+            LinkPairDialog(state = state)
 
             if (state.artistPicker.visible) {
                 MediaActionSheet(

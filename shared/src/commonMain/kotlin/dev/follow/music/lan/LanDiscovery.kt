@@ -10,6 +10,8 @@ data class LanFollowPeer(
     val address: String,
     val port: Int,
     val protocolVersion: Int,
+    /** 对方是否已开启局域网互联，用于在设备列表中提示能否发起配对。 */
+    val linkEnabled: Boolean = false,
 )
 
 /** 局域网中发现的一台 DLNA 媒体渲染器及其 AVTransport 控制地址。 */
@@ -57,6 +59,12 @@ expect fun createLanDiscovery(): LanDiscovery
  * 返回的 [AutoCloseable] 在关闭时释放锁，调用方必须在广告或扫描结束后关闭。
  */
 expect fun acquireLanMulticastLock(): AutoCloseable?
+
+/** 把已创建的局域网组播 socket 绑定到指定网卡对应的系统网络；桌面端无额外绑定返回 true。 */
+expect fun bindLanSocketToNetwork(socket: Any, interfaceName: String): Boolean
+
+/** 当前系统 Wi-Fi 或以太网接口名；无法取得时返回 null。 */
+expect fun preferredLanInterfaceName(): String?
 
 /** 本机在局域网中展示的设备名称。 */
 expect fun lanDeviceName(): String

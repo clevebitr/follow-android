@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import dev.follow.music.platform.BackupArchiveLauncher
 import dev.follow.music.platform.LocalAudioPicker
+import dev.follow.music.platform.LocalNetworkPermissionLauncher
 import dev.follow.music.platform.PerformanceWindowMonitor
 import dev.follow.music.platform.SharedPlaylistPicker
 import dev.follow.music.platform.appBuildInfo
@@ -49,6 +50,12 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    // 本地网络访问权限：Android 17 起搜索局域网设备与连接对端端口前必须授予。
+    private val localNetworkPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            LocalNetworkPermissionLauncher.deliver(granted)
+        }
+
     // 歌单分享导入：打开系统文件选择器，取回的文本交给共享层解析。
     private val playlistFileLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -76,6 +83,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SharedPlaylistPicker.attach(playlistFileLauncher)
+        LocalNetworkPermissionLauncher.attach(localNetworkPermissionLauncher)
         LocalAudioPicker.attach(localAudioLauncher)
         BackupArchiveLauncher.attach(backupSaveLauncher, backupOpenLauncher)
         if (debugToolsEnabled) PerformanceWindowMonitor.attach(window)

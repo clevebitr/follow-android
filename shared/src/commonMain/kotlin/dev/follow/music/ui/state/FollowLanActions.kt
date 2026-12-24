@@ -18,6 +18,8 @@ import dev.follow.music.lan.lanDeviceName
 import dev.follow.music.net.BilibiliApi
 import dev.follow.music.net.FollowHttp
 import dev.follow.music.platform.LanMediaFiles
+import dev.follow.music.platform.localNetworkPermissionGranted
+import dev.follow.music.platform.requestLocalNetworkPermission
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -50,12 +52,43 @@ fun FollowAppState.setAppForeground(foreground: Boolean) {
  * DLNA 投送会通过宿主按需拉起媒体代理服务。
  */
 internal fun FollowAppState.refreshLanRuntime() {
+    val granted = localNetworkPermissionGranted()
+    lanPermissionGranted = granted
+    val wantsLan = lanLinkSettings.enabled || lanPushSettings.receiveEnabled
+    if (!granted && wantsLan && bootLoaded && !lanPermissionPrompted) {
+        lanPermissionPrompted = true
+        requestLanNetworkPermission()
+    }
     scope.launch {
         lanHost.sync {
             LanDesiredState(
                 foreground = lanForeground && bootLoaded,
                 receiveEnabled = lanPushSettings.receiveEnabled,
+                linkEnabled = lanLinkSettings.enabled,
+                permissionGranted = lanPermissionGranted,
             )
+        }
+    }
+    syncLinkRuntime()
+}
+
+/** 请求本地网络访问权限；获得授权后重启局域网服务与扫描任务。 */
+fun FollowAppState.requestLanNetworkPermission() {
+    lanPermissionPrompted = true
+    if (localNetworkPermissionGranted()) {
+        lanPermissionGranted = true
+        refreshLanRuntime()
+        return
+    }
+    requestLocalNetworkPermission { granted ->
+        scope.launch {
+            lanPermissionGranted = granted
+            if (granted) {
+                notify("已获得本地网络访问权限")
+            } else {
+                notify("未授予本地网络访问权限，无法搜索和连接局域网设备")
+            }
+            refreshLanRuntime()
         }
     }
 }
@@ -67,8 +100,14 @@ fun FollowAppState.setLanReceiveEnabled(enabled: Boolean) {
     runCatching { LanPushStore.save(lanPushSettings) }
         .onFailure { AppLog.warn("lan", "保存局域网接收设置失败：${it.message}") }
     AppLog.info("lan", if (enabled) "开启局域网接收" else "关闭局域网接收")
+    if (enabled && !localNetworkPermissionGranted()) {
+        lanPermissionGranted = false
+        notify("需要授予本地网络访问权限才能被发现和接收推送")
+        requestLanNetworkPermission()
+    } else {
+        notify(if (enabled) "已开启局域网接收，同一网络中的设备可以发现本机" else "已关闭局域网接收")
+    }
     refreshLanRuntime()
-    notify(if (enabled) "已开启局域网接收，同一网络中的设备可以发现本机" else "已关闭局域网接收")
 }
 
 /** 长按多选或单曲入口：把选中的曲库曲目转换为推送载荷并打开面板。 */

@@ -20,6 +20,7 @@ import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AudioProcessingRuntime
+import dev.follow.music.data.LanLinkSettings
 import dev.follow.music.data.LanPushSettings
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
@@ -27,6 +28,7 @@ import dev.follow.music.lan.lanDeviceName
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.FollowHttp
 import dev.follow.music.platform.BackupArchive
+import dev.follow.music.platform.localNetworkPermissionGranted
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.deleteLocalCover
@@ -269,6 +271,41 @@ class FollowAppState(
     var lanPushSettings by mutableStateOf(LanPushSettings())
         internal set
 
+    /** 局域网互联设置：开关与已配对设备，启动时由 StartupPreload 读取。 */
+    var lanLinkSettings by mutableStateOf(LanLinkSettings())
+        internal set
+
+    /** 设备管理列表：局域网中发现的设备与已配对设备合并后的视图。 */
+    var linkDevices by mutableStateOf<List<LanLinkDeviceView>>(emptyList())
+        internal set
+
+    /** 等待本机输入配对码的互联请求，按到达顺序展示。 */
+    var incomingLinkRequests by mutableStateOf<List<IncomingLinkRequest>>(emptyList())
+        internal set
+
+    /** 本机发起、等待对方输入配对码的互联请求。 */
+    var outgoingLinkRequest by mutableStateOf<OutgoingLinkRequest?>(null)
+        internal set
+
+    /** 互联面板内的配对错误提示，配对成功或关闭面板后清空。 */
+    var linkPairError by mutableStateOf<String?>(null)
+        internal set
+
+    /** 是否正在扫描局域网设备，供设备管理分组显示进度。 */
+    var linkScanning by mutableStateOf(false)
+        internal set
+
+    /** 互联面板是否展开：手机端顶栏胶囊与桌面端侧栏胶囊共用同一份展开状态。 */
+    var linkPanelExpanded by mutableStateOf(false)
+        internal set
+
+    /** 本地网络访问权限是否已授予；Android 17 起搜索和连接局域网设备需要该权限。 */
+    var lanPermissionGranted by mutableStateOf(true)
+        internal set
+
+    /** 本次进程内是否已经自动弹出过一次权限申请，避免反复打扰用户。 */
+    internal var lanPermissionPrompted: Boolean = false
+
     /** 推送面板状态：打开时固化推送载荷并开始扫描局域网设备。 */
     var push by mutableStateOf(PushPanelState())
         internal set
@@ -289,6 +326,10 @@ class FollowAppState(
 
     internal var lanScanJob: Job? = null
     internal var lanScanToken: Long = 0L
+    internal var linkScanJob: Job? = null
+    internal var linkPollJob: Job? = null
+    internal var linkPairTimeoutJob: Job? = null
+    internal var linkScanMutex = Mutex()
 
     var chart by mutableStateOf(ChartState())
         internal set
@@ -373,6 +414,7 @@ class FollowAppState(
 
     init {
         lanStatus = LanHostStatus(deviceName = lanDeviceName(), localAddress = null)
+        lanPermissionGranted = localNetworkPermissionGranted()
         // 冷启动预热 HTTP 客户端
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch(Dispatchers.Default) {
@@ -410,6 +452,7 @@ class FollowAppState(
         floatingLyrics = snapshot.floatingLyrics
         bilibiliAccount = snapshot.bilibiliAccount
         lanPushSettings = snapshot.lanPush
+        lanLinkSettings = snapshot.lanLink
         BilibiliSession.cookie = snapshot.bilibiliAccount.cookie
         logEnabled = snapshot.logEnabled
         AppLog.setEnabled(snapshot.logEnabled)
@@ -474,6 +517,11 @@ class FollowAppState(
 
     fun trackById(id: String?): Track? {
         if (id == null) return null
+        return trackIndex()[id]
+    }
+
+    /** 返回当前曲库的 id 到曲目映射；曲库未变化时直接复用缓存，避免轮询等路径重复建表。 */
+    internal fun trackIndex(): Map<String, Track> {
         val tracks = library.tracks
         if (indexedTracks !== tracks) {
             val map = HashMap<String, Track>(tracks.size.coerceAtLeast(4))
@@ -483,7 +531,7 @@ class FollowAppState(
             tracksById = map
             indexedTracks = tracks
         }
-        return tracksById[id]
+        return tracksById
     }
 
     /**

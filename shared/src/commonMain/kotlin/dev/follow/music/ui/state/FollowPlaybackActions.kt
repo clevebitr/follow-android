@@ -118,6 +118,11 @@ private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context
     }
 }
 
+/** 从局域网互联设备接管播放：按对方给出的进度开始播放。 */
+fun FollowAppState.playFromRemote(track: Track, positionMs: Long) {
+    playFrom(track, startPositionMs = positionMs.coerceAtLeast(0L))
+}
+
 /** 用已得到的音频地址开始播放，并接上歌词与下一首预处理。 */
 private fun FollowAppState.playResolved(track: Track, audioUrl: String, startPositionMs: Long) {
     val playable = resolved[track.id]?.takeIf { it.audioUrl == audioUrl } ?: PlayableTrack(track, audioUrl)

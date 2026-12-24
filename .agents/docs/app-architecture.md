@@ -510,3 +510,10 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 - 推送接收复用手机/桌面的 JSON 协议（端口 47831 起、`/follow/info` 与 `/follow/push`、`_follow._tcp.local.`），
   由手写 mDNS 响应器与 `ServerSocket` HTTP 服务承载；数据独立存放在 `filesDir/follow-tv`。
 - 功能范围、API 14 约束与未验证项见 [tv-version.md](tv-version.md)。
+
+## 附录：2026-12 增补（局域网互联）
+
+- 新增配对式局域网互联：设备管理分组展示局域网内全部设备，6 位配对码推导共享密钥，
+  已配对设备之间可查看播放状态、远程控制播放与进度、互推歌曲与歌单、拉取歌单、转移播放，
+  并支持多设备群控；手机端顶栏上方与桌面侧栏空白处提供互联胶囊，点击展开互联面板。
+- 协议、鉴权、轮询、界面入口与边界见 [lan-link.md](lan-link.md)。

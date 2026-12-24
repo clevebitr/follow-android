@@ -12,3 +12,7 @@ actual fun lanDeviceName(): String =
 
 actual fun lanPlatformLabel(): String =
     System.getProperty("os.name").orEmpty().trim().ifEmpty { "桌面端" }
+
+actual fun preferredLanInterfaceName(): String? = null
+
+actual fun bindLanSocketToNetwork(socket: Any, interfaceName: String): Boolean = true

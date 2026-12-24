@@ -6,6 +6,8 @@
     <!-- 局域网发现需要接收 mDNS 与 SSDP 的组播响应，部分机型要求持有 WifiManager 多播锁。 -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Android 17 起访问局域网（mDNS、SSDP 与直连设备端口）需要运行时授予本地网络权限。 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
