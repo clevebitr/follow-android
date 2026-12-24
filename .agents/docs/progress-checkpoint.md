@@ -1,104 +1,75 @@
-# 进度断点
+# 进度断点：TV 版初版
 
 ## 综述
 
-本文记录性能调优轮次的开发断点：已完成的部分、验证数据、已知问题与下一步候选。
-用于换一台机器或隔天继续时恢复上下文，不必回溯会话记录。
+记录 Android 4.0（API 14）TV 版第一阶段的完成情况与剩余风险，便于后续继续或交接。
 
-断点位置：`main` 分支，工作区有未提交改动；目标是把最新版编译到真机并做全场景性能调优
-（歌词页、启动与曲库、播放页/悬浮歌词、后台播放与内存）。
-已完成歌词页首批优化与粒子圆角修复；悬浮歌词、音频处理与启动复测尚未开始。
+- 分支 `main`，基线提交 `97bb087`（局域网推送修复）；TV 初版改动包含新增 `tvApp` 模块、
+  `settings.gradle.kts`、CI 工作流与 `.agents` 文档/记忆，已按提交规范组织（完成验证后提交）。
+- 技术口径：独立 `tvApp` 模块（`dev.follow.tv`，`minSdk 14`、`targetSdk 35`、`compileSdk 37`），
+  平台经典 View + Kotlin，仅依赖 `kotlin-stdlib` 与平台 `org.json`；不引入 AndroidX、Compose、Ktor、JmDNS、协程库。
+- 功能口径：完整曲库核心版——局域网推送接收与确认导入、曲库/歌单浏览与播放、在线解析并缓存播放、
+  整行歌词与翻译、导入 B 站链接、元数据匹配、本地筛选、设置与缓存清理；去除悬浮歌词、通知、WebDAV、备份、账号、统计/趋势等。
+- 推送兼容层：纯 `ServerSocket` HTTP 服务 + 手写 mDNS 响应器，复用现有 `LanPushPayload` JSON 协议、
+  `_follow._tcp.local.`、端口 47831 起、`/follow/info`、`/follow/push`，与手机/桌面端互通。
 
-## 目录
+## 已完成
 
-- 已完成
-- 测量方式与数据
-- 工作区改动
-- 关键约束
-- 已知问题
-- 下一步候选
-- 环境备忘
+- 工程：`settings.gradle.kts` 引入 `:tvApp`；`tvApp/build.gradle.kts` 使用 AGP 9.4 内置 Kotlin，
+  `minSdk 14`、`targetSdk 35`、Java/Kotlin 目标 1.8，支持版本注入与共用发布签名配置（`-PfollowDebugSigning=true` 可调试签名）。
+- 清单与资源：网络/组播锁权限、launcher 与 leanback launcher 双入口、`tv_version` 深色 Holo 主题、
+  `tv_banner.xml`、`tv_row_background.xml` 状态选择器。
+- 代码位于 `tvApp/src/main/kotlin/dev/follow/tv/`：
+  - `core/`：模型、组织者拆分、匹配、链接识别、`LanPush` 协议与合并规则、`JsonCodec`、`LrcParser`、`LyricQueryBuilder`。
+  - `storage/TvStorage.kt`：`filesDir/follow-tv` 下 JSON 原子存储（曲库/设置/歌词/封面/音频缓存路径）。
+  - `net/HttpLite.kt`、`BilibiliClient.kt`、`LyricsRepository.kt`：HttpURLConnection 客户端、B 站解析与网易云/QQ 歌词搜索。
+  - `push/MdnsResponder.kt`、`HttpPushServer.kt`、`PushReceiver.kt`：手写 mDNS 响应/公告、HTTP 推送端点与 Android 启停管理。
+  - `playback/TvPlayer.kt`：平台 `MediaPlayer` 队列播放，在线曲目解析并缓存为 `audio-cache/<id>.m4a` 后播放。
+  - `AppController.kt`、`ui/MainActivity.kt`、`ui/CoverLoader.kt`：状态中枢、全平台 View 界面、曲库/歌单/播放/歌词/设置/推送确认/元数据匹配。
+- 文档：`.agents/docs/tv-version.md`、`.agents/docs/app-architecture.md` 增补；代码级记忆
+  `tv-播放器缓存与旧系统限制.md`、`tv-mDNS响应器与HTTP服务.md`、`tv-API14与网络客户端.md` 与架构记忆
+  `TV版-API14技术选型.md`，对应代码已加指针注释。
+- CI：debug/release 工作流增加 `tvApp` 构建与 `follow-tv-<version>-<short>-[dr].apk` 命名上传；
+  test 工作流增加 `:tvApp:testDebugUnitTest` 与 `:tvApp:lintDebug`。
 
-## 细节
+## 验证记录
 
-### 已完成
+- `:tvApp:lintDebug` 通过（0 errors，剩余警告为 OldTargetApi/清单低版本属性/依赖版本提示等）。
+- 单元测试 6 个测试类 40 项通过：CoreTest、LanPushEdgeTest、LrcParserEdgeTest、HttpLiteTest、
+  HttpPushServerTest、MdnsWireTest；另由子代理用真实 JmDNS 3.6.5 客户端验证了 mDNS 互操作（临时测试未入库）。
+- `:tvApp:assembleDebug` 与 `:tvApp:assembleRelease -PfollowDebugSigning=true` 均成功。
+- Android API 37 模拟器（`Medium_Phone`，调整为 1920x1080 / density 320 模拟 TV 960x540dp）实测：
+  开启接收显示监听 `10.0.2.15:47831`；`/follow/info`、`/follow/push` 返回正确 JSON；
+  收到单曲与歌单推送显示全屏确认层；接受后单曲入曲库、歌单新建并复用已有曲目、缺链接条目待补源；
+  点击曲目完成在线解析、下载约 12.5MB 音频缓存并用 `MediaPlayer` 播放；网易云歌词自动匹配并随进度高亮；
+  暂停/继续可用；Home 退后台端口停止响应、回前台恢复；曲库/歌单界面与导入链接弹窗正常打开。
+- 现有共享层与 `androidApp`/`desktopApp` 未改动逻辑；本轮未重新打包手机/桌面端（仅验证 `:tvApp`）。
 
-| 模块 | 改动 |
-| --- | --- |
-| `ui/player/PlayerScreen.kt` | 控制面板不再用 `Surface` 的圆角 shape 裁剪，改为 `drawWithCache` 自绘圆角底色与描边，星尘传 `maskShape` |
-| `ui/player/ControlPanelStardust.kt` | 画布先 `clipRect` 裁掉溢出光晕，再 `saveLayer`，用「整矩形减圆角面板」的外部路径 `BlendMode.Clear` 抠圆角；外部路径按尺寸缓存 |
-| `ui/lyrics/SmoothPosition.kt` | 外推状态写入封顶 60fps（120Hz 屏隔帧写） |
-| `ui/lyrics/AppleMusicLyrics.kt` | 没有词级时间表的行不读时间状态，不再逐帧失效重画 |
-| `ui/theme/Backdrop.kt` | 流体背景加 `graphicsLayer` 缓存，渐变刷移到 `drawWithCache` 预生成；遮罩并入流体层，静态档遮罩单独成层 |
-| `ui/library/LibraryScreen.kt` | `PlayingBars` 改为绘制阶段 30fps 的 Canvas 动画，不再逐帧 relayout；按可见性启停 |
-| `ui/components/BottomBars.kt`、`App.kt` | 新增 `LocalTabContentVisible`：分区被播放页盖住或不在当前页时为 false |
-| `ui/components/PlaybackProgress.kt` | 迷你播放条进度在分区不可见时停止订阅，避免圆角层持续重绘 |
+## 未完成与风险
 
-### 测量方式与数据
+1. **API 14 真机/模拟器未测**：目前仅 Android 37 模拟器验证。Android 4.0 上的系统 TLS（B 站/网易云等现代 HTTPS）
+   与 `MediaPlayer` 对分片 `m4s` 缓存为 `.m4a` 的播放支持未知，可能 `media type not supported`；失败需考虑 HTTPS 兼容层/
+   代理或换用可播放音轨/格式。
+2. **实体遥控器未走查**：模拟器验证了触摸、DPAD_DOWN 与 HOME，未在真实电视遥控器上验证全部方向键路径与焦点恢复。
+3. **产品缺口**：本地音频文件导入没有界面（模型与播放支持已有）；元数据匹配覆盖层的真实联网/遥控输入交互未人工走查；
+   在线曲目已有本地缓存时不会重新解析补齐封面（首次解析会补齐封面、时长与专辑）。
+4. **发版状态**：TV 改动尚未执行 `git push` 或打 TV 发布标签；后续需要生成 TV 调试/正式包时按仓库约定处理。
 
-测量环境：OnePlus NE2210（Android 16 / SDK 36），1440×3216 120Hz；曲库已有 4 首曲目与缓存歌词，
-固定从曲库点曲目进播放页播放《夜に駆ける》（有 yrc 逐字歌词）。APK 为 release（未混淆）
-用本机 debug keystore 重签名，安装后 `cmd package compile -m speed -f dev.follow.music` AOT。
+## 下一步候选
 
-| 指标 | 基线（改动前） | 当前 |
-| --- | --- | --- |
-| 播放页歌词进程 CPU | 约 109–114% | 约 62–66% |
-| 线程分布 | 主线程 28% / RenderThread 43% / hwuiTask 16% | 主线程 35% / RenderThread 45% / 音频约 10% |
-| 帧率 | 120fps | 约 80fps |
-| gfxinfo 第 50 帧耗时 | 21ms | 17ms |
-| gfxinfo GPU 第 50 | 10ms | 9ms |
-| gfxinfo Janky / Slow UI / deadline missed | 0 / 0 / 0 | 13–25% / 约 10 次每秒 / 同步 |
-| 暂停播放页进程 CPU | 约 4.5% | 待复测 |
-| 冷启动（release AOT） | 约 440ms（debug 约 1.6s） | 待复测 |
+1. 在 Android 4.0 设备/可用的 API 14 模拟器安装 `tvApp`，重点验证 HTTPS 请求、在线缓存播放、组播锁与 mDNS 发现、休眠/前台 lifecycle。
+2. 若旧系统 TLS/MediaPlayer 不兼容，补降级路径（例如 HTTPS 失败提示与重试、换音轨策略或服务端代理方案），并补对应记忆。
+3. 如需完整本地曲库体验，补本地音频导入界面（API 14 无 SAF，可评估路径输入/外置存储扫描）。
+4. 回归手机与桌面端构建/单测，按需推送 main 并打 TV 调试标签产出 APK。
 
-定位记录：
-- hwuiTask 的软件蒙版（`render_sw_mask` / `SkPixmap::erase`）来自控制面板 `Surface` 圆角 shape 裁剪包着 30fps 重绘的星尘层；改为自绘圆角并去掉形状裁剪后该线程归零。
-- 星尘粒子溢出圆角的原因：`DstIn` 只作用于绘制几何覆盖的像素，用圆角路径做 `DstIn` 抠不掉路径外的像素；改为外部区域路径 + `Clear` 后四角已对齐页面背景（抽像素对比过）。
-- 已排除：星尘 `saveLayer`、流体背景层缓存不是 janky 上升的原因；暂时最大嫌疑是 `SmoothPosition` 60fps 封顶让帧产出节奏与 120Hz vsync 不齐，需真机体感确认后再定去留。
+## 环境备忘
 
-### 工作区改动
-
-未提交改动共 9 个文件（`androidApp/` 与 `shared/` 源码，见 `git status`）。`AndroidManifest.xml`
-里为 simpleperf 临时加过的 `<profileable android:shell="true" />` 已还原；设备上已装的 APK 仍带该标记，
-如继续用 simpleperf 可直接采样，重新构建前需再次临时加入。
-
-### 关键约束
-
-- 圆角裁剪包着高频重绘内容会触发 HWUI 软件蒙版；高频层的圆角应走「矩形裁剪 + 离屏层 + Clear 外部路径」。
-- `DstIn` 不能用来抠掉路径之外的区域，只能覆盖已绘制几何。
-- `PlayingBars` 之类可见性驱动的动画读取 `LocalTabContentVisible`，不可见时停帧循环；不要再用 `rememberInfiniteTransition` + 每帧改尺寸。
-- 流体背景是整屏大面积渐变，必须成层缓存；渐变刷放 `drawWithCache` 预生成，逐跳只改位移。
-- 控制面板底色与星尘的圆角区域必须一致；面板底色仍画圆角路径，不要恢复 shape 裁剪。
-
-### 已知问题
-
-- gfxinfo janky 计数与「Slow UI」相对基线有回归（见上表），需在真机确认是否体感卡顿，再决定保留或回退 60fps 封顶。
-- 内存文档待补：`ui-ControlPanelStardust.md` 的「圆角裁剪会生成软件蒙版」小节已写入；
-  `ui-AppleMusicLyrics.md`（60fps 封顶与无词级时间不读时间）、`ui-Theme.md`（流体成层与画刷缓存）、
-  `ui-App.md`（`LocalTabContentVisible`）、`ui-PlayerScreen.md`（控制面板自绘）仍需补。
-- 悬浮歌词未测未改：`FloatingLyricsCanvas` 每帧 `withFrameNanos` 写 `frameMs`，暂停/静止也重绘；
-  `drawBehind` 里 `clipPath(panelPath)` 与 `clipPath(mask)` 会走软件蒙版；行切换每 100ms 轮询。
-- 音频路径未改：`LoudnessNormalizerProcessor.queueInput` 每块分配 `ProcessorConfig`/`BlockStats`/`StatsSnapshot`
-  并多次 `synchronized`；逐样本 `ByteBuffer.getShort(index)` 读写；均衡与律动分析各扫一遍 PCM。
-- 启动与曲库未复测：`MainShell` 的 `HorizontalPager(beyondViewportPageCount = tabs.lastIndex)` 会组合全部 4 个分区，
-  启动与首屏成本未量化；曲库滚动与内存（`dumpsys meminfo`）未测。
-- 工作区未提交，尚未跑最终 `./gradlew :shared:testAndroidHostTest`。
-
-### 下一步候选
-
-1. 解决 janky 回归：真机看播放页体感；若确认是 60fps 封顶引起，要么回退封顶改为优化逐帧绘制成本，
-   要么保留并确认只是系统统计口径；再补一次精简复测。
-2. 悬浮歌词：开启悬浮窗测 CPU → 帧循环降频/空闲不刷、去 `clipPath` 软件蒙版、播放时再轮询行。
-3. 音频处理：`LoudnessNormalizerProcessor` 与 `AudioRhythmAnalyzer` 合并扫描、去分配与锁、顺序读取 ByteBuffer；
-   改完跑单元测试。
-4. 启动与曲库：release 冷启动分段、曲库滚动 gfxinfo、内存；必要时减少非当前分区组合成本。
-5. 收尾：补上述 memories 小节与代码指针；全量单测；按 conventional commits 拆分提交（如需要）。
-
-### 环境备忘
-
-- JDK：`JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`；SDK：`F:\runtime\android-sdk`（`local.properties` 已设）。
-- 设备：`adb -s e3be9d51`；Git Bash 下带 `/sdcard` 等路径的命令要加 `MSYS_NO_PATHCONV=1`。
-- release 重签名：`$ANDROID_HOME/build-tools/36.0.0/apksigner.bat sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey`，与设备上的 debug 签名一致，`adb install -r` 可保留曲库与缓存。
-- 临时脚本在 `C:\Users\xiaol\AppData\Local\Temp\`：`bi.sh`（release 构建/签名/安装/AOT 编译）、`measure2.sh`（打开播放页、top、3 段 gfxinfo、simpleperf）。
-- 截图与裁剪可用 PowerShell `System.Drawing`；`python` 不可用。
-- 测量前先 `input keyevent 224` 唤醒并 `svc power stayon true`；`simpleperf record --app dev.follow.music -f 500 --duration 5` 需 profileable 或 debuggable。
+- 本机：Windows；项目 `F:/Projetcs/follow-windows/follow-android`；SDK `F:/runtime/android-sdk`；
+  JDK 21（Android Studio/Gradle 可用）；Gradle wrapper 9.9.4，AGP 9.4.0，Kotlin 2.4.21。
+- 模拟器：AVD `Medium_Phone`（Android 37.0 x86_64，Play Store 镜像），可用
+  `%ANDROID_HOME%/emulator/emulator.exe -avd Medium_Phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect` 启动；
+  `adb` 位于 `F:/runtime/android-sdk/platform-tools/adb.exe`。
+- 模拟 TV 分辨率：`adb shell wm size 1920x1080 && adb shell wm density 320`（960x540dp）；测完用 `wm size reset`/`wm density reset` 还原。
+- 宿主机 47831 端口可能被正在运行的桌面 Follow 占用；adb 转发换端口：
+  `adb forward tcp:47832 tcp:47831` 后访问 `127.0.0.1:47832`。
+- 本机多个虚拟网卡（VMware/VirtualBox/Hyper-V/ZeroTier/Radmin）；IPv4 选择跳过虚拟/蜂窝/回环地址。

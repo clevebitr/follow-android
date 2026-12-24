@@ -502,3 +502,11 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   媒体地址指向本机媒体代理，本地音频与缓存文件直接回应 Range，在线曲目带 Referer/Cookie 转发上游 Range。
 - 发现与服务代码分在 `core/`、`lan/`、`jvmCommonMain` 与平台 `LanMediaFiles`，界面入口、设置开关与
   接收确认面板在共享 `ui` 层，Android 与桌面端共用同一实现。完整结构与边界见 [lan-push.md](lan-push.md)。
+
+## 附录：2026-12 增补（TV 版）
+
+- 新增独立应用模块 `tvApp`（`dev.follow.tv`，minSdk 14），使用平台经典 View 与 Kotlin 实现「完整曲库核心版」，
+  不依赖 AndroidX、Compose、Ktor、JmDNS 与协程库。
+- 推送接收复用手机/桌面的 JSON 协议（端口 47831 起、`/follow/info` 与 `/follow/push`、`_follow._tcp.local.`），
+  由手写 mDNS 响应器与 `ServerSocket` HTTP 服务承载；数据独立存放在 `filesDir/follow-tv`。
+- 功能范围、API 14 约束与未验证项见 [tv-version.md](tv-version.md)。
