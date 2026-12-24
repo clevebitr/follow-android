@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Follow TV</string>
+    <color name="tv_background">#FF121212</color>
+    <color name="tv_surface">#FF1F1F1F</color>
+    <color name="tv_surface_focused">#FF3A3A3A</color>
+    <color name="tv_text_primary">#FFECECEC</color>
+    <color name="tv_text_secondary">#FFAAAAAA</color>
+    <color name="tv_accent">#FFFF8A65</color>
+</resources>

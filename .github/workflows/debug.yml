@@ -85,7 +85,7 @@ jobs:
           ./gradlew \
             -PfollowVersionName="$VERSION" \
             -PfollowVersionCode="$CODE" \
-            :androidApp:assembleDebug --console=plain
+            :androidApp:assembleDebug :tvApp:assembleDebug --console=plain
 
       - name: 重命名产物
         env:
@@ -94,6 +94,7 @@ jobs:
           SHORT=$(git rev-parse --short=7 HEAD)
           mkdir -p dist
           cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "dist/follow-$VERSION-$SHORT-d.apk"
+          cp tvApp/build/outputs/apk/debug/tvApp-debug.apk "dist/follow-tv-$VERSION-$SHORT-d.apk"
           ls -l dist
 
       - uses: actions/upload-artifact@v5

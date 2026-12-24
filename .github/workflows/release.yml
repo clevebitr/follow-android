@@ -52,7 +52,7 @@ jobs:
           fi
 
   build-android:
-    name: 构建 Android 正式版
+    name: 构建 Android 与 TV 正式版
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -99,7 +99,7 @@ jobs:
           ./gradlew \
             -PfollowVersionName="$VERSION" \
             -PfollowVersionCode="$CODE" \
-            :androidApp:assembleRelease --console=plain
+            :androidApp:assembleRelease :tvApp:assembleRelease --console=plain
 
       - name: 重命名产物
         env:
@@ -108,6 +108,7 @@ jobs:
           SHORT=$(git rev-parse --short=7 HEAD)
           mkdir -p dist
           cp androidApp/build/outputs/apk/release/androidApp-release.apk "dist/follow-$VERSION-$SHORT-r.apk"
+          cp tvApp/build/outputs/apk/release/tvApp-release*.apk "dist/follow-tv-$VERSION-$SHORT-r.apk"
           ls -l dist
 
       - uses: actions/upload-artifact@v5

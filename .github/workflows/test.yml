@@ -38,7 +38,10 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: 运行单元测试
-        run: ./gradlew :shared:testAndroidHostTest --console=plain
+        run: ./gradlew :shared:testAndroidHostTest :tvApp:testDebugUnitTest --console=plain
+
+      - name: TV 版静态检查
+        run: ./gradlew :tvApp:lintDebug --console=plain
 
       # 桌面端在 PR 阶段就参与编译，避免打包问题拖到标签发布时才暴露。
       - name: 编译桌面端
