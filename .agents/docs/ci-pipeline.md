@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `.github/workflows/test.yml` | PR、push main、手动 | 运行 `:shared:testAndroidHostTest` |
 | `.github/workflows/release.yml` | 推送标签 `v*` | 仅处理正式标签，出 release 包（APK / MSI / DEB）并在 Discussions 发公告 |
-| `.github/workflows/debug.yml` | 推送标签 `v*-d` | 仅处理调试标签，只出 debug 包 |
+| `.github/workflows/debug.yml` | 推送标签 `v*-d` | 仅处理调试标签，出 debug 包（APK / MSI / DEB）并发布为 prerelease |
 | `.github/workflows/ai-review.yml` | PR 与 PR 评论命令 | PR-Agent 自动评审与摘要 |
 | `.github/workflows/cache-maintenance.yml` | 每周定时与手动 | 滚动清理 Actions 缓存 |
 
@@ -34,12 +34,17 @@
 ### 标签与产物约定
 
 - 正式标签：`vX.Y.Z` 或 `vX.Y.Z-r`，三个构建任务并行：
-  Android 运行 `:androidApp:assembleRelease`，产物 `follow-<version>-<short>-r.apk`；
+  Android 任务运行 `:androidApp:assembleRelease` 与 `:tvApp:assembleRelease`，产物
+  `follow-<version>-<short>-r.apk`、`follow-tv-<version>-<short>-<abi>-r.apk`；
   Windows 运行 `:desktopApp:packageMsi`，产物 `follow-<version>-<short>-r.msi`；
   Linux 运行 `:desktopApp:packageDeb`，产物 `follow-<version>-<short>-r.deb`。
-  三个产物由 `publish` 任务汇总后发布到同一个正式 Release。
-- 调试标签：`vX.Y.Z-d`，只运行 `:androidApp:assembleDebug`，
-  产物命名为 `follow-<version>-<short>-d.apk`，发布为 prerelease。
+  三个任务的产物由 `publish` 汇总后发布到同一个正式 Release。
+- 调试标签：`vX.Y.Z-d`，三个构建任务并行：
+  Android 任务运行 `:androidApp:assembleDebug` 与 `:tvApp:assembleDebug`，产物
+  `follow-<version>-<short>-d.apk`、`follow-tv-<version>-<short>-<abi>-d.apk`；
+  Windows 运行 `:desktopApp:packageMsi`，产物 `follow-<version>-<short>-d.msi`；
+  Linux 运行 `:desktopApp:packageDeb`，产物 `follow-<version>-<short>-d.deb`。
+  桌面端不传 `-PfollowRelease=true`，保留调试工具；三类产物由 `publish` 汇总后发布为 prerelease。
 - 其它 `v*` 标签（如旧格式）会被两个发布流程跳过，不产生构建。
 
 ### 发布说明与贡献者统计
