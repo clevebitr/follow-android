@@ -1,6 +1,8 @@
 package dev.follow.music.playback
 
 import dev.follow.music.core.MusicRhythm
+import dev.follow.music.core.MusicRhythmRange
+import dev.follow.music.core.MusicRhythmTracker
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.exp
@@ -8,43 +10,46 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * 轻量音频律动分析。
+ * 轻量音频频谱分析。
  *
- * 在音频线程上按约 20 毫秒一窗累计整体响度与经一阶低通滤波后的低频能量，
- * 平滑后发布到 [MusicRhythm]；再根据低频相对慢基线的升高做简单的起拍检测。
+ * 在音频线程上按约 20 毫秒一窗累计整体响度，并用两个一阶低通滤波器把信号拆成低频、中频与高频：
+ * 250 Hz 低通输出作为低频，2000 Hz 低通减去低频得到中频，原始信号减去 2000 Hz 低通得到高频。
+ * 各频段能量换算为 dB 并归一化后交给 [MusicRhythmTracker] 做平滑与起拍检测，再发布到 [MusicRhythm]。
  * 只做数值计算，除快照发布外不分配对象，接入现有 PCM 处理链随音频处理一起运行。
  */
 internal class AudioRhythmAnalyzer {
 
     private var sampleRate = 0
-    private var lowPassAlpha = 0f
+    private var bassAlpha = 0f
+    private var midAlpha = 0f
     private var windowFrames = 1024
-    private var lowPassState = 0f
+    private var bassLowState = 0f
+    private var highCutState = 0f
     private var windowCount = 0
     private var levelSumSquares = 0.0
     private var bassSumSquares = 0.0
-    private var smoothLevel = 0f
-    private var smoothBass = 0f
-    private var slowBass = 0f
-    private var pulse = 0f
+    private var midSumSquares = 0.0
+    private var highSumSquares = 0.0
+    private val tracker = MusicRhythmTracker()
 
     fun configure(sampleRate: Int, channelCount: Int) {
         if (sampleRate <= 0 || channelCount <= 0) return
         this.sampleRate = sampleRate
-        lowPassAlpha = (1.0 - exp(-2.0 * PI * LowPassCutoffHz / sampleRate)).toFloat().coerceIn(0f, 1f)
+        bassAlpha = onePoleAlpha(BassCutoffHz, sampleRate)
+        midAlpha = onePoleAlpha(MidCutoffHz, sampleRate)
         windowFrames = (sampleRate / WindowsPerSecond).coerceAtLeast(256)
         reset()
     }
 
     fun reset() {
-        lowPassState = 0f
+        bassLowState = 0f
+        highCutState = 0f
         windowCount = 0
         levelSumSquares = 0.0
         bassSumSquares = 0.0
-        smoothLevel = 0f
-        smoothBass = 0f
-        slowBass = 0f
-        pulse = 0f
+        midSumSquares = 0.0
+        highSumSquares = 0.0
+        tracker.reset()
     }
 
     /** 读取 PCM16 输入；按绝对下标取值，不改变 buffer 的 position。 */
@@ -78,64 +83,64 @@ internal class AudioRhythmAnalyzer {
     }
 
     private fun feedMono(mono: Float) {
-        lowPassState += (mono - lowPassState) * lowPassAlpha
+        bassLowState += (mono - bassLowState) * bassAlpha
+        highCutState += (mono - highCutState) * midAlpha
+        val midSignal = highCutState - bassLowState
+        val highSignal = mono - highCutState
         levelSumSquares += mono * mono
-        bassSumSquares += lowPassState * lowPassState
+        bassSumSquares += bassLowState * bassLowState
+        midSumSquares += midSignal * midSignal
+        highSumSquares += highSignal * highSignal
         windowCount++
         if (windowCount >= windowFrames) flushWindow()
     }
 
     private fun flushWindow() {
         val dt = windowCount.toFloat() / sampleRate
-        val levelRms = sqrt(levelSumSquares / windowCount).toFloat()
-        val bassRms = sqrt(bassSumSquares / windowCount).toFloat()
-        val levelTarget = normalize(levelRms, LevelFloorDb, LevelCeilDb)
-        val bassTarget = normalize(bassRms, BassFloorDb, BassCeilDb)
-
-        smoothLevel = approach(smoothLevel, levelTarget, dt, LevelAttackSeconds, LevelReleaseSeconds)
-        smoothBass = approach(smoothBass, bassTarget, dt, BassAttackSeconds, BassReleaseSeconds)
-
-        // 低频相对慢基线明显升高时视为一次起拍，输出一个短促的脉冲。
-        val onset = bassTarget - slowBass
-        slowBass = approach(slowBass, bassTarget, dt, SlowBaselineSeconds, SlowBaselineSeconds)
-        pulse *= exp(-dt / PulseDecaySeconds).toFloat()
-        if (onset > PulseOnsetThreshold) {
-            val strength = ((onset - PulseOnsetThreshold) * 4f + 0.35f).coerceIn(0f, 1f)
-            if (strength > pulse) pulse = strength
-        }
-
-        MusicRhythm.publish(level = smoothLevel, bass = smoothBass, pulse = pulse)
+        tracker.update(
+            dtSeconds = dt,
+            level = MusicRhythmRange.normalize(
+                rmsDb(levelSumSquares, windowCount),
+                MusicRhythmRange.LevelFloorDb,
+                MusicRhythmRange.LevelCeilDb,
+            ),
+            bass = MusicRhythmRange.normalize(
+                rmsDb(bassSumSquares, windowCount),
+                MusicRhythmRange.BassFloorDb,
+                MusicRhythmRange.BassCeilDb,
+            ),
+            mid = MusicRhythmRange.normalize(
+                rmsDb(midSumSquares, windowCount),
+                MusicRhythmRange.MidFloorDb,
+                MusicRhythmRange.MidCeilDb,
+            ),
+            high = MusicRhythmRange.normalize(
+                rmsDb(highSumSquares, windowCount),
+                MusicRhythmRange.HighFloorDb,
+                MusicRhythmRange.HighCeilDb,
+            ),
+        )
         windowCount = 0
         levelSumSquares = 0.0
         bassSumSquares = 0.0
+        midSumSquares = 0.0
+        highSumSquares = 0.0
     }
 
-    private fun normalize(rms: Float, floorDb: Float, ceilDb: Float): Float {
-        if (rms <= 1e-5f) return 0f
-        val db = 20f * log10(rms)
-        return ((db - floorDb) / (ceilDb - floorDb)).coerceIn(0f, 1f)
+    /** 均方根换算为 dB；接近静音时返回足够低的值，归一化后为 0。 */
+    private fun rmsDb(sumSquares: Double, count: Int): Float {
+        if (count <= 0) return -120f
+        val rms = sqrt(sumSquares / count).toFloat()
+        if (rms <= 1e-5f) return -120f
+        return 20f * log10(rms)
     }
 
-    private fun approach(current: Float, target: Float, dt: Float, attack: Float, release: Float): Float {
-        val timeConstant = if (target > current) attack else release
-        if (dt <= 0f || timeConstant <= 0f) return current
-        val factor = (1.0 - exp(-dt / timeConstant)).toFloat().coerceIn(0f, 1f)
-        return current + (target - current) * factor
-    }
+    private fun onePoleAlpha(cutoffHz: Float, sampleRate: Int): Float =
+        (1.0 - exp(-2.0 * PI * cutoffHz / sampleRate)).toFloat().coerceIn(0f, 1f)
 
     private companion object {
-        const val LowPassCutoffHz = 140f
+        const val BassCutoffHz = 250f
+        const val MidCutoffHz = 2000f
         const val WindowsPerSecond = 50
-        const val LevelFloorDb = -45f
-        const val LevelCeilDb = -6f
-        const val BassFloorDb = -45f
-        const val BassCeilDb = -2f
-        const val LevelAttackSeconds = 0.05f
-        const val LevelReleaseSeconds = 0.28f
-        const val BassAttackSeconds = 0.04f
-        const val BassReleaseSeconds = 0.22f
-        const val SlowBaselineSeconds = 0.9f
-        const val PulseOnsetThreshold = 0.08f
-        const val PulseDecaySeconds = 0.18f
     }
 }

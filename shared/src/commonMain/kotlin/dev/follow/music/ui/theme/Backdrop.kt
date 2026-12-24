@@ -27,10 +27,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.follow.music.core.ImageThumbLarge
@@ -62,7 +62,7 @@ fun FollowBackdrop(
     paused: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val surface = MaterialTheme.colorScheme.surface
     val fluid = style == BackdropStyle.Fluid
     val dark = currentIsDarkTheme

@@ -3,6 +3,8 @@ package dev.follow.music.ui.state
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.formatBytes
 import dev.follow.music.data.LibraryState
+import dev.follow.music.data.LogSettings
+import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.player.Playback
 import dev.follow.music.platform.StorageAdmin
 import dev.follow.music.platform.clearLocalCovers
@@ -50,6 +52,14 @@ fun FollowAppState.clearLogs() {
 }
 
 fun FollowAppState.readLog(): String = AppLog.read()
+
+/** 切换运行日志开关：立即更新内存开关并保存，关闭时保留已有日志。 */
+fun FollowAppState.setLogEnabled(enabled: Boolean) {
+    if (logEnabled == enabled) return
+    logEnabled = enabled
+    AppLog.setEnabled(enabled)
+    LogSettingsStore.save(LogSettings(enabled = enabled))
+}
 
 fun FollowAppState.clearPlaybackProgress() {
     library = library.copy(

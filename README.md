@@ -4,14 +4,14 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3DA639?style=flat-square" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square" alt="Platform: Android 8.0+" />
+  <img src="https://img.shields.io/badge/platform-Android%209.0%2B-3DDC84?style=flat-square" alt="Platform: Android 9.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
   <img src="https://img.shields.io/badge/Compose%20Multiplatform-1.13.0-4285F4?style=flat-square" alt="Compose Multiplatform 1.13.0" />
 </p>
 
 ## 概述
 
-Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建。  
+Follow 是一款本地音乐播放器，基于 Kotlin Multiplatform 与 Compose Multiplatform 构建，同时提供 Android 与 Windows 桌面端。  
 界面采用 Material 3 Expressive 设计。
 
 应用不提供或分发任何音视频内容，音频源由使用者自行准备。
@@ -20,12 +20,13 @@ Follow 是一款本地的 Android 音乐播放器，基于 Kotlin Multiplatform 
 
 - Kotlin Multiplatform + Compose Multiplatform
 - Gradle 9.9.4 / AGP 9.4.0 / Kotlin 2.4.21 / Compose Multiplatform 1.13.0
-- compileSdk 37.2 / minSdk 26 / targetSdk 37 / JDK 17+
+- compileSdk 37.2 / minSdk 28 / targetSdk 37 / JDK 17+
 
 ## 构建
 
 ```sh
 ./gradlew :androidApp:assembleDebug      # 产物： androidApp/build/outputs/apk/debug/
+./gradlew :desktopApp:run                # 运行 Windows 桌面端
 ./gradlew :shared:testAndroidHostTest    # 单元测试
 ```
 

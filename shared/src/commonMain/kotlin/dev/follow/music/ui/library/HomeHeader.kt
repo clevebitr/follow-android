@@ -4,14 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -49,8 +48,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.follow.music.ui.components.StatCard
 import dev.follow.music.core.ArtistStat
-import dev.follow.music.core.DailyListening
 import dev.follow.music.core.ImageThumbMedium
 import dev.follow.music.core.ListeningStats
 import dev.follow.music.core.Playlist
@@ -70,6 +69,7 @@ import dev.follow.music.ui.components.ExpandSource
 import dev.follow.music.ui.components.LocalExpandOrigins
 import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.components.roundedHoverClickable
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.navigateTo
@@ -98,12 +98,6 @@ private val HeroPlaySize = 56.dp
 
 /** 小组件方块的高度：两颗并排时等高。 */
 private val WidgetTileHeight = 112.dp
-
-/** 近七日迷你柱状图中柱子的尺寸。 */
-private val BarWidth = 3.dp
-private val BarGap = 2.dp
-private val BarMaxHeight = 14.dp
-private val BarMinHeight = 3.dp
 
 /** 最近添加横排中每格的宽度与封面边长。 */
 private val RecentTileSize = 96.dp
@@ -427,88 +421,30 @@ private fun HomeWidgetRow(
     }
 }
 
-/** 今日收听：今日时长、近七日迷你柱状图与连续天数，点击进入统计页。 */
+/** 今日收听：显示今日时长，点击进入统计页。 */
 @Composable
 private fun TodayListeningTile(
     state: FollowAppState,
     stats: ListeningStats,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    StatCard(
+        label = "今日收听",
+        value = formatListenDuration(stats.todayPlayedMs),
+        modifier = modifier.height(WidgetTileHeight),
+        icon = Icons.Rounded.Timer,
+        iconInlineWithLabel = true,
+        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconSize = 16.dp,
         onClick = { state.navigateTo(Screen.Stats) },
         shape = RoundedCornerShape(FollowRadius.extraLarge),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.height(WidgetTileHeight),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "今日收听",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                text = formatListenDuration(stats.todayPlayedMs),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WeeklyBars(daily = stats.daily)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (stats.streakDays > 0) "连续 ${stats.streakDays} 天" else "近七日",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** 近七日迷你柱状图：高度按窗口内峰值归一化，今日使用实色。 */
-@Composable
-private fun WeeklyBars(daily: List<DailyListening>) {
-    val peak = remember(daily) { daily.maxOfOrNull { it.listenedMs } ?: 0L }
-    Row(
-        modifier = Modifier.height(BarMaxHeight),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(BarGap),
-    ) {
-        daily.forEachIndexed { index, day ->
-            val ratio = if (peak > 0L) (day.listenedMs.toFloat() / peak).coerceIn(0f, 1f) else 0f
-            Box(
-                modifier = Modifier
-                    .width(BarWidth)
-                    .height(BarMinHeight + (BarMaxHeight - BarMinHeight) * ratio)
-                    .clip(CapsuleShape)
-                    .background(
-                        if (index == daily.lastIndex) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                        },
-                    ),
-            )
-        }
-    }
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        labelStyle = MaterialTheme.typography.labelMedium,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        valueStyle = MaterialTheme.typography.titleLarge,
+        valueColor = MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 /** 随机播放：从曲库随机抽取一首开始播放。 */
@@ -517,48 +453,23 @@ private fun ShuffleTile(
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    StatCard(
+        label = "随机播放",
+        value = "来一首",
+        modifier = modifier.height(WidgetTileHeight),
+        icon = Icons.Rounded.Shuffle,
+        iconInlineWithLabel = true,
+        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconSize = 16.dp,
         onClick = onShuffle,
         shape = RoundedCornerShape(FollowRadius.extraLarge),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.height(WidgetTileHeight),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "随机播放",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                text = "来一首",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-            Text(
-                text = "从曲库随机播放",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        labelStyle = MaterialTheme.typography.labelMedium,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        valueStyle = MaterialTheme.typography.titleLarge,
+        valueColor = MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 /** 歌单的一格：封面在上，名称与歌曲数在下面。 */
@@ -588,7 +499,10 @@ private fun PlaylistTile(
                 tileRect = coordinates.boundsInRoot()
                 reportBounds()
             }
-            .clickable {
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.large),
+                overlay = true,
+            ) {
                 origins?.request(playlist.id)
                 onClick()
             },
@@ -660,7 +574,11 @@ private fun RecentTrackTile(
     Column(
         modifier = Modifier
             .width(RecentTileSize)
-            .clickable(onClick = onPlay),
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.large),
+                overlay = true,
+                onClick = onPlay,
+            ),
     ) {
         CoverArt(
             url = track.coverUrl,
@@ -695,7 +613,11 @@ private fun ArtistAvatarTile(
     Column(
         modifier = Modifier
             .width(ArtistCellWidth)
-            .clickable(onClick = onClick)
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.extraLarge),
+                overlay = true,
+                onClick = onClick,
+            )
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

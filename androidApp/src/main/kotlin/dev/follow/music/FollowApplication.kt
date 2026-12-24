@@ -2,7 +2,9 @@ package dev.follow.music
 
 import android.app.Application
 import dev.follow.music.core.AppLog
+import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.platform.AppContextHolder
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.platform.configureImageLoader
 import dev.follow.music.ui.state.AppState
 
@@ -21,9 +23,11 @@ class FollowApplication : Application() {
         // 版本日志的写入放到后台线程，避免启动阶段占用主线程。
         Thread(
             {
-                // 每次启动记录一行版本信息，便于根据日志确认对应的应用版本。
+                // 每次启动记录一行版本信息，便于根据日志确认对应的应用版本；
+                // 预读尚未完成时先按设置应用日志开关，避免开启日志后漏记这一行。
                 runCatching {
-                    val info = packageManager.getPackageInfo(packageName, 0)
+                    val info = appBuildInfo()
+                    AppLog.setEnabled(LogSettingsStore.load(info.isDebug).enabled)
                     AppLog.info("app", "启动 ${info.versionName}（${info.versionCode}）")
                 }
             },

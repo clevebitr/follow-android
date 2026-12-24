@@ -6,8 +6,8 @@
 技术栈为 Kotlin Multiplatform + Compose Multiplatform，界面遵循 Material 3 Expressive，
 歌词页以 Apple Music 效果为验收标准。
 
-当前只启用 Android 目标，但业务代码全部位于 `commonMain`，平台能力通过 expect/actual 隔离，
-后续增加 iOS 或桌面端不需要重写业务层。
+当前启用 Android 与桌面（JVM）两个目标，业务代码全部位于 `commonMain`，平台能力通过 expect/actual 隔离；
+桌面端的结构与实现见 `windows-desktop-shell.md`。
 
 分层与依赖方向（自外向内）：
 
@@ -304,16 +304,22 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 
 - `StorageAdmin` 负责统计与清理：歌词缓存、封面缓存、日志、曲库文件，并给出绝对路径。
 - `AppLog` 记录导入、解析、取词、播放的关键节点与失败，超过 256KB 自动截断。
+  日志默认关闭，设置页的「记录运行日志」开启后才写入；关闭时含崩溃堆栈在内的写入全部跳过，
+  已有日志仍可查看与清空。
 - 设置页的「查看日志」打开底部面板：行号虚拟列表、自动换行开关、警告/错误按级别着色、
   默认收起的级别/标签筛选、搜索高亮与上下跳转、实时跟随末尾、长按多选后复制/分享/导出选中、
   单行/全部/筛选复制、导出下载与确认清空；实现约束见 `.agents/memories/codes/ui-LogViewer.md`。
-- 设置页可查看日志、清空日志、清空续播位置、清空曲库与歌单。
+- 设置页可切换运行日志开关、查看日志、清空日志、清空续播位置、清空曲库与歌单。
 
 ### 构建与发布
 
 - CI 发布只由标签触发，并用标签里的版本号覆盖 Gradle 默认值：
   `-PfollowVersionName` / `-PfollowVersionCode`，versionCode 按
   `major*10000 + minor*100 + patch` 换算。
+- 本地构建从最近的 git 标签取基础版本，debug 加 `-<短哈希>-d.<构建时间>`，
+  release 加 `-<短哈希>-r.<构建时间>`，没有标签时回退到固定版本；versionCode 按同一公式计算。
+- 应用代码通过 `appBuildInfo()` 从包管理器读取最终版本号与调试标记；
+  设置页「关于」条目显示版本号，debug 构建在说明上方显示调试版本警告。
 - `vX.Y.Z` 与 `vX.Y.Z-r` 走正式版流程，只出 release 签名包；`vX.Y.Z-d` 走调试版流程，
   只出 debug 包并发布为 prerelease；已存在 Release 的标签跳过构建。
 - 单元测试拆在独立流程，只在 PR、main 与手动触发时运行；完整流程与缓存策略见
@@ -391,8 +397,8 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
 ### 曲库与统计
 
 - 解析面板在曲库非空时收成一行，点开才出现输入框；空库时始终展开。
-- 统计页新增十二周收听热力图：按周一对齐、每列七天，按当日分钟数分五档着色，
-  八十四格用一次绘制完成。
+- 统计页新增收听热力图：数据覆盖最近五十二周，按周一对齐、每列七天，界面按卡片可用宽高
+  取最近若干周整格排满，按当日分钟数分五档着色。
 
 ### 设置页与分组列表
 
@@ -485,3 +491,22 @@ androidApp/src/debug/kotlin/dev/follow/music/ui/preview/
   网页端搜索接口 `/api/search/get/web` 风控后长期返回 405，不要再使用。
 - 音频数据两级缓存：直链解析结果存 SQLite（20 分钟）；音频本体在后台下载到
   `audio-cache/`，512MB 上限、按最久未使用淘汰，已缓存曲目可离线播放。
+
+## 附录：2026-12 增补（局域网推送与 DLNA）
+
+### 局域网设备互推与单曲投送
+
+- Follow 设备通过 mDNS 发现、Ktor 内嵌 HTTP 传输 JSON 载荷；载荷只含标题、艺人、专辑与来源链接，
+  不含音频直链。接收端前台时监听，用户确认后单曲入曲库、歌单建歌单，缺少链接的条目保存为待补源占位。
+- DLNA 渲染器通过 SSDP 发现，经 AVTransport 的 `SetAVTransportURI` 与 `Play` 投送单曲；
+  媒体地址指向本机媒体代理，本地音频与缓存文件直接回应 Range，在线曲目带 Referer/Cookie 转发上游 Range。
+- 发现与服务代码分在 `core/`、`lan/`、`jvmCommonMain` 与平台 `LanMediaFiles`，界面入口、设置开关与
+  接收确认面板在共享 `ui` 层，Android 与桌面端共用同一实现。完整结构与边界见 [lan-push.md](lan-push.md)。
+
+## 附录：2026-12 增补（TV 版）
+
+- 新增独立应用模块 `tvApp`（`dev.follow.tv`，minSdk 14），使用平台经典 View 与 Kotlin 实现「完整曲库核心版」，
+  不依赖 AndroidX、Compose、Ktor、JmDNS 与协程库。
+- 推送接收复用手机/桌面的 JSON 协议（端口 47831 起、`/follow/info` 与 `/follow/push`、`_follow._tcp.local.`），
+  由手写 mDNS 响应器与 `ServerSocket` HTTP 服务承载；数据独立存放在 `filesDir/follow-tv`。
+- 功能范围、API 14 约束与未验证项见 [tv-version.md](tv-version.md)。

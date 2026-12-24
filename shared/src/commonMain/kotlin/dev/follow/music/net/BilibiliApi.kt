@@ -1,6 +1,7 @@
 package dev.follow.music.net
 
 import dev.follow.music.core.BilibiliLinks
+import dev.follow.music.core.BilibiliSession
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.ArtistNames
 import dev.follow.music.core.Track
@@ -70,7 +71,12 @@ object BilibiliApi {
     private data class Dash(
         val duration: Long = 0,
         val audio: List<DashAudio> = emptyList(),
+        /** Hi-Res 无损音轨；登录后且视频提供该档位时才返回。 */
+        val flac: FlacAudio? = null,
     )
+
+    @Serializable
+    private data class FlacAudio(val audio: DashAudio? = null)
 
     @Serializable
     private data class DashAudio(
@@ -173,7 +179,7 @@ object BilibiliApi {
             is BilibiliLinks.VideoId.ByBvid -> "bvid=${videoId.bvid}"
             is BilibiliLinks.VideoId.ByAid -> "avid=${videoId.aid}"
         }
-        val url = "$API/x/player/playurl?$id&cid=$cid&fnval=16&fourk=1"
+        val url = "$API/x/player/playurl?$id&cid=$cid&fnval=4048&fourk=1"
         val envelope: Envelope<PlayUrl> = biliGet(url)
         if (envelope.code != 0) {
             throw ResolveException(envelope.describe())
@@ -181,12 +187,24 @@ object BilibiliApi {
         return envelope.data ?: throw ResolveException("返回里没有播放信息")
     }
 
+    /**
+     * 选择音轨：优先 AAC 与 FLAC，再取带宽最高的一条。
+     *
+     * 杜比（ec-3）在桌面端 JavaFX 无法解码，有其它编码可用时不选它；
+     * 登录后接口会多出 192K 与 Hi-Res 档位，同样按此规则挑选。
+     */
     private fun pickAudio(play: PlayUrl): String? {
-        val dashBest = play.dash?.audio
-            ?.filter { it.url.isNotBlank() }
-            ?.maxByOrNull { it.bandwidth }
-
-        return dashBest?.url ?: play.durl.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+        val dash = play.dash
+        val candidates = (dash?.audio.orEmpty() + listOfNotNull(dash?.flac?.audio))
+            .filter { it.url.isNotBlank() }
+        if (candidates.isNotEmpty()) {
+            val preferred = candidates.filter { audio ->
+                val codec = audio.codecs.lowercase()
+                codec.startsWith("mp4a") || codec.startsWith("flac") || audio.mimeType.contains("flac", true)
+            }
+            return (preferred.ifEmpty { candidates }).maxByOrNull { it.bandwidth }?.url
+        }
+        return play.durl.firstOrNull()?.url?.takeIf { it.isNotBlank() }
     }
 
     private suspend fun fetchSubtitleUrl(
@@ -208,8 +226,10 @@ object BilibiliApi {
     }
 
     private suspend inline fun <reified T> biliGet(url: String): Envelope<T> {
+        val cookie = BilibiliSession.cookie
         val response: HttpResponse = FollowHttp.get(url) {
             header("Referer", BILIBILI_REFERER)
+            if (cookie.isNotBlank()) header("Cookie", cookie)
         }
         if (response.status.value !in 200..299) {
             throw ResolveException("哔哩哔哩接口返回 HTTP ${response.status.value}")

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Follow TV</string>
+    <string name="tv_badge">TV</string>
+    <string name="tv_time_format">%1$s / %2$s</string>
+</resources>

@@ -1,6 +1,6 @@
 name: debug
 
-# 调试版只由带 -d 后缀的标签触发，只产出 debug 包并发布为 prerelease。
+# 调试版只由带 -d 后缀的标签触发，产出 Android、TV、Windows 与 Linux 调试包并发布为 prerelease。
 # 已存在 Release 的标签不重复构建。
 on:
   push:
@@ -50,8 +50,8 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
-    name: 构建调试版
+  build-android:
+    name: 构建 Android 与 TV 调试版
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
           ./gradlew \
             -PfollowVersionName="$VERSION" \
             -PfollowVersionCode="$CODE" \
-            :androidApp:assembleDebug --console=plain
+            :androidApp:assembleDebug :tvApp:assembleDebug --console=plain
 
       - name: 重命名产物
         env:
@@ -94,13 +94,156 @@ jobs:
           SHORT=$(git rev-parse --short=7 HEAD)
           mkdir -p dist
           cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "dist/follow-$VERSION-$SHORT-d.apk"
+          cp tvApp/build/outputs/apk/debug/tvApp-armeabi-v7a-debug.apk "dist/follow-tv-$VERSION-$SHORT-armeabi-v7a-d.apk"
+          cp tvApp/build/outputs/apk/debug/tvApp-arm64-v8a-debug.apk "dist/follow-tv-$VERSION-$SHORT-arm64-v8a-d.apk"
           ls -l dist
 
       - uses: actions/upload-artifact@v5
         with:
-          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-debug
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-apk
           path: dist/*.apk
           retention-days: 14
+
+  build-desktop-windows:
+    name: 构建 Windows 桌面端调试版（MSI）
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      # :shared 同时声明了 Android 目标，配置阶段需要 Android SDK 许可已接受。
+      - name: 接受 Android SDK 许可
+        shell: pwsh
+        run: |
+          $sdkmanager = Join-Path $env:ANDROID_HOME "cmdline-tools\latest\bin\sdkmanager.bat"
+          if (Test-Path $sdkmanager) {
+            try { ("y`n" * 30) | & $sdkmanager --licenses | Out-Null } catch { }
+          }
+
+      # 不传 -PfollowRelease=true，调试包需要保留调试工具。
+      - name: 打包 MSI
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          .\gradlew.bat "-PfollowVersionName=$env:VERSION" "-PfollowVersionCode=$env:CODE" `
+            :desktopApp:packageMsi --console=plain
+
+      - name: 输出打包日志
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path desktopApp/build/compose/logs/packageMsi) {
+            Get-ChildItem desktopApp/build/compose/logs/packageMsi | ForEach-Object {
+              Write-Host "=== $($_.Name)"
+              Get-Content $_.FullName -Tail 100
+            }
+          }
+          if (Test-Path desktopApp/build/compose/tmp/packageMsi.args.txt) {
+            Write-Host "=== args"
+            Get-Content desktopApp/build/compose/tmp/packageMsi.args.txt
+          }
+
+      - name: 重命名产物
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          $short = git rev-parse --short=7 HEAD
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item desktopApp/build/compose/binaries/main/msi/*.msi "dist/follow-$env:VERSION-$short-d.msi"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-msi
+          path: dist/*.msi
+          retention-days: 14
+
+  build-desktop-linux:
+    name: 构建 Linux 桌面端调试版（DEB）
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 配置 Gradle 与缓存
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+          cache-cleanup: never
+
+      - name: 接受 Android SDK 许可
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: 安装打包依赖
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+
+      # 不传 -PfollowRelease=true，调试包需要保留调试工具。
+      - name: 打包 DEB
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CODE: ${{ needs.preflight.outputs.code }}
+        run: |
+          ./gradlew \
+            -PfollowVersionName="$VERSION" \
+            -PfollowVersionCode="$CODE" \
+            :desktopApp:packageDeb --console=plain
+
+      - name: 重命名产物
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          SHORT=$(git rev-parse --short=7 HEAD)
+          mkdir -p dist
+          cp desktopApp/build/compose/binaries/main/deb/*.deb "dist/follow-$VERSION-$SHORT-d.deb"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-deb
+          path: dist/*.deb
+          retention-days: 14
+
+  publish:
+    name: 发布 prerelease
+    needs: [preflight, build-android, build-desktop-windows, build-desktop-linux]
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # 汇总 APK、MSI、DEB 三类产物到同一目录。
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          pattern: follow-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.short }}-*
+          merge-multiple: true
 
       - name: 生成版本说明
         env:
@@ -119,16 +262,17 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
+          ls -l dist
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" \
               --title "Follow $VERSION (Debug)" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --prerelease
-            gh release upload "$TAG" dist/*.apk --clobber
+            gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" \
               --title "Follow $VERSION (Debug)" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --prerelease \
-              dist/*.apk
+              dist/*
           fi

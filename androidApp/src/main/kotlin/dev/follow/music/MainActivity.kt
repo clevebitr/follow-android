@@ -14,9 +14,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import dev.follow.music.platform.BackupArchiveLauncher
 import dev.follow.music.platform.LocalAudioPicker
+import dev.follow.music.platform.PerformanceWindowMonitor
 import dev.follow.music.platform.SharedPlaylistPicker
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.playback.FollowPlaybackService
+import dev.follow.music.ui.state.AppState
+import dev.follow.music.ui.state.setAppForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +40,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 
     private val intentScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val debugToolsEnabled by lazy { appBuildInfo().debugToolsEnabled }
 
     private var sharedText by mutableStateOf<String?>(null)
     private var sharedPlaylistText by mutableStateOf<String?>(null)
@@ -55,11 +61,24 @@ class MainActivity : ComponentActivity() {
             LocalAudioPicker.deliver(uris)
         }
 
+    // 本地备份保存与恢复选择：保存用创建文档，恢复用打开文档，均只把 URI 交给共享层。
+    private val backupSaveLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            BackupArchiveLauncher.deliverSave(uri)
+        }
+
+    private val backupOpenLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            BackupArchiveLauncher.deliverOpen(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SharedPlaylistPicker.attach(playlistFileLauncher)
         LocalAudioPicker.attach(localAudioLauncher)
+        BackupArchiveLauncher.attach(backupSaveLauncher, backupOpenLauncher)
+        if (debugToolsEnabled) PerformanceWindowMonitor.attach(window)
 
         // 仅在新建时处理 Intent，避免重建（进程恢复、主题切换）时重复解析同一条分享。
         if (savedInstanceState == null) {
@@ -81,6 +100,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppState.get().setAppForeground(true)
+    }
+
+    override fun onStop() {
+        AppState.get().setAppForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -90,6 +119,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (debugToolsEnabled) PerformanceWindowMonitor.detach(window)
         intentScope.cancel()
         super.onDestroy()
     }

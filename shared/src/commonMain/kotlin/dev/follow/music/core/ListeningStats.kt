@@ -51,7 +51,7 @@ data class ListeningStats(
     val recent: List<RecentPlay> = emptyList(),
     /** 截至今天连续有收听记录的天数。 */
     val streakDays: Int = 0,
-    /** 最近十二周的热力图，每列七天，周一在首位，未来日期补零。 */
+    /** 最近五十二周的热力图，每列七天，周一在首位，未来日期补零。 */
     val heatmap: List<List<DailyListening>> = emptyList(),
     /** 热力图窗口内的单日峰值，用于决定色阶。 */
     val heatmapPeakMs: Long = 0L,
@@ -68,9 +68,9 @@ data class ListeningStats(
 }
 
 private const val RECENT_LIMIT = 12
-private const val TOP_LIMIT = 5
+private const val TOP_LIMIT = 10
 private const val DAILY_WINDOW = 7
-private const val HEATMAP_WEEKS = 12
+private const val HEATMAP_WEEKS = 52
 
 /** 聚合曲库与播放记录。nowMs 决定「今日」与最近七天的窗口。 */
 fun listeningStats(

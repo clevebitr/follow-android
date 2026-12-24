@@ -1,6 +1,7 @@
 package dev.follow.music.ui.components
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -11,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -49,7 +51,12 @@ fun TextPromptDialog(
                 singleLine = true,
                 label = label?.let { { Text(it) } },
                 placeholder = placeholder?.let { { Text(it) } },
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    imeAction = ImeAction.Done,
+                ),
+                // 桌面端输入完成后按 Enter 直接提交。
+                keyboardActions = KeyboardActions(onDone = { onConfirm(draft.trim()) }),
                 visualTransformation = if (obscure) PasswordVisualTransformation() else VisualTransformation.None,
             )
         },

@@ -32,4 +32,7 @@ expect object FollowDb {
 
     /** 事务内多条写入一次提交；块内抛出异常时整体回滚。 */
     fun <T> transaction(block: () -> T): T
+
+    /** 关闭数据库连接；进程退出前调用，确保未合并的日志已写回。 */
+    fun close()
 }

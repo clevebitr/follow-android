@@ -32,7 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -66,6 +68,7 @@ import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.follow.music.ui.state.loadArtistProfile
 import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.openAlbum
@@ -239,6 +242,9 @@ private fun CoverStatsCards(
 ) {
     // 曲目信息从曲库按 trackId 读取，调用方只需传入曲目编号。
     val track = state.trackById(trackId)
+    val quality by remember(state) {
+        state.playback.map { it.audioQuality }.distinctUntilChanged()
+    }.collectAsState(state.playback.value.audioQuality)
     val cardColors = playerForeground(0.10f)
     val cardBorder = BorderStroke(1.dp, playerForeground(0.14f))
     val trackArtists = track?.artists.orEmpty().map { ArtistRef(name = it) }
@@ -286,6 +292,19 @@ private fun CoverStatsCards(
                 value = formatOffsetLabel(track?.lyricOffsetMs ?: 0L),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InfoPair(
+                    label = "采样率",
+                    value = quality.sampleRateLabel.ifBlank { "—" },
+                    modifier = Modifier.weight(1f),
+                )
+                InfoPair(
+                    label = "音质",
+                    value = quality.summary.ifBlank { "—" },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 InfoPair(

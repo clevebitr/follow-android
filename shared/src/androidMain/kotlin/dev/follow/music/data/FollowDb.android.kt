@@ -23,7 +23,7 @@ actual object FollowDb {
 
     actual fun open(name: String, version: Int, schema: List<String>, migrate: (Int, Int) -> List<String>) {
         if (database != null && currentVersion == version) return
-        close()
+        closeInternal()
         currentVersion = version
         migrateBlock = migrate
         val openHelper = Helper(AppContextHolder.context, File(StoragePaths.root(), name).absolutePath, version, schema)
@@ -72,7 +72,9 @@ actual object FollowDb {
         return rows
     }
 
-    private fun close() {
+    actual fun close() = closeInternal()
+
+    private fun closeInternal() {
         runCatching { helper?.close() }
         helper = null
         database = null

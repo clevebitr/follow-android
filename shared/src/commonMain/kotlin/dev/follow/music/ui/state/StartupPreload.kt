@@ -1,18 +1,27 @@
 package dev.follow.music.ui.state
 
+import dev.follow.music.core.AppLog
 import dev.follow.music.core.AudioProcessingSettings
+import dev.follow.music.core.BilibiliAccount
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.QueueMode
+import dev.follow.music.core.StatsLayout
 import dev.follow.music.data.AppearanceStore
 import dev.follow.music.data.AudioSettingsStore
+import dev.follow.music.data.BilibiliAccountStore
 import dev.follow.music.data.FloatingLyricsStore
+import dev.follow.music.data.LanPushSettings
+import dev.follow.music.data.LanPushStore
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.QueueStore
 import dev.follow.music.data.RemoteCatalogStore
+import dev.follow.music.data.StatsLayoutStore
 import dev.follow.music.data.WebDavConfig
 import dev.follow.music.data.WebDavStore
+import dev.follow.music.platform.appBuildInfo
 import dev.follow.music.ui.theme.AppearanceSettings
 import dev.follow.music.ui.theme.ArtworkPaletteCache
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +40,10 @@ internal data class StartupSnapshot(
     val audioSettings: AudioProcessingSettings,
     val onboardingCompleted: Boolean,
     val floatingLyrics: FloatingLyricsSettings,
+    val logEnabled: Boolean,
+    val statsLayout: StatsLayout,
+    val bilibiliAccount: BilibiliAccount,
+    val lanPush: LanPushSettings,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -69,6 +82,9 @@ internal object StartupPreload {
     }
 
     private fun load(): StartupSnapshot {
+        // 调试包首次安装默认开启日志，方便直接看 logcat 与应用内日志；用户关闭后仍以保存值为准。
+        val logSettings = LogSettingsStore.load(appBuildInfo().isDebug)
+        AppLog.setEnabled(logSettings.enabled)
         // 先把上次封面配色读入内存，首帧取色可以直接命中缓存。
         ArtworkPaletteCache.preload()
         // 旧版远端目录缓存是 remote/ 下的 JSON 文件，启动时一次性导入数据库。
@@ -81,6 +97,10 @@ internal object StartupPreload {
             audioSettings = AudioSettingsStore.load(),
             onboardingCompleted = OnboardingStore.load().completed,
             floatingLyrics = FloatingLyricsStore.load(),
+            logEnabled = logSettings.enabled,
+            statsLayout = StatsLayoutStore.load(),
+            bilibiliAccount = BilibiliAccountStore.load(),
+            lanPush = LanPushStore.load(),
         )
     }
 }

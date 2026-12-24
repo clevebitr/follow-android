@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,14 +39,16 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.follow.music.platform.appBuildInfo
+import dev.follow.music.core.formatDateTime
 import dev.follow.music.platform.exportLogToDownloads
 import dev.follow.music.ui.components.FollowTopBar
 import dev.follow.music.ui.components.HelpContent
-import dev.follow.music.ui.components.HelpHint
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.ListSection
 import dev.follow.music.ui.components.ListSectionItem
+import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.state.FollowAppState
@@ -54,6 +58,11 @@ import dev.follow.music.ui.state.testWebDavConnection
 import dev.follow.music.ui.state.uploadWebDav
 import dev.follow.music.ui.state.restoreWebDav
 import dev.follow.music.ui.state.StorageState
+import dev.follow.music.ui.state.PendingBackupRestore
+import dev.follow.music.ui.state.createLocalBackup
+import dev.follow.music.ui.state.pickLocalBackupRestore
+import dev.follow.music.ui.state.confirmPendingBackupRestore
+import dev.follow.music.ui.state.cancelPendingBackupRestore
 import dev.follow.music.ui.state.reopenOnboarding
 import dev.follow.music.ui.state.previewAppearance
 import dev.follow.music.ui.state.commitAppearance
@@ -64,31 +73,48 @@ import dev.follow.music.ui.state.selectBackdrop
 import dev.follow.music.ui.state.clearMediaCaches
 import dev.follow.music.ui.state.clearImageCache
 import dev.follow.music.ui.state.clearLogs
+import dev.follow.music.ui.state.setLogEnabled
 import dev.follow.music.ui.state.readLog
 import dev.follow.music.ui.state.clearPlaybackProgress
 import dev.follow.music.ui.state.clearLibrary
 import dev.follow.music.ui.state.selectThemeMode
 
-/** 设置页的帮助内容，在顶栏问号面板中展示。 */
-private val SettingsHelp = HelpContent(
-    title = "关于这些设置",
+/** 播放与数据分组的帮助内容。 */
+private val PlaybackDataHelp = HelpContent(
+    title = "播放与数据说明",
     paragraphs = listOf(
-        "缓存、日志与播放数据都存放在应用私有目录，卸载应用会一并清除。",
-        "「清理歌词与封面」只删缓存文件，歌词与封面之后会重新取；「只清封面」保留歌词缓存。",
-        "「清空曲库与歌单」只删应用内的数据，不影响哔哩哔哩上的内容。",
-        "音量均衡实时按目标响度调整，整首播完后记住响度，下次直接按固定增益处理。",
-        "歌曲交叉淡化只在自然播完自动切歌时生效，手动切歌与拖动跳转立即生效。",
-        "控制面板律动背景的粒子颜色取自封面，亮度与扩散随播放音频的响度与低频变化；关闭后不再绘制也不再分析。",
-        "WebDAV 密码以明文存在应用私有目录，只有本应用可读；设备被 root 时可能被读取。",
-        "WebDAV 上传只写远端，会先并入远端独有的数据；恢复只写本机，与远端按统计取大、歌单取并集的方式合并。",
+        "清空续播位置：清除所有曲目「继续上次」的暂停点，曲目与歌单数据保留。",
+        "清空曲库与歌单：只删除应用内的曲目、歌单与收听记录，不影响哔哩哔哩上的内容；操作不可撤销。",
+        "缓存、日志与播放数据都存放在应用私有目录，应用卸载时会一并清除。",
+    ),
+)
+
+/** 文件与日志分组的帮助内容。 */
+private val FilesLogsHelp = HelpContent(
+    title = "文件与日志说明",
+    paragraphs = listOf(
+        "记录运行日志：默认关闭，开启后才写入导入、解析、播放与网络请求的关键节点；关闭时已有日志仍可查看、复制与清空。",
+        "应用数据目录与运行日志条目显示绝对地址，右侧按钮可复制路径。",
+        "查看日志：搜索、筛选、复制、分享或导出运行日志，支持多选。",
+        "导出日志到下载目录：导出为 follow-log.txt，文件管理器与电脑均可读取。",
+        "清空日志：只清除运行日志文件，不影响曲库、设置与缓存。",
+    ),
+)
+
+/** 关于分组的帮助内容。 */
+private val AboutHelp = HelpContent(
+    title = "关于说明",
+    paragraphs = listOf(
+        "新手引导：重新查看导入、播放、队列与设置的使用说明，不改变引导完成状态。",
+        "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，播放内容由使用者自行指定，版权归各自权利人所有。",
     ),
 )
 
 /**
- * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、文件与日志等分组。
+ * 设置页，包含外观、悬浮歌词、音频处理、播放与数据、存储、同步、备份、文件与日志等分组。
  *
  * 每组使用一张卡片，组内条目结构一致并用分隔线区分。
- * 说明文字集中在顶栏问号按钮打开的帮助面板中；路径显示绝对地址并可复制。
+ * 说明文字按分组收在标题旁的帮助面板中；条目下只保留数值、路径与当前状态。
  */
 @Composable
 fun SettingsScreen(
@@ -108,12 +134,12 @@ fun SettingsScreen(
     var exportFailed by remember { mutableStateOf(false) }
 
     val topBar = rememberFollowTopBarState()
+    val buildInfo = remember { appBuildInfo() }
 
     Column(modifier = modifier.fillMaxSize()) {
         FollowTopBar(
             title = "设置",
             state = topBar,
-            actions = { HelpHint(help = SettingsHelp) },
         )
 
         LazyColumn(
@@ -152,17 +178,23 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("播放与数据") {
+                BilibiliGroup(state = state)
+            }
+
+            item {
+                SettingsLanPushGroup(state = state)
+            }
+
+            item {
+                ListSection("播放与数据", help = PlaybackDataHelp) {
                     ListSectionItem(
                         title = "清空续播位置",
-                        detail = "清掉所有曲目「继续上次」的暂停点",
                         icon = Icons.Rounded.RestartAlt,
                         divider = true,
                         onClick = { state.clearPlaybackProgress() },
                     )
                     ListSectionItem(
                         title = "清空曲库与歌单",
-                        detail = "只删应用内的数据，不影响哔哩哔哩上的内容",
                         icon = Icons.Rounded.DeleteSweep,
                         destructive = true,
                         onClick = { confirmClearLibrary = true },
@@ -190,70 +222,113 @@ fun SettingsScreen(
             }
 
             item {
-                ListSection("文件与日志") {
-                    PathItem(
-                        title = "应用数据目录",
-                        path = storage.rootPath,
-                        icon = Icons.Rounded.Folder,
-                        divider = true,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.rootPath))
-                            copiedPath = storage.rootPath
-                        },
-                    )
-                    PathItem(
-                        title = "运行日志",
-                        path = storage.logPath,
-                        icon = Icons.Rounded.Description,
-                        divider = true,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(storage.logPath))
-                            copiedPath = storage.logPath
-                        },
-                    )
-                    ListSectionItem(
-                        title = "查看日志",
-                        detail = "搜索、筛选、复制、分享或导出运行日志",
-                        icon = Icons.Rounded.Description,
-                        divider = true,
-                        onClick = { logVisible = true },
-                    )
-                    ListSectionItem(
-                        title = "导出日志到下载目录",
-                        detail = "导出成 follow-log.txt，文件管理器和电脑都能读",
-                        icon = Icons.Rounded.SaveAlt,
-                        divider = true,
-                        onClick = {
-                            scope.launch {
-                                val path = withContext(Dispatchers.Default) {
-                                    exportLogToDownloads("follow-log.txt", state.readLog())
+                BackupGroup(
+                    backup = state.backup,
+                    onBackup = { state.createLocalBackup() },
+                    onRestore = { state.pickLocalBackupRestore() },
+                )
+            }
+
+            item {
+                ListSection(
+                    title = "文件与日志",
+                    help = FilesLogsHelp,
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    ListSectionSubgroup(title = "日志记录") {
+                        ListSectionItem(
+                            title = "记录运行日志",
+                            detail = if (state.logEnabled) "正在记录导入、解析、播放与网络请求的关键节点" else null,
+                            icon = Icons.Rounded.BugReport,
+                            divider = true,
+                            trailing = {
+                                Switch(
+                                    checked = state.logEnabled,
+                                    onCheckedChange = { state.setLogEnabled(it) },
+                                )
+                            },
+                            onClick = { state.setLogEnabled(!state.logEnabled) },
+                        )
+                        ListSectionItem(
+                            title = "查看日志",
+                            icon = Icons.Rounded.Description,
+                            divider = true,
+                            onClick = { logVisible = true },
+                        )
+                        ListSectionItem(
+                            title = "导出日志到下载目录",
+                            icon = Icons.Rounded.SaveAlt,
+                            divider = true,
+                            onClick = {
+                                scope.launch {
+                                    val path = withContext(Dispatchers.Default) {
+                                        exportLogToDownloads("follow-log.txt", state.readLog())
+                                    }
+                                    exportedPath = path
+                                    exportFailed = path == null
                                 }
-                                exportedPath = path
-                                exportFailed = path == null
-                            }
+                            },
+                        )
+                        ListSectionItem(
+                            title = "清空日志",
+                            icon = Icons.Rounded.Build,
+                            onClick = { state.clearLogs() },
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    ListSectionSubgroup(title = "存储位置") {
+                        PathItem(
+                            title = "应用数据目录",
+                            path = storage.rootPath,
+                            icon = Icons.Rounded.Folder,
+                            divider = true,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(storage.rootPath))
+                                copiedPath = storage.rootPath
+                            },
+                        )
+                        PathItem(
+                            title = "运行日志",
+                            path = storage.logPath,
+                            icon = Icons.Rounded.Description,
+                            divider = false,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(storage.logPath))
+                                copiedPath = storage.logPath
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (buildInfo.debugToolsEnabled) {
+                item {
+                    DebugGroup(
+                        state = state,
+                        buildInfo = buildInfo,
+                        onOpenLog = { logVisible = true },
+                        onCopyDiagnostics = { text ->
+                            clipboard.setText(AnnotatedString(text))
+                            state.showNotice("调试信息已复制")
                         },
-                    )
-                    ListSectionItem(
-                        title = "清空日志",
-                        icon = Icons.Rounded.Build,
-                        onClick = { state.clearLogs() },
                     )
                 }
             }
 
             item {
-                ListSection("关于") {
+                ListSection("关于", help = AboutHelp) {
                     ListSectionItem(
                         title = "新手引导",
-                        detail = "重新查看导入、播放、队列与设置的使用说明",
                         icon = Icons.Rounded.AutoStories,
                         divider = true,
                         onClick = { state.reopenOnboarding() },
                     )
                     ListSectionItem(
-                        title = "Follow 1.2.1",
-                        detail = "仅供学习与技术研究使用。应用不提供、不托管、不分发任何音视频内容，" +
-                            "播放内容由使用者自行指定，版权归各自权利人所有。",
+                        title = "Follow ${buildInfo.versionName}",
+                        titleMaxLines = 2,
+                        warning = if (buildInfo.isDebug) "调试版本，仅供测试，不要用于日常使用" else null,
                         icon = Icons.Rounded.Info,
                     )
                 }
@@ -261,6 +336,20 @@ fun SettingsScreen(
 
             item { Spacer(Modifier.height(8.dp)) }
         }
+    }
+
+    state.backup.pendingRestore?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { state.cancelPendingBackupRestore() },
+            title = { Text("恢复备份？") },
+            text = { Text(restoreConfirmText(pending)) },
+            confirmButton = {
+                TextButton(onClick = { state.confirmPendingBackupRestore() }) { Text("覆盖并恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.cancelPendingBackupRestore() }) { Text("取消") }
+            },
+        )
     }
 
     if (confirmClearLibrary) {
@@ -344,4 +433,14 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+/** 恢复确认面板的摘要：备份时间、内容数量与覆盖影响。 */
+private fun restoreConfirmText(pending: PendingBackupRestore): String = buildString {
+    append("备份时间：")
+    append(if (pending.createdAtMs > 0L) formatDateTime(pending.createdAtMs) else "未知")
+    append("\n包含 ${pending.trackCount} 首曲目、${pending.playlistCount} 张歌单")
+    if (pending.coverCount > 0) append("、${pending.coverCount} 个本地封面")
+    append("。")
+    append("\n恢复会覆盖当前曲库、设置与本地封面，并停止正在播放的曲目，操作不可撤销。")
 }

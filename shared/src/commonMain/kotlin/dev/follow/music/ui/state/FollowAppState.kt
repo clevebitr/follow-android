@@ -6,20 +6,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import dev.follow.music.core.AppLog
+import dev.follow.music.core.BilibiliAccount
+import dev.follow.music.core.BilibiliSession
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.QueueMode
+import dev.follow.music.core.defaultStatsLayout
 import dev.follow.music.core.Track
 import dev.follow.music.core.listeningStats
 import dev.follow.music.core.FloatingLyricsSettings
 import dev.follow.music.core.AudioProcessingSettings
 import dev.follow.music.core.MusicRhythm
 import dev.follow.music.data.AudioProcessingRuntime
+import dev.follow.music.data.LanPushSettings
 import dev.follow.music.data.LibraryState
 import dev.follow.music.data.LibraryStore
+import dev.follow.music.lan.lanDeviceName
 import dev.follow.music.lyrics.LyricsRepository
 import dev.follow.music.net.FollowHttp
+import dev.follow.music.platform.BackupArchive
 import dev.follow.music.player.Playback
 import dev.follow.music.player.PlaybackState
 import dev.follow.music.platform.deleteLocalCover
@@ -56,6 +63,11 @@ object AppState {
     fun preload() = StartupPreload.start()
 
     fun get(): FollowAppState = instance ?: FollowAppState().also { instance = it }
+
+    /** 退出前在后台线程停止局域网服务；尚未创建状态时直接跳过。 */
+    fun stopLanIfCreated() {
+        instance?.lanHost?.stopImmediately()
+    }
 }
 
 // 续播位置只在用户主动暂停时记录
@@ -247,6 +259,37 @@ class FollowAppState(
     var sync by mutableStateOf(SyncState())
         internal set
 
+    var backup by mutableStateOf(BackupState())
+        internal set
+
+    var debugPerformance by mutableStateOf(DebugPerformanceState())
+        internal set
+
+    /** 局域网推送设置；启动时由 StartupPreload 读取，开关变化后立即写回数据库。 */
+    var lanPushSettings by mutableStateOf(LanPushSettings())
+        internal set
+
+    /** 推送面板状态：打开时固化推送载荷并开始扫描局域网设备。 */
+    var push by mutableStateOf(PushPanelState())
+        internal set
+
+    /** 等待用户确认的接收推送；按到达顺序逐条展示。 */
+    var incomingPushes by mutableStateOf<List<IncomingLanPush>>(emptyList())
+        internal set
+
+    /** 局域网服务状态：是否运行、是否已广播以及本机地址。 */
+    var lanStatus by mutableStateOf(LanHostStatus())
+        internal set
+
+    /** 应用是否位于前台；只在前后台切换时更新，用于启停局域网服务。 */
+    internal var lanForeground: Boolean = false
+
+    /** 局域网服务宿主：内嵌 HTTP 服务、mDNS 广告与 DLNA 媒体令牌表。 */
+    internal val lanHost = FollowLanHost(this)
+
+    internal var lanScanJob: Job? = null
+    internal var lanScanToken: Long = 0L
+
     var chart by mutableStateOf(ChartState())
         internal set
 
@@ -255,6 +298,10 @@ class FollowAppState(
     internal var chartRequestToken: Long = 0L
 
     var appearance by mutableStateOf(AppearanceSettings())
+        internal set
+
+    /** 统计页小组件的顺序、尺寸与隐藏状态。 */
+    var statsLayout by mutableStateOf(defaultStatsLayout())
         internal set
 
     /** 音频处理设置，包含响度均衡和歌曲交叉淡化。 */
@@ -267,7 +314,15 @@ class FollowAppState(
         internal set
 
     /** 悬浮歌词设置，包含开关、样式与位置；写入文件后通知浮层重新读取。 */
+    /** 哔哩哔哩登录账号；未登录时凭据为空。 */
+    var bilibiliAccount by mutableStateOf(BilibiliAccount())
+        internal set
+
     var floatingLyrics by mutableStateOf(FloatingLyricsSettings())
+        internal set
+
+    /** 运行日志开关；默认关闭，开启后才写入新的日志。 */
+    var logEnabled by mutableStateOf(false)
         internal set
 
     var batch by mutableStateOf(BatchState())
@@ -317,6 +372,7 @@ class FollowAppState(
     val playingUi: State<PlayingUi> get() = playingUiState
 
     init {
+        lanStatus = LanHostStatus(deviceName = lanDeviceName(), localAddress = null)
         // 冷启动预热 HTTP 客户端
         // agents see: .agents/memories/codes/state-FollowAppState.md#冷启动与切歌链路的主线程约束
         scope.launch(Dispatchers.Default) {
@@ -346,16 +402,23 @@ class FollowAppState(
         library = snapshot.library
         sync = SyncState(config = snapshot.syncConfig)
         appearance = snapshot.appearance
+        statsLayout = snapshot.statsLayout
         queueMode = snapshot.queueMode
         audioSettings = snapshot.audioSettings
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted
         floatingLyrics = snapshot.floatingLyrics
+        bilibiliAccount = snapshot.bilibiliAccount
+        lanPushSettings = snapshot.lanPush
+        BilibiliSession.cookie = snapshot.bilibiliAccount.cookie
+        logEnabled = snapshot.logEnabled
+        AppLog.setEnabled(snapshot.logEnabled)
         // 后台播放服务可能先于界面启动，因此读取完成后要把音频设置同步给运行时。
         AudioProcessingRuntime.update(audioSettings)
         MusicRhythm.enabled = appearance.panelRhythmEnabled
         refreshStats()
         bootLoaded = true
+        refreshLanRuntime()
         startPlaybackCollectors()
     }
 
@@ -504,7 +567,8 @@ class FollowAppState(
         val history = library.history
         scope.launch(Dispatchers.Default) {
             val computed = listeningStats(tracks = tracks, history = history, nowMs = nowMs())
-            withContext(Dispatchers.Main) { stats = computed }
+            // 快照与上一次相同（元数据或设置触发的落盘）时不写状态，避免统计页整墙重组。
+            withContext(Dispatchers.Main) { if (computed != stats) stats = computed }
         }
     }
 
@@ -539,6 +603,25 @@ class FollowAppState(
             return
         }
         persistRequests.trySend(LibraryPersistRequest(revision, snapshot))
+    }
+
+    /**
+     * 用备份内容整体替换曲库与本地封面，并在写完后重新读取规范化。
+     *
+     * 先递增版本作废排队中的旧快照，避免备份写入后被旧数据覆盖；
+     * 文件操作与数据库写入均在后台线程执行。
+     */
+    internal suspend fun replaceLibraryFromBackup(state: LibraryState, covers: Map<String, ByteArray>) {
+        libraryRevision += 1
+        val loaded = libraryWriteLock.withLock {
+            withContext(Dispatchers.Default) {
+                check(BackupArchive.writeLocalCovers(covers)) { "写入本地封面失败" }
+                LibraryStore.save(state)
+                LibraryStore.load()
+            }
+        }
+        library = loaded
+        refreshStats()
     }
 
     internal fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()

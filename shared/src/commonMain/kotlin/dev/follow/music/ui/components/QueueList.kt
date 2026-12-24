@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -378,11 +379,29 @@ private fun QueueRow(
                 )
             }
 
-            QueueAction(
-                icon = Icons.Rounded.DragHandle,
-                contentDescription = "拖动排序",
-                onClick = {},
-            )
+            // 手柄按下即可拖动排序，不依赖长按；长按整行仍保留为触屏路径。
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .pointerInput(track.id) {
+                        detectDragGestures(
+                            onDragStart = { onDragStart() },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                        ) { change, drag ->
+                            change.consume()
+                            onDragDelta(drag.y)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "拖动排序",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             QueueAction(
                 icon = Icons.Rounded.VisibilityOff,
                 contentDescription = "从队列移除",

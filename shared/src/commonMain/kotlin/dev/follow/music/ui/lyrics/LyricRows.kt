@@ -29,6 +29,66 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LyricLine
 
+/** 悬停高亮覆盖整句文字的矩形范围，坐标相对所在行左上角。 */
+internal class LyricHoverRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+/**
+ * 计算一行歌词整句文字的悬停范围。
+ *
+ * 主句按所有折行视觉行的并集计算，再并入译文与歌手标签；[rowWidthPx] 用于右对齐时定位标签。
+ */
+internal fun lyricHoverRect(
+    layout: TextLayoutResult,
+    translation: TextLayoutResult?,
+    speakerLayout: TextLayoutResult?,
+    textTopPx: Float,
+    translationGapPx: Float,
+    speakerChipPaddingPx: Float,
+    alignRight: Boolean,
+    rowWidthPx: Float,
+): LyricHoverRect? {
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+
+    fun includeLines(target: TextLayoutResult, offsetX: Float, offsetY: Float) {
+        for (line in 0 until target.lineCount) {
+            val lineLeft = target.getLineLeft(line) + offsetX
+            val lineRight = target.getLineRight(line) + offsetX
+            if (lineRight <= lineLeft) continue
+            val lineTop = target.getLineTop(line) + offsetY
+            val lineBottom = target.getLineBottom(line) + offsetY
+            left = minOf(left, lineLeft)
+            right = maxOf(right, lineRight)
+            top = minOf(top, lineTop)
+            bottom = maxOf(bottom, lineBottom)
+        }
+    }
+
+    includeLines(layout, offsetX = 0f, offsetY = textTopPx)
+    if (translation != null) {
+        val translationTop = textTopPx + layout.size.height + translationGapPx
+        includeLines(translation, offsetX = 0f, offsetY = translationTop)
+    }
+    if (speakerLayout != null) {
+        val chipWidth = speakerLayout.size.width + speakerChipPaddingPx * 2f
+        val chipLeft = if (alignRight) rowWidthPx - chipWidth else 0f
+        left = minOf(left, chipLeft)
+        right = maxOf(right, chipLeft + chipWidth)
+        top = minOf(top, 0f)
+        bottom = maxOf(bottom, speakerLayout.size.height.toFloat())
+    }
+
+    if (!left.isFinite() || !right.isFinite() || right <= left || bottom <= top) return null
+    return LyricHoverRect(left = left, top = top, right = right, bottom = bottom)
+}
+
 /**
  * 前奏与间奏的等待圆点：三颗圆点的视觉状态全部由间隔时间算出，每帧重新计算。
  *
