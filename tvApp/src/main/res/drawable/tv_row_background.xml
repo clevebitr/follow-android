@@ -2,20 +2,35 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="@color/tv_surface_focused" />
-            <corners android:radius="8dp" />
+            <gradient
+                android:angle="0"
+                android:startColor="#FF2D4055"
+                android:endColor="#FF223244" />
+            <corners android:radius="12dp" />
+            <stroke
+                android:width="2dp"
+                android:color="@color/tv_accent" />
         </shape>
     </item>
     <item android:state_selected="true">
         <shape android:shape="rectangle">
             <solid android:color="@color/tv_surface_focused" />
-            <corners android:radius="8dp" />
+            <corners android:radius="12dp" />
+            <stroke
+                android:width="2dp"
+                android:color="@color/tv_accent" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_surface_pressed" />
+            <corners android:radius="12dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/tv_surface" />
-            <corners android:radius="8dp" />
+            <solid android:color="@android:color/transparent" />
+            <corners android:radius="12dp" />
         </shape>
     </item>
 </selector>
