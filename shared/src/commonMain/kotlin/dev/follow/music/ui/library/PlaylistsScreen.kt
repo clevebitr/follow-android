@@ -253,20 +253,22 @@ private fun PlaylistRow(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = {
-                    origins?.request(playlist.id)
-                    onClick()
-                },
-                onLongClick = { actionsOpen = true },
-            )
             .onGloballyPositioned { coordinates ->
                 rowRect = coordinates.boundsInRoot()
                 reportBounds()
             },
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {
+                        origins?.request(playlist.id)
+                        onClick()
+                    },
+                    onLongClick = { actionsOpen = true },
+                )
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(

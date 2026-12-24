@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +69,7 @@ import dev.follow.music.ui.components.ExpandSource
 import dev.follow.music.ui.components.LocalExpandOrigins
 import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.components.roundedHoverClickable
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.Screen
 import dev.follow.music.ui.state.navigateTo
@@ -499,7 +499,10 @@ private fun PlaylistTile(
                 tileRect = coordinates.boundsInRoot()
                 reportBounds()
             }
-            .clickable {
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.large),
+                overlay = true,
+            ) {
                 origins?.request(playlist.id)
                 onClick()
             },
@@ -571,7 +574,11 @@ private fun RecentTrackTile(
     Column(
         modifier = Modifier
             .width(RecentTileSize)
-            .clickable(onClick = onPlay),
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.large),
+                overlay = true,
+                onClick = onPlay,
+            ),
     ) {
         CoverArt(
             url = track.coverUrl,
@@ -606,7 +613,11 @@ private fun ArtistAvatarTile(
     Column(
         modifier = Modifier
             .width(ArtistCellWidth)
-            .clickable(onClick = onClick)
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.extraLarge),
+                overlay = true,
+                onClick = onClick,
+            )
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

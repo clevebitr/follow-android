@@ -1,7 +1,6 @@
 package dev.follow.music.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.follow.music.ui.theme.FollowRadius
 
 /**
  * 带标题的分组卡片，标题行支持尾部插槽，内容由 [content] 提供。
@@ -114,7 +115,11 @@ fun ListRow(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
 ) {
     val rowModifier = if (onClick != null) {
-        modifier.clickable(role = Role.Button, onClick = onClick)
+        modifier.roundedHoverClickable(
+            shape = RoundedCornerShape(FollowRadius.medium),
+            role = Role.Button,
+            onClick = onClick,
+        )
     } else {
         modifier
     }
@@ -175,16 +180,8 @@ fun StatCard(
     valueStyle: TextStyle = MaterialTheme.typography.headlineMedium,
     labelStyle: TextStyle = MaterialTheme.typography.labelSmall,
 ) {
-    val cardModifier = if (onClick != null) {
-        modifier.clickable(role = Role.Button, onClick = onClick)
-    } else {
-        modifier
-    }
-    Card(
-        modifier = cardModifier,
-        shape = shape,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-    ) {
+    val cardColors = CardDefaults.cardColors(containerColor = containerColor)
+    val content: @Composable ColumnScope.() -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -241,6 +238,22 @@ fun StatCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = modifier,
+            shape = shape,
+            colors = cardColors,
+            content = content,
+        )
+    } else {
+        Card(
+            modifier = modifier,
+            shape = shape,
+            colors = cardColors,
+            content = content,
+        )
     }
 }
 

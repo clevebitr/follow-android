@@ -1,6 +1,5 @@
 package dev.follow.music.ui.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -174,7 +173,14 @@ fun ListSectionItem(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val base = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    val base = if (onClick != null) {
+        modifier.roundedHoverClickable(
+            shape = RoundedCornerShape(FollowRadius.large),
+            onClick = onClick,
+        )
+    } else {
+        modifier
+    }
     val hasLeading = icon != null || leading != null
 
     Column(modifier = base.fillMaxWidth()) {

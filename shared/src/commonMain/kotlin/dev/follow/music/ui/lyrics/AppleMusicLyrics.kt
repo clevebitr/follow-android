@@ -8,6 +8,7 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -33,13 +34,20 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LyricLine
+import dev.follow.music.ui.desktop.LocalDesktopLayout
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -90,6 +98,8 @@ import kotlin.math.pow
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#首屏歌词的预热与幕后组合
 // 渲染带外跳过绘制并入单层图层
 // agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#渲染带剔除与单层图层
+// 悬停底画在行外并使用整句文字范围
+// agents see: .agents/memories/codes/ui-AppleMusicLyrics.md#桌面端歌词悬停底
 @Composable
 fun AppleMusicLyrics(
     lines: List<LyricLine>,
@@ -446,6 +456,113 @@ fun AppleMusicLyrics(
             if (collapsingRow == outgoing) collapsingRow = -1
         }
 
+        val hoverEnabled = LocalDesktopLayout.current
+        val hoverRow = remember(layout) { mutableStateOf<Int?>(null) }
+        val hoverShownRow = remember(layout) { mutableStateOf<Int?>(null) }
+        val hoverPointerY = remember(layout) { mutableStateOf<Float?>(null) }
+        val hoverAlpha = remember(layout) { Animatable(0f) }
+        val hoverRects = remember(layout, viewportWidthPx, resolvedStyle, density, hoverEnabled) {
+            if (!hoverEnabled) return@remember emptyList()
+            val padH = with(density) { LyricHoverPaddingHorizontal.toPx() }
+            val padV = with(density) { LyricHoverPaddingVertical.toPx() }
+            val translationGapPx = with(density) { resolvedStyle.translationGap.toPx() }
+            val speakerChipPaddingPx = with(density) { LyricSpeakerChipPadding.toPx() }
+            val widthPx = viewportWidthPx.toFloat()
+            layout.rows.map { row ->
+                val main = row.layout ?: return@map null
+                val bounds = lyricHoverRect(
+                    layout = main,
+                    translation = row.translation,
+                    speakerLayout = row.speakerLayout,
+                    textTopPx = row.textTopPx,
+                    translationGapPx = translationGapPx,
+                    speakerChipPaddingPx = speakerChipPaddingPx,
+                    alignRight = row.alignRight,
+                    rowWidthPx = widthPx,
+                ) ?: return@map null
+                val left = (bounds.left - padH).coerceAtLeast(0f)
+                val right = (bounds.right + padH).coerceAtMost(widthPx)
+                if (right <= left) return@map null
+                LyricHoverRect(
+                    left = left,
+                    top = bounds.top - padV,
+                    right = right,
+                    bottom = bounds.bottom + padV,
+                )
+            }
+        }
+        val hoverBackingRects = remember(layout, viewportWidthPx, resolvedStyle, density, hoverEnabled) {
+            if (!hoverEnabled) return@remember emptyList()
+            val padH = with(density) { LyricHoverPaddingHorizontal.toPx() }
+            val padV = with(density) { LyricHoverPaddingVertical.toPx() }
+            val widthPx = viewportWidthPx.toFloat()
+            layout.rows.map { row ->
+                val backing = row.backingLayout ?: return@map null
+                val bounds = lyricHoverRect(
+                    layout = backing,
+                    translation = null,
+                    speakerLayout = null,
+                    textTopPx = row.contentHeightPx + backingGapPx,
+                    translationGapPx = 0f,
+                    speakerChipPaddingPx = 0f,
+                    alignRight = false,
+                    rowWidthPx = 0f,
+                ) ?: return@map null
+                val left = (bounds.left + row.backingLeftPx - padH).coerceAtLeast(0f)
+                val right = (bounds.right + row.backingLeftPx + padH).coerceAtMost(widthPx)
+                if (right <= left) return@map null
+                LyricHoverRect(
+                    left = left,
+                    top = bounds.top - padV,
+                    right = right,
+                    bottom = bounds.bottom + padV,
+                )
+            }
+        }
+        val hoverCornerRadiusPx = with(density) { LyricHoverCornerRadius.toPx() }
+
+        fun hoverRowAt(y: Float): Int? {
+            for (index in layout.rows.indices) {
+                val row = layout.rows[index]
+                if (row.isGap) continue
+                val top = rowMotions[index].screenY.floatValue + expandedShiftBefore(index)
+                val expandedBacking = when (index) {
+                    expandedRow -> rowExpand.value * row.backingOpenHeightPx
+                    collapsingRow -> collapseExpand.value * row.backingOpenHeightPx
+                    else -> 0f
+                }
+                val height = maxOf(row.heightPx, row.contentHeightPx + expandedBacking)
+                if (y >= top && y <= top + height) return index
+            }
+            return null
+        }
+
+        LaunchedEffect(layout, viewportHeightPx, hoverEnabled) {
+            if (!hoverEnabled) {
+                hoverRow.value = null
+                return@LaunchedEffect
+            }
+            snapshotFlow {
+                val y = hoverPointerY.value
+                if (y == null || dragging) null else hoverRowAt(y)
+            }.distinctUntilChanged().collect { row ->
+                hoverRow.value = row
+                if (row != null) hoverShownRow.value = row
+            }
+        }
+        LaunchedEffect(layout, hoverEnabled) {
+            snapshotFlow { hoverEnabled && hoverRow.value != null }
+                .distinctUntilChanged()
+                .collectLatest { shown ->
+                    if (shown) {
+                        hoverAlpha.animateTo(1f, tween(durationMillis = LyricHoverFadeInMs))
+                    } else {
+                        hoverAlpha.animateTo(0f, tween(durationMillis = LyricHoverFadeOutMs))
+                        if (hoverRow.value == null) hoverShownRow.value = null
+                    }
+                }
+        }
+
         val dragLongPressMs = LyricDragLongPressMs
         val latestIsPlaying = rememberUpdatedState(isPlaying)
 
@@ -524,9 +641,47 @@ fun AppleMusicLyrics(
                             snapRowsTo(next)
                         }
                     }
-                },
+                }
+                .then(
+                    if (hoverEnabled) {
+                        Modifier.pointerInput(layout, viewportHeightPx) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    when (event.type) {
+                                        PointerEventType.Exit -> hoverPointerY.value = null
+                                        PointerEventType.Move, PointerEventType.Enter -> {
+                                            val position = event.changes.firstOrNull()?.position
+                                            if (position != null) hoverPointerY.value = position.y
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val rowIndex = (hoverRow.value ?: hoverShownRow.value) ?: return@Canvas
+                    val progress = hoverAlpha.value
+                    if (progress <= 0f) return@Canvas
+                    val backingRect = hoverBackingRects.getOrNull(rowIndex)
+                        ?.takeIf { rowIndex == expandedRow || rowIndex == collapsingRow }
+                    val rect = unionHoverRect(hoverRects.getOrNull(rowIndex), backingRect)
+                        ?: return@Canvas
+                    val motion = rowMotions.getOrNull(rowIndex) ?: return@Canvas
+                    val top = motion.screenY.floatValue + expandedShiftBefore(rowIndex) + rect.top
+                    drawRoundRect(
+                        color = litColor,
+                        topLeft = Offset(rect.left, top),
+                        size = Size(rect.right - rect.left, rect.bottom - rect.top),
+                        cornerRadius = CornerRadius(hoverCornerRadiusPx, hoverCornerRadiusPx),
+                        alpha = progress * LyricHoverHighlightAlpha,
+                    )
+                }
                 for (rowIndex in 0 until layout.rows.size) {
                     val row = layout.rows[rowIndex]
                     val isFocused = rowIndex == activeRowIndex
@@ -741,6 +896,18 @@ fun AppleMusicLyrics(
     }
 }
 
+/** 把主句与展开副行的悬停范围合并成一个矩形。 */
+private fun unionHoverRect(first: LyricHoverRect?, second: LyricHoverRect?): LyricHoverRect? {
+    if (first == null) return second
+    if (second == null) return first
+    return LyricHoverRect(
+        left = minOf(first.left, second.left),
+        top = minOf(first.top, second.top),
+        right = maxOf(first.right, second.right),
+        bottom = maxOf(first.bottom, second.bottom),
+    )
+}
+
 /** 页面不可见时挂起，直到第一次变为可见。 */
 private suspend fun awaitVisible(activeProvider: () -> Boolean) {
     if (!activeProvider()) {
@@ -873,6 +1040,22 @@ private const val LyricSpringMaxFrameDeltaSec = 0.1f
 
 /** 视口上下各多远的行仍需刷新图层状态：留半屏缓冲，避免行刚进视野就出现旧位置。 */
 private const val LyricSpringRenderOverscanFraction = 0.5f
+
+/** 桌面端歌词悬停背景的左右留白。 */
+private val LyricHoverPaddingHorizontal = 12.dp
+
+/** 桌面端歌词悬停背景的上下留白。 */
+private val LyricHoverPaddingVertical = 8.dp
+
+/** 桌面端歌词悬停背景的圆角。 */
+private val LyricHoverCornerRadius = 12.dp
+
+/** 悬停背景的不透明度，使用前景色叠加以适配明暗主题。 */
+private const val LyricHoverHighlightAlpha = 0.08f
+
+/** 悬停背景淡入与淡出的时长。 */
+private const val LyricHoverFadeInMs = 120
+private const val LyricHoverFadeOutMs = 160
 
 /** 每行独立的屏幕纵坐标弹簧与对应的图层状态。 */
 private class LyricRowMotion(

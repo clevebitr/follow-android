@@ -866,14 +866,16 @@ private fun TrackRow(
     Surface(
         shape = RoundedCornerShape(FollowRadius.largeIncreased),
         color = rowColor,
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { if (selectionMode) onToggleSelect() else actions.play(track) },
-                onLongClick = onToggleSelect,
-            ),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Box {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = { if (selectionMode) onToggleSelect() else actions.play(track) },
+                    onLongClick = onToggleSelect,
+                ),
+        ) {
             // 进度底色绘制在内容背后：已播放部分从左向右填充强调色，圆角由外层 Surface 裁剪。
             if (active) {
                 PlaybackFill(

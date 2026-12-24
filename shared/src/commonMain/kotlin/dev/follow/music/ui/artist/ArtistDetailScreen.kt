@@ -1,7 +1,6 @@
 package dev.follow.music.ui.artist
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -81,6 +81,7 @@ import dev.follow.music.ui.components.MetricCell
 import dev.follow.music.ui.components.MetricRow
 import dev.follow.music.ui.components.RemoteMediaSheet
 import dev.follow.music.ui.components.RemoteSongRow
+import dev.follow.music.ui.components.roundedHoverClickable
 import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.state.ArtistDetailState
 import dev.follow.music.ui.state.FollowAppState
@@ -449,7 +450,11 @@ private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .width(132.dp)
-            .clickable(onClick = onClick),
+            .roundedHoverClickable(
+                shape = RoundedCornerShape(FollowRadius.large),
+                overlay = true,
+                onClick = onClick,
+            ),
     ) {
         CoverArt(
             url = album.coverUrl,

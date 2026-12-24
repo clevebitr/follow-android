@@ -2,7 +2,6 @@ package dev.follow.music.ui.floating
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +55,7 @@ import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.topEdgeFade
+import dev.follow.music.ui.components.roundedHoverClickable
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.back
 import dev.follow.music.ui.state.commitFloatingLyricsStyle
@@ -418,7 +418,7 @@ private fun ColorRow(
                             },
                             shape = CircleShape,
                         )
-                        .clickable { onSelect(argb) },
+                        .roundedHoverClickable(shape = CircleShape) { onSelect(argb) },
                 ) {
                     if (isSelected) {
                         Box(
