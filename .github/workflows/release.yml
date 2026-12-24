@@ -108,7 +108,8 @@ jobs:
           SHORT=$(git rev-parse --short=7 HEAD)
           mkdir -p dist
           cp androidApp/build/outputs/apk/release/androidApp-release.apk "dist/follow-$VERSION-$SHORT-r.apk"
-          cp tvApp/build/outputs/apk/release/tvApp-release*.apk "dist/follow-tv-$VERSION-$SHORT-r.apk"
+          cp tvApp/build/outputs/apk/release/tvApp-armeabi-v7a-release*.apk "dist/follow-tv-$VERSION-$SHORT-armeabi-v7a-r.apk"
+          cp tvApp/build/outputs/apk/release/tvApp-arm64-v8a-release*.apk "dist/follow-tv-$VERSION-$SHORT-arm64-v8a-r.apk"
           ls -l dist
 
       - uses: actions/upload-artifact@v5

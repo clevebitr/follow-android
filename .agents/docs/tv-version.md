@@ -149,10 +149,15 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
 - `androidApp` 与 `tvApp` 共用同一套发布签名 Secrets：`FOLLOW_KEYSTORE_BASE64` 还原到
   `androidApp/keystore/follow-release.jks`，口令与环境变量 `FOLLOW_KEYSTORE_PASSWORD`、`FOLLOW_KEY_ALIAS`
   保持一致；本地构建可用 `-PfollowDebugSigning=true` 交调试签名验证 release 流程，缺少密钥时为未签名包。
+- TV 版启用 ABI 拆分：只生成 `armeabi-v7a`（32 位 ARMv7）与 `arm64-v8a`（64 位 ARMv8）两个 APK，
+  不产出通用包。当前没有原生 `.so`，两份包代码相同，仅 ABI 筛选元数据不同；后续加入原生库时，
+  按 `tvApp/src/main/jniLibs/<abi>/` 或 CMake 构建产物放入对应 ABI 目录即可被拆分包自动收录。
 - debug 工作流在调试标签（`vX.Y.Z-d`）下同时构建手机与 TV 调试包，产物命名为
-  `follow-<版本>-<短哈希>-d.apk` 与 `follow-tv-<版本>-<短哈希>-d.apk`，上传到同一 artifact 与 prerelease。
+  `follow-<版本>-<短哈希>-d.apk`、`follow-tv-<版本>-<短哈希>-armeabi-v7a-d.apk` 与
+  `follow-tv-<版本>-<短哈希>-arm64-v8a-d.apk`，上传到同一 artifact 与 prerelease。
 - release 工作流的 Android 任务同时构建手机与 TV 正式 APK，产物命名为
-  `follow-<版本>-<短哈希>-r.apk` 与 `follow-tv-<版本>-<短哈希>-r.apk`。
+  `follow-<版本>-<短哈希>-r.apk`、`follow-tv-<版本>-<短哈希>-armeabi-v7a-r.apk` 与
+  `follow-tv-<版本>-<短哈希>-arm64-v8a-r.apk`。
 - 单元测试工作流运行 `:shared:testAndroidHostTest` 与 `:tvApp:testDebugUnitTest`，并执行 `:tvApp:lintDebug`。
 
 ### 已验证与未验证项
@@ -170,7 +175,8 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
   收到推送弹出全屏确认层并显示来源、曲目与缺链接提示；接受后曲目入库并持久化、歌单推送新建歌单并复用已有曲目、缺链接条目为待补源；
   在线曲目 `BV1dp421Z7U5` 解析并缓存为约 12.5MB 的 `.m4a` 后由 `MediaPlayer` 播放；
   网易云整行歌词自动匹配并随进度高亮；暂停按钮生效；按 Home 退后台后端口停止响应，重新回到前台后恢复监听。
-- `:tvApp:assembleDebug` 与 `:tvApp:assembleRelease -PfollowDebugSigning=true` 均可产出 APK。
+- `:tvApp:assembleDebug` 与 `:tvApp:assembleRelease -PfollowDebugSigning=true` 均产出两个 ABI 拆分包：
+  `tvApp-armeabi-v7a-<variant>.apk` 与 `tvApp-arm64-v8a-<variant>.apk`。
 
 未验证与已知缺口：
 
@@ -178,5 +184,6 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
   `MediaPlayer` 对分片 m4s 缓存 `.m4a` 的兼容性仍未知，失败时需要在真机验证后决定降级方案。
 - 实体电视遥控器焦点走查未做；模拟器验证了触摸、方向键下移与 HOME/返回生命周期。
 - 本地音频文件导入界面未实现；元数据匹配覆盖层的真实联网交互与实体遥控输入未测（底层搜索/回填逻辑已实现）。
+- 后续计划加入原生库；当前尚无 `.so`，所以两个 ABI 拆分包内容相同，尚未验证含原生库时的 ABI 打包行为。
 - 在线曲目已有缓存文件时不会再解析补齐封面；首次解析时会补齐曲库缺失的封面、时长与专辑。
 - TV 端只作为接收播放端，不包含 DLNA 投送、推送发送端、通知、悬浮歌词、同步等手机/桌面功能。

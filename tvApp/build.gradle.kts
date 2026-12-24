@@ -33,6 +33,17 @@ android {
         targetSdk = 35
         versionCode = tvVersionCode
         versionName = tvVersionName
+
+    }
+
+    // TV 版按 32 位 ARMv7 与 64 位 ARMv8 拆分产物；后续加入原生库时也只会打进对应 ABI 的 so。
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = false
+        }
     }
 
     compileOptions {

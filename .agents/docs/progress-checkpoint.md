@@ -29,7 +29,8 @@
 - 文档：`.agents/docs/tv-version.md`、`.agents/docs/app-architecture.md` 增补；代码级记忆
   `tv-播放器缓存与旧系统限制.md`、`tv-mDNS响应器与HTTP服务.md`、`tv-API14与网络客户端.md` 与架构记忆
   `TV版-API14技术选型.md`，对应代码已加指针注释。
-- CI：debug/release 工作流增加 `tvApp` 构建与 `follow-tv-<version>-<short>-[dr].apk` 命名上传；
+- CI：debug/release 工作流增加 `tvApp` 构建与两个 ABI（`armeabi-v7a` / `arm64-v8a`）拆分包命名上传，
+  产物为 `follow-tv-<version>-<short>-armeabi-v7a-[dr].apk` 与 `follow-tv-<version>-<short>-arm64-v8a-[dr].apk`；
   test 工作流增加 `:tvApp:testDebugUnitTest` 与 `:tvApp:lintDebug`。
 
 ## 验证记录
@@ -37,7 +38,8 @@
 - `:tvApp:lintDebug` 通过（0 errors，剩余警告为 OldTargetApi/清单低版本属性/依赖版本提示等）。
 - 单元测试 6 个测试类 40 项通过：CoreTest、LanPushEdgeTest、LrcParserEdgeTest、HttpLiteTest、
   HttpPushServerTest、MdnsWireTest；另由子代理用真实 JmDNS 3.6.5 客户端验证了 mDNS 互操作（临时测试未入库）。
-- `:tvApp:assembleDebug` 与 `:tvApp:assembleRelease -PfollowDebugSigning=true` 均成功。
+- `:tvApp:assembleDebug` 与 `:tvApp:assembleRelease -PfollowDebugSigning=true` 均成功，并产出
+  `armeabi-v7a` 与 `arm64-v8a` 两个 ABI 拆分包（当前无 `.so`，两份包内容相同）。
 - Android API 37 模拟器（`Medium_Phone`，调整为 1920x1080 / density 320 模拟 TV 960x540dp）实测：
   开启接收显示监听 `10.0.2.15:47831`；`/follow/info`、`/follow/push` 返回正确 JSON；
   收到单曲与歌单推送显示全屏确认层；接受后单曲入曲库、歌单新建并复用已有曲目、缺链接条目待补源；
@@ -60,7 +62,9 @@
 1. 在 Android 4.0 设备/可用的 API 14 模拟器安装 `tvApp`，重点验证 HTTPS 请求、在线缓存播放、组播锁与 mDNS 发现、休眠/前台 lifecycle。
 2. 若旧系统 TLS/MediaPlayer 不兼容，补降级路径（例如 HTTPS 失败提示与重试、换音轨策略或服务端代理方案），并补对应记忆。
 3. 如需完整本地曲库体验，补本地音频导入界面（API 14 无 SAF，可评估路径输入/外置存储扫描）。
-4. 回归手机与桌面端构建/单测，按需推送 main 并打 TV 调试标签产出 APK。
+4. 回归手机与桌面端构建/单测，按需推送 main 并打 TV 调试标签产出两份 TV ABI APK。
+5. 后续引入 FFmpeg 等原生库时，将 `.so` 放入 `tvApp/src/main/jniLibs/<abi>/`（或 CMake 产物），
+   现有 ABI 拆分只会把对应 ABI 的原生库打入对应包。
 
 ## 环境备忘
 

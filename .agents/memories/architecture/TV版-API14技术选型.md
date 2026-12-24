@@ -16,6 +16,9 @@ TV 版需要在 Android 4.0（API 14）等旧设备上运行，同时不改动�
 - `minSdk 14`、`compileSdk 37`、`targetSdk 35`：满足应用商店最低目标要求并避开 API 36+ 预测返回手势的
   lint 检查，compileSdk 与 targetSdk 的差值保留为 `OldTargetApi` 警告。
 - 支持 `-PfollowVersionName/-PfollowVersionCode` 注入版本号，默认版本与安卓端一致；release 暂不开启混淆。
+- 产物按 ABI 拆分：`splits.abi` 仅包含 `armeabi-v7a` 与 `arm64-v8a` 且关闭通用包；不能同时配置
+  `ndk.abiFilters`，否则 AGP 9.4 会报 `Conflicting configuration`。后续原生 `.so` 放 `jniLibs/<abi>/`
+  或 CMake 产物，即随对应拆分包打入；目前无 `.so`，两份包代码相同。
 
 ### 不引入现有跨平台依赖
 
