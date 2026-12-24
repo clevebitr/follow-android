@@ -1042,7 +1042,7 @@ private const val LyricSpringMaxFrameDeltaSec = 0.1f
 private const val LyricSpringRenderOverscanFraction = 0.5f
 
 /** 桌面端歌词悬停背景的左右留白。 */
-private val LyricHoverPaddingHorizontal = 12.dp
+private val LyricHoverPaddingHorizontal = 16.dp
 
 /** 桌面端歌词悬停背景的上下留白。 */
 private val LyricHoverPaddingVertical = 8.dp
