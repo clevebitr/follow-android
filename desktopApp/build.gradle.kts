@@ -95,6 +95,9 @@ compose.desktop {
         mainClass = "dev.follow.music.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
+            // sqlite-jdbc 通过 JDBC 访问数据库，jlink 默认模块不含 java.sql
+            // agents see: .agents/memories/architecture/构建-桌面目标与依赖替换.md#jlink-运行时缺少-java-sql
+            modules("java.sql")
             packageName = "Follow"
             // 安装包版本必须是纯数字版本号；本地构建的显示版本后缀不进入包版本。
             packageVersion = baseVersionName
