@@ -20,6 +20,18 @@ data class TvTrack(
     /** 占位曲目：只有元数据，没有音频源。 */
     val pendingSource: Boolean = false,
     val lyricSource: String? = null,
+    /** 歌词偏移，单位毫秒；歌词显示时间 = 播放位置 - 偏移。 */
+    val lyricOffsetMs: Long = 0L,
+    /** 曲风，来自音乐标签接口；空表示未知。 */
+    val genres: List<String> = emptyList(),
+    /** 推荐标签，来自音乐标签接口；空表示未知。 */
+    val tags: List<String> = emptyList(),
+    /** 每分钟节拍数；0 表示未知。 */
+    val bpm: Int = 0,
+    /** 语种；空表示未知。 */
+    val language: String = "",
+    /** 是否已请求过音乐标签，避免每次播放重复请求。 */
+    val musicMetadataFetched: Boolean = false,
 ) {
     val isLocal: Boolean get() = !localAudioPath.isNullOrBlank()
 
@@ -64,6 +76,20 @@ data class TvLyricDocument(
     val lines: List<TvLyricLine> = emptyList(),
     val sourceLabel: String = "",
 )
+
+/** 曲目的音乐标签：曲风、推荐标签、BPM 与语种；缺失项用空值表示。 */
+data class TvMusicMetadata(
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val bpm: Int = 0,
+    val language: String = "",
+) {
+    val hasAny: Boolean
+        get() = genres.isNotEmpty() || tags.isNotEmpty() || bpm > 0 || language.isNotBlank()
+
+    val isComplete: Boolean
+        get() = genres.isNotEmpty() && bpm > 0 && language.isNotBlank()
+}
 
 /** 歌词或元数据候选条目。 */
 data class LyricCandidate(

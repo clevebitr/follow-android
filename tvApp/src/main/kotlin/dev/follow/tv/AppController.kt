@@ -10,6 +10,7 @@ import dev.follow.tv.core.LanPushPayload
 import dev.follow.tv.core.LyricCandidate
 import dev.follow.tv.core.TvLibrary
 import dev.follow.tv.core.TvLyricDocument
+import dev.follow.tv.core.TvMusicMetadata
 import dev.follow.tv.core.TvPlaylist
 import dev.follow.tv.core.TvSettings
 import dev.follow.tv.core.TvTrack
@@ -18,12 +19,14 @@ import dev.follow.tv.core.nameMatches
 import dev.follow.tv.core.normalizeMatchText
 import dev.follow.tv.net.BilibiliClient
 import dev.follow.tv.net.LyricsRepository
+import dev.follow.tv.net.TrackMetadataRepository
 import dev.follow.tv.playback.PlayerState
 import dev.follow.tv.playback.TvPlayer
 import dev.follow.tv.push.PushReceiver
 import dev.follow.tv.push.PushStatus
 import dev.follow.tv.storage.TvStorage
 import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -42,6 +45,7 @@ interface AppListener {
     fun onPlaybackStateChanged(state: PlayerState)
     fun onPlaybackProgress(positionMs: Long, durationMs: Long)
     fun onLyricsChanged()
+    fun onMetadataChanged(trackId: String)
     fun onToast(message: String)
 }
 
@@ -67,6 +71,9 @@ class AppController(context: Context) {
     var listener: AppListener? = null
 
     val lyricsRepository = LyricsRepository(storage)
+    private val metadataRepository = TrackMetadataRepository(lyricsRepository)
+    private val metadataFetching = ConcurrentHashMap<String, Long>()
+    private var metadataRequestSeq = 0L
     val player = TvPlayer(context.applicationContext, storage, executor, mainHandler)
 
     var currentLyrics: TvLyricDocument? = null
@@ -77,7 +84,9 @@ class AppController(context: Context) {
     private val inboxLock = Any()
     private val inbox = ArrayDeque<IncomingPush>()
     private var lyricsTrackId: String? = null
+    @Volatile
     private var lyricsToken = 0L
+    private val lyricsCacheLock = Any()
     private var foreground = false
 
     private val pushReceiver = PushReceiver(
@@ -104,6 +113,7 @@ class AppController(context: Context) {
 
             override fun onTrackStarted(track: TvTrack) {
                 ensureLyrics(track, force = false)
+                ensureMusicMetadata(track)
             }
 
             override fun onTrackResolved(track: TvTrack) {
@@ -363,6 +373,11 @@ class AppController(context: Context) {
                     album = candidate.album.trim().ifBlank { current.album },
                     coverUrl = cover?.takeIf { it.isNotBlank() } ?: current.coverUrl,
                     durationMs = candidate.durationMs.takeIf { it > 0L } ?: current.durationMs,
+                    genres = emptyList(),
+                    tags = emptyList(),
+                    bpm = 0,
+                    language = "",
+                    musicMetadataFetched = false,
                 )
                 replaceTrack(updated)
                 player.updateTrackMetadata(updated)
@@ -374,6 +389,7 @@ class AppController(context: Context) {
                 }
                 if (player.currentTrack()?.id == trackId) ensureLyrics(updated, force = true)
                 listener?.onLibraryChanged()
+                ensureMusicMetadata(updated, force = true)
                 onDone(updated)
             }
         }
@@ -411,7 +427,15 @@ class AppController(context: Context) {
         currentLyrics = null
         listener?.onLyricsChanged()
         executor.execute {
-            val document = runCatching { lyricsRepository.autoMatch(track) }.getOrNull()
+            val document = runCatching {
+                lyricsRepository.autoMatch(track, writeCache = false)
+            }.getOrNull()
+            if (document != null) {
+                synchronized(lyricsCacheLock) {
+                    // 手动选词或新的匹配请求已开始时不写入旧结果，避免覆盖磁盘缓存。
+                    if (token == lyricsToken) storage.writeLyrics(track.id, document)
+                }
+            }
             mainHandler.post {
                 if (token != lyricsToken) return@post
                 lyricsLoading = false
@@ -437,7 +461,146 @@ class AppController(context: Context) {
         ensureLyrics(track, force = true)
     }
 
+    fun searchLyrics(term: String, onDone: (List<LyricCandidate>) -> Unit) {
+        val query = term.trim()
+        if (query.isEmpty()) {
+            onDone(emptyList())
+            return
+        }
+        executor.execute {
+            val results = runCatching { lyricsRepository.searchCandidates(query) }.getOrDefault(emptyList())
+            mainHandler.post { onDone(results) }
+        }
+    }
+
+    /** 应用手动选中的歌词候选，写入缓存；该曲目正在播放时同步更新界面。 */
+    fun applyLyricCandidate(trackId: String, candidate: LyricCandidate, onDone: (Boolean, String?) -> Unit) {
+        lyricsToken += 1
+        executor.execute {
+            val document = runCatching { lyricsRepository.load(candidate) }.getOrNull()
+            if (document == null || document.lines.isEmpty()) {
+                mainHandler.post {
+                    if (lyricsTrackId == trackId && lyricsLoading) {
+                        lyricsLoading = false
+                        listener?.onLyricsChanged()
+                    }
+                    onDone(false, "歌词加载失败，请换一首候选")
+                }
+                return@execute
+            }
+            val current = trackById(trackId)
+            if (current == null) {
+                mainHandler.post { onDone(false, "曲目已不存在") }
+                return@execute
+            }
+            val source = document.sourceLabel.ifBlank {
+                if (candidate.provider == "qq") "QQ 音乐" else "网易云"
+            }
+            synchronized(lyricsCacheLock) { storage.writeLyrics(trackId, document) }
+            mainHandler.post {
+                val latest = trackById(trackId) ?: return@post
+                if (latest.lyricSource != source) {
+                    val updated = latest.copy(lyricSource = source)
+                    replaceTrack(updated)
+                    player.updateTrackMetadata(updated)
+                }
+                if (player.currentTrack()?.id == trackId) {
+                    lyricsTrackId = trackId
+                    lyricsLoading = false
+                    currentLyrics = document
+                    listener?.onLyricsChanged()
+                }
+                onDone(true, null)
+            }
+        }
+    }
+
+    fun updateLyricOffset(trackId: String, offsetMs: Long) {
+        val track = trackById(trackId) ?: return
+        val clamped = offsetMs.coerceIn(-MAX_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS)
+        if (clamped == track.lyricOffsetMs) return
+        val updated = track.copy(lyricOffsetMs = clamped)
+        replaceTrack(updated)
+        player.updateTrackMetadata(updated)
+        if (player.currentTrack()?.id == trackId) listener?.onLyricsChanged()
+    }
+
+    fun adjustLyricOffset(trackId: String, deltaMs: Long) {
+        val track = trackById(trackId) ?: return
+        updateLyricOffset(trackId, track.lyricOffsetMs + deltaMs)
+    }
+
+    fun resetLyricOffset(trackId: String) {
+        updateLyricOffset(trackId, 0L)
+    }
+
+    /** 手动刷新音乐标签，请求完成后通过 [AppListener.onMetadataChanged] 通知界面。 */
+    fun fetchMusicMetadata(trackId: String, onDone: (String?) -> Unit = {}) {
+        val track = trackById(trackId)
+        if (track == null) {
+            onDone("曲目已不存在")
+            return
+        }
+        requestMusicMetadata(track, force = true, onDone = onDone)
+    }
+
+    private fun ensureMusicMetadata(track: TvTrack, force: Boolean = false) {
+        val current = trackById(track.id) ?: return
+        if (!force && current.musicMetadataFetched) return
+        requestMusicMetadata(current, force = force) { }
+    }
+
+    private fun requestMusicMetadata(track: TvTrack, force: Boolean, onDone: (String?) -> Unit) {
+        if (!force && track.musicMetadataFetched) {
+            onDone(null)
+            return
+        }
+        if (!force && metadataFetching.containsKey(track.id)) {
+            onDone("正在获取音乐标签…")
+            return
+        }
+        val generation = ++metadataRequestSeq
+        metadataFetching[track.id] = generation
+        executor.execute {
+            val outcome = runCatching { metadataRepository.fetch(track) }
+            val metadata = outcome.getOrNull()
+            mainHandler.post {
+                // 手动刷新或重新匹配元数据会开启新请求，旧请求的结果不能覆盖新曲目。
+                if (metadataFetching[track.id] != generation) {
+                    onDone("已被新的请求取代")
+                    return@post
+                }
+                metadataFetching.remove(track.id)
+                val latest = trackById(track.id)
+                if (latest == null) {
+                    onDone("曲目已不存在")
+                    return@post
+                }
+                val updated = latest.copy(
+                    genres = metadata?.genres?.takeIf { it.isNotEmpty() } ?: latest.genres,
+                    tags = metadata?.tags?.takeIf { it.isNotEmpty() } ?: latest.tags,
+                    bpm = metadata?.bpm?.takeIf { it > 0 } ?: latest.bpm,
+                    language = metadata?.language?.takeIf { it.isNotBlank() } ?: latest.language,
+                    musicMetadataFetched = true,
+                )
+                if (updated != latest) {
+                    replaceTrack(updated)
+                    player.updateTrackMetadata(updated)
+                }
+                listener?.onMetadataChanged(track.id)
+                val error = when {
+                    metadata != null -> null
+                    outcome.exceptionOrNull() != null -> outcome.exceptionOrNull()?.message
+                        ?.takeIf { it.isNotBlank() } ?: "获取音乐标签失败"
+                    else -> "没有获取到音乐标签，可尝试修改检索信息"
+                }
+                onDone(error)
+            }
+        }
+    }
+
     private companion object {
         const val MAX_PENDING_PUSHES = 8
+        const val MAX_LYRIC_OFFSET_MS = 60_000L
     }
 }

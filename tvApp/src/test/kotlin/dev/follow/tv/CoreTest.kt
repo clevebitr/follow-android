@@ -99,12 +99,30 @@ class CoreTest {
                     coverUrl = "https://example.com/a.jpg",
                     durationMs = 123000L,
                     addedAtMs = 1000L,
+                    lyricOffsetMs = -250L,
+                    genres = listOf("流行"),
+                    tags = listOf("治愈"),
+                    bpm = 96,
+                    language = "国语",
+                    musicMetadataFetched = true,
                 ),
             ),
             playlists = listOf(TvPlaylist(id = "pl-1", name = "通勤", trackIds = listOf("BV1xx"))),
         )
         val decoded = TvJsonCodec.decodeLibrary(TvJsonCodec.encodeLibrary(library))
         assertEquals(library, decoded)
+    }
+
+    @Test
+    fun legacyTrackJsonDefaultsNewFields() {
+        val legacy = """
+            {"tracks":[{"id":"old","pageUrl":"https://example.com","title":"旧曲","artist":"某人"}],"playlists":[]}
+        """.trimIndent()
+        val track = TvJsonCodec.decodeLibrary(legacy).tracks.single()
+        assertEquals(0L, track.lyricOffsetMs)
+        assertEquals(emptyList<String>(), track.genres)
+        assertEquals(0, track.bpm)
+        assertEquals(false, track.musicMetadataFetched)
     }
 
     @Test

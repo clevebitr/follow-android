@@ -18,7 +18,7 @@
 - 工程：`settings.gradle.kts` 引入 `:tvApp`；`tvApp/build.gradle.kts` 使用 AGP 9.4 内置 Kotlin，
   `minSdk 14`、`targetSdk 35`、Java/Kotlin 目标 1.8，支持版本注入与共用发布签名配置（`-PfollowDebugSigning=true` 可调试签名）。
 - 清单与资源：网络/组播锁权限、launcher 与 leanback launcher 双入口、`tv_version` 深色 Holo 主题、
-  `tv_banner.xml`、`tv_row_background.xml` 状态选择器。
+  `drawable-*/tv_banner.png` 多密度横幅、`tv_row_background.xml` 状态选择器。
 - 代码位于 `tvApp/src/main/kotlin/dev/follow/tv/`：
   - `core/`：模型、组织者拆分、匹配、链接识别、`LanPush` 协议与合并规则、`JsonCodec`、`LrcParser`、`LyricQueryBuilder`。
   - `storage/TvStorage.kt`：`filesDir/follow-tv` 下 JSON 原子存储（曲库/设置/歌词/封面/音频缓存路径）。

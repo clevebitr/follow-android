@@ -42,6 +42,9 @@ import dev.follow.tv.playback.PlayerState
 import dev.follow.tv.push.PushStatus
 import java.util.Locale
 
+/** 手动请求音乐标签时已有一个请求在途的提示。 */
+private const val METADATA_FETCHING_MESSAGE = "正在获取音乐标签…"
+
 /**
  * TV 端唯一 Activity。
  *
@@ -73,13 +76,31 @@ class MainActivity : Activity(), AppListener {
     private var metadataQuery = ""
     private var metadataResults: List<LyricCandidate> = emptyList()
     private var metadataSearching = false
+    private var metadataFetching = false
     private var metadataMessage: String? = null
+    private var metadataFetchMessage: String? = null
+    private var metadataEditView: EditText? = null
 
-    private val colorBg by lazy { resources.getColor(R.color.tv_background) }
-    private val colorSurface by lazy { resources.getColor(R.color.tv_surface) }
+    private var lyricOverlay: View? = null
+    private var lyricTrackId: String? = null
+    private var lyricQuery = ""
+    private var lyricResults: List<LyricCandidate> = emptyList()
+    private var lyricSearching = false
+    private var lyricMessage: String? = null
+    private var lyricRequestToken = 0L
+
+    private var offsetOverlay: View? = null
+    private var offsetTrackId: String? = null
+    private var offsetDraft = ""
+    private var offsetError = false
+    private var offsetViews: OffsetViews? = null
+    private var lastLyricHeader = ""
+
     private val colorText by lazy { resources.getColor(R.color.tv_text_primary) }
     private val colorSecondary by lazy { resources.getColor(R.color.tv_text_secondary) }
     private val colorAccent by lazy { resources.getColor(R.color.tv_accent) }
+    private val colorAccentStrong by lazy { resources.getColor(R.color.tv_accent_strong) }
+    private val colorAccentOn by lazy { resources.getColor(R.color.tv_accent_on) }
 
     private enum class Screen { LIBRARY, PLAYLISTS, PLAYLIST_DETAIL, PLAYER, SETTINGS }
 
@@ -87,6 +108,7 @@ class MainActivity : Activity(), AppListener {
         val title: TextView,
         val artist: TextView,
         val album: TextView,
+        val metaLine: TextView,
         val cover: ImageView,
         val progress: ProgressBar,
         val time: TextView,
@@ -98,16 +120,38 @@ class MainActivity : Activity(), AppListener {
         val lyricSource: TextView,
     )
 
+    private class OffsetViews(
+        val value: TextView,
+        val input: EditText,
+        val hint: TextView,
+        val reset: Button,
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = AppController(this)
         controller.listener = this
         coverLoader = CoverLoader(controller.storage, java.util.concurrent.Executors.newSingleThreadExecutor(), mainHandler)
-        rootFrame = FrameLayout(this).apply { setBackgroundColor(colorBg) }
+        rootFrame = FrameLayout(this).apply { setBackgroundResource(R.drawable.tv_background) }
         content = FrameLayout(this)
         rootFrame.addView(content, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
+        val tvBadge = textView(getString(R.string.tv_badge), 11f, colorAccentOn, true).apply {
+            setBackgroundResource(R.drawable.tv_badge_background)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            isFocusable = false
+            isClickable = false
+            alpha = 0.9f
+        }
+        rootFrame.addView(tvBadge, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END,
+        ).apply {
+            rightMargin = dp(16)
+            bottomMargin = dp(12)
+        })
         setContentView(rootFrame)
         showLibrary()
     }
@@ -130,11 +174,20 @@ class MainActivity : Activity(), AppListener {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        // 推送确认层始终位于最上层，显示期间返回键不关闭其它覆盖层。
+        if (incomingOverlay != null) return
+        if (offsetOverlay != null) {
+            closeOffsetOverlay()
+            return
+        }
+        if (lyricOverlay != null) {
+            closeLyricOverlay()
+            return
+        }
         if (metadataOverlay != null) {
             closeMetadataOverlay()
             return
         }
-        if (incomingOverlay != null) return
         when (screen) {
             Screen.PLAYER -> {
                 screen = backScreen
@@ -207,7 +260,17 @@ class MainActivity : Activity(), AppListener {
 
     override fun onLyricsChanged() {
         lastLyricIndex = -2
+        lastLyricHeader = ""
         if (screen == Screen.PLAYER) renderLyrics(controller.player.currentPositionMs())
+    }
+
+    override fun onMetadataChanged(trackId: String) {
+        if (screen == Screen.PLAYER) updatePlayerViews()
+        if (metadataOverlay != null && metadataTrackId == trackId) {
+            // 后台补取完成后不再保留「正在获取」提示，避免按钮恢复可点而文案停在进行中。
+            if (metadataFetchMessage == METADATA_FETCHING_MESSAGE) metadataFetchMessage = null
+            renderMetadataOverlay()
+        }
     }
 
     override fun onToast(message: String) {
@@ -263,10 +326,7 @@ class MainActivity : Activity(), AppListener {
     private fun showLibrary() {
         playerViews = null
         content.removeAllViews()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorBg)
-        }
+        val root = newScreenRoot()
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (searchQuery.isNotBlank()) {
             actions.add("清除搜索" to {
@@ -292,7 +352,13 @@ class MainActivity : Activity(), AppListener {
         }
         if (searchQuery.isNotBlank()) {
             root.addView(textView("筛选「$searchQuery」：${tracks.size} 首", 14f, colorSecondary, false).apply {
-                setPadding(dp(24), 0, dp(24), dp(8))
+                setBackgroundResource(R.drawable.tv_chip_background)
+                setPadding(dp(14), dp(7), dp(14), dp(7))
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                leftMargin = dp(28)
+                bottomMargin = dp(10)
             })
         }
         if (tracks.isEmpty()) {
@@ -352,10 +418,7 @@ class MainActivity : Activity(), AppListener {
     private fun showPlaylists() {
         playerViews = null
         content.removeAllViews()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorBg)
-        }
+        val root = newScreenRoot()
         root.addView(buildTopBar("歌单", listOf(
             "返回曲库" to { goLibrary() },
             "新建歌单" to {
@@ -426,10 +489,7 @@ class MainActivity : Activity(), AppListener {
             return
         }
         content.removeAllViews()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorBg)
-        }
+        val root = newScreenRoot()
         val tracks = controller.playlistTracks(playlist)
         root.addView(buildTopBar(playlist.name, listOf(
             "返回歌单" to { goPlaylists() },
@@ -555,18 +615,21 @@ class MainActivity : Activity(), AppListener {
         playerState = controller.player.currentState()
         playerStateTrackId = playerState.trackId
         lastLyricIndex = -2
+        lastLyricHeader = ""
         val track = controller.player.currentTrack()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorBg)
-        }
+        val root = newScreenRoot()
         root.addView(buildTopBar("正在播放", listOf(
             "返回" to {
                 screen = backScreen
                 playlistId = backPlaylistId
                 showCurrentScreen()
             },
-            "重新匹配歌词" to { controller.reloadLyrics() },
+            "选择歌词" to { showLyricOverlay(track) },
+            "歌词偏移" to { showOffsetOverlay(track) },
+            "元数据" to {
+                val current = track ?: controller.player.currentTrack()
+                if (current == null) onToast("当前没有正在播放的曲目") else showMetadataOverlay(current)
+            },
             "曲库" to { goLibrary() },
         )))
 
@@ -582,51 +645,60 @@ class MainActivity : Activity(), AppListener {
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(24), dp(8), dp(24), dp(20))
+            setPadding(dp(24), dp(4), dp(24), dp(18))
         }
         val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundResource(R.drawable.tv_panel_background)
+            setPadding(dp(18), dp(16), dp(18), dp(14))
         }
         val cover = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(colorSurface)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setBackgroundResource(R.drawable.tv_cover_background)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
         }
         val screenHeightDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
-        val coverSizeDp = if (screenHeightDp < 620f) 168 else 240
+        val coverSizeDp = if (screenHeightDp < 620f) 150 else 210
         left.addView(cover, LinearLayout.LayoutParams(dp(coverSizeDp), dp(coverSizeDp)))
-        val title = textView(playerState.title.ifBlank { track?.title.orEmpty() }, 22f, colorText, true).apply {
+        val title = textView(playerState.title.ifBlank { track?.title.orEmpty() }, 24f, colorText, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
             maxLines = 1
         }
         val artist = textView(playerState.artist.ifBlank { track?.displayArtist.orEmpty() }, 15f, colorSecondary, false).apply {
             gravity = Gravity.CENTER
             maxLines = 1
         }
-        val album = textView(track?.album.orEmpty(), 13f, colorSecondary, false).apply {
+        val album = textView(track?.album.orEmpty().ifBlank { "未知专辑" }, 13f, colorSecondary, false).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }
+        val metaLine = textView(trackMetaText(track), 12f, colorAccent, false).apply {
             gravity = Gravity.CENTER
             maxLines = 1
         }
         left.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         left.addView(artist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         left.addView(album, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        left.addView(metaLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
+            progressDrawable = resources.getDrawable(R.drawable.tv_progress)
             isFocusable = false
         }
-        left.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)).apply {
+        left.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)).apply {
             topMargin = dp(10)
         })
-        val time = textView("00:00 / 00:00", 13f, colorSecondary, false).apply {
+        val time = textView("00:00 / 00:00", 12f, colorSecondary, false).apply {
             gravity = Gravity.CENTER
             typeface = Typeface.MONOSPACE
+            setPadding(0, dp(2), 0, 0)
         }
         left.addView(time, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val status = textView("", 13f, colorAccent, false).apply { gravity = Gravity.CENTER }
+        val status = textView("", 12f, colorAccent, false).apply { gravity = Gravity.CENTER }
         left.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
 
         val previous = buildActionButton("上一首") { controller.player.playPrevious() }
@@ -645,26 +717,31 @@ class MainActivity : Activity(), AppListener {
         controls.addView(next)
         left.addView(controls, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(6) })
+        ).apply { topMargin = dp(4) })
 
         val right = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), 0, 0, 0)
+            setBackgroundResource(R.drawable.tv_lyrics_background)
+            setPadding(dp(24), dp(16), dp(24), dp(16))
         }
         val source = textView("", 13f, colorSecondary, false)
-        right.addView(source)
+        source.gravity = Gravity.CENTER_VERTICAL
+        right.addView(source, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(24),
+        ))
         val lyrics = textView("", 22f, colorText, false).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setLineSpacing(dp(10).toFloat(), 1f)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(colorSurface)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(12).toFloat(), 1f)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
         }
         right.addView(lyrics, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
-        ).apply { topMargin = dp(8) })
+        ).apply { topMargin = dp(4) })
 
-        body.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f))
-        body.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f))
+        body.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f).apply {
+            rightMargin = dp(18)
+        })
+        body.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f))
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         content.addView(root, FrameLayout.LayoutParams(
@@ -674,6 +751,7 @@ class MainActivity : Activity(), AppListener {
             title = title,
             artist = artist,
             album = album,
+            metaLine = metaLine,
             cover = cover,
             progress = progress,
             time = time,
@@ -698,7 +776,8 @@ class MainActivity : Activity(), AppListener {
         playerStateTrackId = playerState.trackId
         views.title.text = playerState.title.ifBlank { track?.title.orEmpty() }
         views.artist.text = playerState.artist.ifBlank { track?.displayArtist.orEmpty().ifBlank { "未知艺人" } }
-        views.album.text = track?.album.orEmpty()
+        views.album.text = track?.album.orEmpty().ifBlank { "未知专辑" }
+        views.metaLine.text = trackMetaText(track)
         views.playPause.text = if (playerState.isPlaying) "暂停" else "播放"
         views.playPause.isEnabled = !playerState.loading
         views.previous.isEnabled = playerState.hasPrevious
@@ -714,27 +793,30 @@ class MainActivity : Activity(), AppListener {
 
     private fun renderLyrics(positionMs: Long) {
         val views = playerViews ?: return
+        val track = controller.player.currentTrack()
+        val offsetMs = track?.lyricOffsetMs ?: 0L
         val document = controller.currentLyrics
         if (controller.lyricsLoading) {
+            setLyricHeader("歌词加载中…", views)
             if (lastLyricIndex != -3) {
                 views.lyrics.text = "正在匹配歌词…"
-                views.lyricSource.text = ""
                 lastLyricIndex = -3
             }
             return
         }
         if (document == null || document.lines.isEmpty()) {
+            setLyricHeader("未匹配到歌词    偏移：${formatOffset(offsetMs)}", views)
             if (lastLyricIndex != -4) {
-                views.lyrics.text = "暂无歌词"
-                views.lyricSource.text = ""
+                views.lyrics.text = "暂无歌词\n按「选择歌词」手动搜索，或调整偏移匹配节奏"
                 lastLyricIndex = -4
             }
             return
         }
-        views.lyricSource.text = document.sourceLabel
+        setLyricHeader("歌词来源：${document.sourceLabel.ifBlank { "未知" }}    偏移：${formatOffset(offsetMs)}", views)
+        val lyricPosition = positionMs - offsetMs
         var current = -1
         for (index in document.lines.indices) {
-            if (document.lines[index].startMs <= positionMs + 300L) current = index else break
+            if (document.lines[index].startMs <= lyricPosition + 300L) current = index else break
         }
         if (current < 0) current = 0
         if (current == lastLyricIndex) return
@@ -754,7 +836,7 @@ class MainActivity : Activity(), AppListener {
             )
             if (isCurrent) {
                 builder.setSpan(StyleSpan(Typeface.BOLD), begin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                builder.setSpan(RelativeSizeSpan(1.18f), begin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(RelativeSizeSpan(1.22f), begin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val translation = line.translation
             if (!translation.isNullOrBlank() && (isCurrent || index == current + 1)) {
@@ -762,11 +844,29 @@ class MainActivity : Activity(), AppListener {
                 val tBegin = builder.length
                 builder.append(translation)
                 builder.setSpan(ForegroundColorSpan(colorSecondary), tBegin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                builder.setSpan(RelativeSizeSpan(0.72f), tBegin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(RelativeSizeSpan(0.70f), tBegin, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         views.lyrics.text = builder
     }
+
+    private fun setLyricHeader(header: String, views: PlayerViews) {
+        if (lastLyricHeader == header) return
+        lastLyricHeader = header
+        views.lyricSource.text = header
+    }
+
+    private fun trackMetaText(track: TvTrack?): String {
+        if (track == null) return ""
+        val parts = mutableListOf<String>()
+        if (track.genres.isNotEmpty()) parts.add(track.genres.joinToString(" / "))
+        if (track.bpm > 0) parts.add("BPM ${track.bpm}")
+        if (track.language.isNotBlank()) parts.add(track.language)
+        return parts.joinToString(" · ")
+    }
+
+    private fun formatOffset(offsetMs: Long): String =
+        if (offsetMs > 0L) "+${offsetMs}ms" else "${offsetMs}ms"
 
     private fun buildActionButton(label: String, onClick: () -> Unit): Button =
         Button(this).apply {
@@ -774,7 +874,7 @@ class MainActivity : Activity(), AppListener {
             isAllCaps = false
             setTextColor(colorText)
             textSize = 14f
-            setBackgroundResource(R.drawable.tv_row_background)
+            setBackgroundResource(R.drawable.tv_button_background)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             isFocusable = true
             setOnClickListener { onClick() }
@@ -788,10 +888,7 @@ class MainActivity : Activity(), AppListener {
     private fun showSettings() {
         playerViews = null
         content.removeAllViews()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorBg)
-        }
+        val root = newScreenRoot()
         root.addView(buildTopBar("设置", listOf(
             "返回曲库" to { goLibrary() },
             "正在播放" to { openPlayer() },
@@ -805,8 +902,8 @@ class MainActivity : Activity(), AppListener {
         val status = controller.pushStatus
         val toggle = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.tv_row_background)
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setBackgroundResource(R.drawable.tv_button_background)
+            setPadding(dp(22), dp(18), dp(22), dp(18))
             isFocusable = true
             isClickable = true
             setOnClickListener { controller.setReceiveEnabled(!enabled) }
@@ -887,7 +984,7 @@ class MainActivity : Activity(), AppListener {
         val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(220, 0, 0, 0)) }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorSurface)
+            setBackgroundResource(R.drawable.tv_panel_background)
             setPadding(dp(32), dp(24), dp(32), dp(24))
         }
         panel.addView(textView("收到推送", 26f, colorText, true))
@@ -944,11 +1041,15 @@ class MainActivity : Activity(), AppListener {
     // ---------------------------------------------------------------- 元数据匹配面板
 
     private fun showMetadataOverlay(track: TvTrack) {
-        metadataTrackId = track.id
-        metadataQuery = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+        val current = controller.trackById(track.id) ?: track
+        metadataTrackId = current.id
+        metadataQuery = listOf(current.title, current.artist).filter { it.isNotBlank() }.joinToString(" ")
         metadataResults = emptyList()
         metadataSearching = false
+        metadataFetching = false
         metadataMessage = null
+        metadataFetchMessage = null
+        metadataEditView = null
         renderMetadataOverlay()
     }
 
@@ -956,46 +1057,99 @@ class MainActivity : Activity(), AppListener {
         metadataOverlay?.let { rootFrame.removeView(it) }
         metadataOverlay = null
         metadataTrackId = null
+        metadataEditView = null
         metadataResults = emptyList()
         metadataSearching = false
+        metadataFetching = false
+        metadataMessage = null
+        metadataFetchMessage = null
         refreshIncomingOverlay()
     }
 
     private fun renderMetadataOverlay() {
+        val previousEdit = metadataEditView
+        val previousDraft = previousEdit?.text?.toString()
+        val previousFocused = previousEdit?.isFocused == true
         metadataOverlay?.let { rootFrame.removeView(it) }
         metadataOverlay = null
+        metadataEditView = null
         val trackId = metadataTrackId ?: return
         val track = controller.trackById(trackId)
         if (track == null) {
             metadataTrackId = null
             return
         }
-        val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(230, 0, 0, 0)) }
+        val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(228, 0, 0, 0)) }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorSurface)
+            setBackgroundResource(R.drawable.tv_panel_background)
             setPadding(dp(28), dp(20), dp(28), dp(20))
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(textView("匹配元数据：${track.title}", 22f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(textView("元数据", 24f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(buildActionButton("关闭") { closeMetadataOverlay() })
         panel.addView(header)
+        panel.addView(textView("${track.title} · ${track.displayArtist.ifBlank { "未知艺人" }}", 13f, colorSecondary, false).apply {
+            maxLines = 1
+            setPadding(0, dp(4), 0, dp(6))
+        })
+        val info = buildString {
+            append("艺人 ").append(track.displayArtist.ifBlank { "—" })
+            append("    专辑 ").append(track.album.ifBlank { "—" })
+            append("    时长 ").append(if (track.durationMs > 0L) formatTime(track.durationMs) else "—")
+        }
+        panel.addView(textView(info, 13f, colorSecondary, false).apply {
+            maxLines = 1
+            setPadding(0, 0, 0, dp(2))
+        })
+        val tagText = buildString {
+            append("曲风 ").append(if (track.genres.isEmpty()) "—" else track.genres.joinToString(" / "))
+            append("    BPM ").append(if (track.bpm > 0) track.bpm.toString() else "—")
+            append("    语种 ").append(track.language.ifBlank { "—" })
+            if (track.tags.isNotEmpty()) append("    标签 ").append(track.tags.joinToString("、"))
+        }
+        panel.addView(textView(tagText, 13f, colorAccent, false).apply {
+            maxLines = 2
+            setPadding(0, 0, 0, dp(8))
+        })
+        val fetchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        fetchRow.addView(buildActionButton(if (metadataFetching) "正在获取…" else "获取音乐标签") {
+            if (metadataFetching) return@buildActionButton
+            metadataFetching = true
+            metadataFetchMessage = METADATA_FETCHING_MESSAGE
+            renderMetadataOverlay()
+            controller.fetchMusicMetadata(trackId) { error ->
+                if (metadataTrackId != trackId || metadataOverlay == null) return@fetchMusicMetadata
+                metadataFetching = false
+                metadataFetchMessage = error ?: "音乐标签已更新"
+                renderMetadataOverlay()
+            }
+        })
+        val fetchMessage = metadataFetchMessage
+        if (!fetchMessage.isNullOrBlank()) {
+            fetchRow.addView(textView(fetchMessage, 13f, colorSecondary, false))
+        }
+        panel.addView(fetchRow)
         val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(4), 0, dp(8))
         }
         val edit = EditText(this).apply {
-            setText(metadataQuery)
+            setText(previousDraft ?: metadataQuery)
             setHint("输入歌名与艺人")
             setSingleLine(true)
             setTextColor(colorText)
             setHintTextColor(colorSecondary)
             inputType = InputType.TYPE_CLASS_TEXT
-            setBackgroundColor(Color.rgb(45, 45, 45))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundResource(R.drawable.tv_input_background)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
         }
-        val search = buildActionButton("搜索") {
+        val search = buildActionButton("搜索歌曲信息") {
             val query = edit.text.toString().trim()
             if (query.isEmpty()) {
                 onToast("请输入搜索关键词")
@@ -1024,36 +1178,377 @@ class MainActivity : Activity(), AppListener {
         if (!message.isNullOrBlank()) {
             panel.addView(textView(message, 14f, colorSecondary, false).apply { setPadding(0, dp(4), 0, dp(8)) })
         }
-        val list = buildListView()
-        list.adapter = CandidateAdapter(metadataResults)
-        list.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
-            val candidate = metadataResults.getOrNull(position) ?: return@OnItemClickListener
-            closeMetadataOverlay()
-            controller.applyMetadata(trackId, candidate) { updated ->
-                if (updated != null) onToast("已更新为：${updated.title}")
+        var list: ListView? = null
+        if (metadataResults.isNotEmpty()) {
+            val candidateList = buildListView()
+            candidateList.adapter = CandidateAdapter(metadataResults)
+            candidateList.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+                val candidate = metadataResults.getOrNull(position) ?: return@OnItemClickListener
+                closeMetadataOverlay()
+                controller.applyMetadata(trackId, candidate) { updated ->
+                    if (updated != null) onToast("已更新为：${updated.title}") else onToast("曲目已不存在")
+                }
             }
+            candidateList.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(190),
+            )
+            panel.addView(candidateList)
+            list = candidateList
         }
-        panel.addView(list, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(300),
-        ))
-        overlay.addView(panel, FrameLayout.LayoutParams(dp(860), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        overlay.addView(panel, FrameLayout.LayoutParams(dp(900), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         rootFrame.addView(overlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         metadataOverlay = overlay
-        if (metadataResults.isNotEmpty()) list.requestFocus() else edit.requestFocus()
+        metadataEditView = edit
+        if (list != null) {
+            list.requestFocus()
+        } else {
+            edit.requestFocus()
+            if (previousFocused) edit.setSelection(edit.text.length)
+        }
         refreshIncomingOverlay()
     }
 
+    // ---------------------------------------------------------------- 歌词选择面板
+
+    private fun showLyricOverlay(track: TvTrack?) {
+        val current = track?.let { controller.trackById(it.id) } ?: controller.player.currentTrack()
+        if (current == null) {
+            onToast("当前没有正在播放的曲目")
+            return
+        }
+        lyricTrackId = current.id
+        lyricQuery = listOf(current.artist, current.title).filter { it.isNotBlank() }.joinToString(" ")
+        lyricResults = emptyList()
+        lyricSearching = false
+        lyricMessage = null
+        lyricRequestToken += 1
+        renderLyricOverlay()
+        if (lyricQuery.isNotBlank()) runLyricSearch()
+    }
+
+    private fun closeLyricOverlay() {
+        lyricRequestToken += 1
+        lyricOverlay?.let { rootFrame.removeView(it) }
+        lyricOverlay = null
+        lyricTrackId = null
+        lyricResults = emptyList()
+        lyricSearching = false
+        lyricMessage = null
+        playerViews?.playPause?.requestFocus()
+        refreshIncomingOverlay()
+    }
+
+    private fun runLyricSearch() {
+        val trackId = lyricTrackId ?: return
+        val query = lyricQuery.trim()
+        if (query.isEmpty()) {
+            onToast("请输入歌名或艺人")
+            return
+        }
+        val token = ++lyricRequestToken
+        lyricSearching = true
+        lyricMessage = "正在搜索歌词候选…"
+        lyricResults = emptyList()
+        renderLyricOverlay()
+        controller.searchLyrics(query) { results ->
+            if (lyricOverlay == null || lyricTrackId != trackId || token != lyricRequestToken) return@searchLyrics
+            lyricSearching = false
+            lyricResults = results
+            lyricMessage = if (results.isEmpty()) "没有搜到歌词候选，换个关键词试试" else null
+            renderLyricOverlay()
+        }
+    }
+
+    private fun renderLyricOverlay() {
+        lyricOverlay?.let { rootFrame.removeView(it) }
+        lyricOverlay = null
+        val trackId = lyricTrackId ?: return
+        val track = controller.trackById(trackId) ?: controller.player.currentTrack()
+        if (track == null || track.id != trackId) {
+            lyricTrackId = null
+            return
+        }
+        val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(228, 0, 0, 0)) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.tv_panel_background)
+            setPadding(dp(28), dp(20), dp(28), dp(20))
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(textView("选择歌词", 24f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(buildActionButton("关闭") { closeLyricOverlay() })
+        panel.addView(header)
+        panel.addView(textView("${track.title} · ${track.displayArtist.ifBlank { "未知艺人" }}", 13f, colorSecondary, false).apply {
+            maxLines = 1
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val edit = EditText(this).apply {
+            setText(lyricQuery)
+            setHint("输入歌名与艺人")
+            setSingleLine(true)
+            setTextColor(colorText)
+            setHintTextColor(colorSecondary)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setBackgroundResource(R.drawable.tv_input_background)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        val search = buildActionButton("搜索") {
+            lyricQuery = edit.text.toString().trim()
+            runLyricSearch()
+        }
+        val autoMatch = buildActionButton("自动匹配") {
+            closeLyricOverlay()
+            controller.reloadLyrics()
+            onToast("正在重新匹配歌词…")
+        }
+        searchRow.addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
+        })
+        searchRow.addView(search)
+        searchRow.addView(autoMatch)
+        panel.addView(searchRow)
+        val message = lyricMessage
+        if (!message.isNullOrBlank()) {
+            panel.addView(textView(message, 14f, colorSecondary, false).apply { setPadding(0, dp(2), 0, dp(8)) })
+        }
+        var list: ListView? = null
+        if (lyricResults.isNotEmpty()) {
+            val candidateList = buildListView()
+            candidateList.adapter = CandidateAdapter(lyricResults)
+            candidateList.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
+                if (lyricSearching) return@OnItemClickListener
+                val candidate = lyricResults.getOrNull(position) ?: return@OnItemClickListener
+                lyricSearching = true
+                lyricMessage = "正在加载歌词…"
+                renderLyricOverlay()
+                controller.applyLyricCandidate(trackId, candidate) { ok, error ->
+                    if (lyricOverlay == null || lyricTrackId != trackId) return@applyLyricCandidate
+                    if (ok) {
+                        closeLyricOverlay()
+                        onToast("已切换歌词")
+                    } else {
+                        lyricSearching = false
+                        lyricMessage = error ?: "歌词加载失败"
+                        renderLyricOverlay()
+                    }
+                }
+            }
+            candidateList.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(270),
+            )
+            panel.addView(candidateList)
+            list = candidateList
+        }
+        overlay.addView(panel, FrameLayout.LayoutParams(dp(880), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        rootFrame.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        lyricOverlay = overlay
+        if (list != null && !lyricSearching) list.requestFocus() else edit.requestFocus()
+        refreshIncomingOverlay()
+    }
+
+    // ---------------------------------------------------------------- 歌词偏移面板
+
+    private fun showOffsetOverlay(track: TvTrack?) {
+        val current = track?.let { controller.trackById(it.id) } ?: controller.player.currentTrack()
+        if (current == null) {
+            onToast("当前没有正在播放的曲目")
+            return
+        }
+        offsetTrackId = current.id
+        offsetDraft = current.lyricOffsetMs.toString()
+        offsetError = false
+        renderOffsetOverlay()
+    }
+
+    private fun closeOffsetOverlay() {
+        offsetOverlay?.let { rootFrame.removeView(it) }
+        offsetOverlay = null
+        offsetTrackId = null
+        offsetViews = null
+        offsetError = false
+        playerViews?.playPause?.requestFocus()
+        refreshIncomingOverlay()
+    }
+
+    private fun applyOffsetStep(trackId: String, deltaMs: Long) {
+        controller.adjustLyricOffset(trackId, deltaMs)
+        val track = controller.trackById(trackId) ?: return
+        offsetDraft = track.lyricOffsetMs.toString()
+        offsetError = false
+        updateOffsetOverlay(trackId)
+    }
+
+    private fun applyOffsetDraft(trackId: String) {
+        val parsed = offsetDraft.trim().toLongOrNull()
+        if (parsed == null) {
+            offsetError = true
+            updateOffsetOverlay(trackId)
+            return
+        }
+        offsetError = false
+        controller.updateLyricOffset(trackId, parsed)
+        val track = controller.trackById(trackId) ?: return
+        offsetDraft = track.lyricOffsetMs.toString()
+        updateOffsetOverlay(trackId)
+    }
+
+    private fun updateOffsetOverlay(trackId: String) {
+        val views = offsetViews ?: return
+        if (offsetTrackId != trackId) return
+        val track = controller.trackById(trackId) ?: return
+        views.value.text = formatOffset(track.lyricOffsetMs)
+        views.reset.isEnabled = track.lyricOffsetMs != 0L
+        views.hint.text = if (offsetError) "请输入整数，例如 350 或 -120" else "正数表示歌词比声音晚出现，负数表示提前出现"
+        views.hint.setTextColor(if (offsetError) colorAccentStrong else colorSecondary)
+        if (views.input.text.toString() != offsetDraft) {
+            views.input.setText(offsetDraft)
+            views.input.setSelection(views.input.text.length)
+        }
+    }
+
+    private fun renderOffsetOverlay() {
+        offsetOverlay?.let { rootFrame.removeView(it) }
+        offsetOverlay = null
+        offsetViews = null
+        val trackId = offsetTrackId ?: return
+        val track = controller.trackById(trackId) ?: controller.player.currentTrack()
+        if (track == null || track.id != trackId) {
+            offsetTrackId = null
+            return
+        }
+        val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(228, 0, 0, 0)) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.tv_panel_background)
+            setPadding(dp(30), dp(20), dp(30), dp(20))
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(textView("歌词偏移", 24f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(buildActionButton("关闭") { closeOffsetOverlay() })
+        panel.addView(header)
+        panel.addView(textView("${track.title} · ${track.displayArtist.ifBlank { "未知艺人" }}", 13f, colorSecondary, false).apply {
+            maxLines = 1
+            setPadding(0, dp(4), 0, dp(10))
+        })
+        val value = textView(formatOffset(track.lyricOffsetMs), 34f, colorAccent, true).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+        }
+        panel.addView(value, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val hint = textView(
+            if (offsetError) "请输入整数，例如 350 或 -120" else "正数表示歌词比声音晚出现，负数表示提前出现",
+            13f,
+            if (offsetError) colorAccentStrong else colorSecondary,
+            false,
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(10))
+        }
+        panel.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val coarseRow = buildOffsetStepRow("粗调", listOf(
+            "-0.5秒" to -500L,
+            "-0.1秒" to -100L,
+            "+0.1秒" to 100L,
+            "+0.5秒" to 500L,
+        )) { delta -> applyOffsetStep(trackId, delta) }
+        panel.addView(coarseRow)
+        val fineRow = buildOffsetStepRow("细调", listOf(
+            "-10ms" to -10L,
+            "-5ms" to -5L,
+            "+5ms" to 5L,
+            "+10ms" to 10L,
+        )) { delta -> applyOffsetStep(trackId, delta) }
+        panel.addView(fineRow)
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(6))
+        }
+        val input = EditText(this).apply {
+            setText(offsetDraft)
+            setHint("手动输入毫秒，例如 350 或 -120")
+            setSingleLine(true)
+            setTextColor(colorText)
+            setHintTextColor(colorSecondary)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            setBackgroundResource(R.drawable.tv_input_background)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        val applyButton = buildActionButton("应用") {
+            offsetDraft = input.text.toString().trim()
+            applyOffsetDraft(trackId)
+        }
+        val reset = buildActionButton("重置") {
+            controller.resetLyricOffset(trackId)
+            offsetDraft = "0"
+            offsetError = false
+            updateOffsetOverlay(trackId)
+        }
+        reset.isEnabled = track.lyricOffsetMs != 0L
+        inputRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
+        })
+        inputRow.addView(applyButton)
+        inputRow.addView(reset)
+        panel.addView(inputRow)
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(6), 0, 0)
+        }
+        footer.addView(textView("调整立即保存，按曲目沿用", 12f, colorSecondary, false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        footer.addView(buildActionButton("完成") { closeOffsetOverlay() })
+        panel.addView(footer)
+        overlay.addView(panel, FrameLayout.LayoutParams(dp(780), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        rootFrame.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        offsetOverlay = overlay
+        offsetViews = OffsetViews(value = value, input = input, hint = hint, reset = reset)
+        val firstStep = coarseRow.getChildAt(1) as? Button
+        firstStep?.requestFocus()
+        refreshIncomingOverlay()
+    }
+
+    private fun buildOffsetStepRow(label: String, steps: List<Pair<String, Long>>, onStep: (Long) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        row.addView(textView(label, 14f, colorSecondary, false), LinearLayout.LayoutParams(dp(46), ViewGroup.LayoutParams.WRAP_CONTENT))
+        steps.forEach { (text, delta) ->
+            val button = buildActionButton(text) { onStep(delta) }
+            row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = dp(6)
+            })
+        }
+        return row
+    }
+
     // ---------------------------------------------------------------- 通用组件
+
+    private fun newScreenRoot(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.tv_background)
+    }
 
     private fun buildTopBar(title: String, actions: List<Pair<String, () -> Unit>>): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(10))
+            setPadding(dp(28), dp(18), dp(28), dp(12))
         }
-        bar.addView(textView(title, 26f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(textView(title, 28f, colorText, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.forEach { (label, action) ->
             bar.addView(buildActionButton(label, action))
         }
@@ -1064,7 +1559,7 @@ class MainActivity : Activity(), AppListener {
         divider = null
         setSelector(R.drawable.tv_row_background)
         setCacheColorHint(Color.TRANSPARENT)
-        setPadding(dp(16), 0, dp(16), dp(8))
+        setPadding(dp(24), 0, dp(24), dp(30))
         setClipToPadding(false)
         isFocusable = true
     }
@@ -1072,13 +1567,13 @@ class MainActivity : Activity(), AppListener {
     private fun buildRow(title: String, detail: String): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(20), dp(14), dp(20), dp(14))
             isFocusable = false
         }
-        row.addView(textView(title, 18f, colorText, false).apply { maxLines = 1 })
+        row.addView(textView(title, 19f, colorText, false).apply { maxLines = 1 })
         row.addView(textView(detail, 13f, colorSecondary, false).apply {
             maxLines = 1
-            setPadding(0, dp(3), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         })
         return row
     }
@@ -1088,6 +1583,7 @@ class MainActivity : Activity(), AppListener {
             this.text = text
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            includeFontPadding = false
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
@@ -1107,7 +1603,7 @@ class MainActivity : Activity(), AppListener {
             setTextColor(colorText)
             setHintTextColor(colorSecondary)
             inputType = InputType.TYPE_CLASS_TEXT
-            setBackgroundColor(Color.rgb(45, 45, 45))
+            setBackgroundResource(R.drawable.tv_input_background)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val container = FrameLayout(this).apply {
@@ -1211,6 +1707,7 @@ class MainActivity : Activity(), AppListener {
                 item.artist,
                 item.album,
                 if (item.provider == "netease") "网易云" else "QQ 音乐",
+                if (item.durationMs > 0L) formatTime(item.durationMs) else "",
             ).filter { it.isNotBlank() }.joinToString(" · ")
             (row.getChildAt(1) as TextView).text = detail
             return row

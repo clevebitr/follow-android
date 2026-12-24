@@ -7,7 +7,7 @@ TV 版是面向 Android 4.0（API 14）设备的独立变种，以独立模块 `
 Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
 
 功能范围为「完整曲库核心版」：接收手机与桌面端的局域网推送并确认导入、浏览曲库与歌单、在线解析并播放哔哩哔哩曲目、
-显示整行歌词与翻译、导入哔哩哔哩链接、匹配元数据、设置（推送接收开关与缓存清理）。
+显示整行歌词与翻译、手动选择歌词、按曲目调整歌词偏移、导入哔哩哔哩链接、匹配并自动获取元数据、设置（推送接收开关与缓存清理）。
 不包含悬浮歌词、媒体通知、WebDAV 同步、备份、账号、统计、趋势榜、DLNA 投送，也不提供推送发送端界面。
 
 ## 目录
@@ -32,11 +32,11 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
   `TextMatch.kt`、`ArtistNames.kt`。均为纯 Kotlin 或仅依赖 `org.json` 的纯函数。
 - `storage/TvStorage.kt`：应用私有目录下的 JSON 读写与缓存路径，见下一节。
 - `net/`：`HttpLite.kt` 基于 `HttpURLConnection` 的同步请求；`BilibiliClient.kt` 解析视频、音轨与字幕；
-  `LyricsRepository.kt` 对接网易云与 QQ 音乐的歌词、搜索候选与封面。
+  `LyricsRepository.kt` 对接网易云与 QQ 音乐的歌词、搜索候选与封面；`TrackMetadataRepository.kt` 获取曲风、标签、BPM 与语种。
 - `push/`：`HttpPushServer.kt` 纯 `ServerSocket` 的推送端点；`MdnsResponder.kt` 手写 DNS wire 响应与公告；
   `PushReceiver.kt` 管理服务启停、组播锁与状态回调。
 - `playback/TvPlayer.kt`：平台 `MediaPlayer` 播放、队列与音频缓存下载。
-- `ui/MainActivity.kt`：唯一 Activity，多屏状态机与两个覆盖层；`ui/CoverLoader.kt`：封面内存与磁盘缓存。
+- `ui/MainActivity.kt`：唯一 Activity，多屏状态机与歌词选择、歌词偏移、元数据、推送确认覆盖层；`ui/CoverLoader.kt`：封面内存与磁盘缓存。
 - `AppController.kt`：状态与业务入口，持有曲库、设置、收件队列与播放器；公共方法经 `ExecutorService` 在后台执行，
   结果统一用主线程 `Handler` 写回界面；界面回调集合为 `AppListener`。
 
@@ -103,10 +103,14 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
   失败回退 `/api/search/get`，用互斥锁与 400 毫秒间隔串行节流；QQ 先取 `fcg_query_lyric_new.fcg`，
   再回退到 `musicu.fcg` 的 `PlayLyricInfo`。
 - 匹配候选按标题相似度与时长差打分；歌词需至少 4 行，曲目时长已知时末行时间与曲目时长之差不超过
-  20 秒与时长两成中的较大值；结果写入 `lyrics/` 缓存，播放页「重新匹配歌词」删除缓存后重取。
-- 播放页歌词展示当前行前后各两行，当前行加粗放大并高亮，当前行与下一行可显示译文。
+  20 秒与时长两成中的较大值；结果写入 `lyrics/` 缓存，播放页「选择歌词」可手动搜索并替换缓存。
+- 播放页歌词展示当前行前后各两行，当前行加粗放大并高亮，当前行与下一行可显示译文；歌词时间 = 播放位置 - 曲目偏移。
+- 歌词偏移按曲目保存，支持粗调（±0.5/0.1 秒）、细调（±5/10 毫秒）、手填毫秒与重置，范围 ±60 秒；
+  偏移覆盖层调整后立即生效并写入 `library.json`，重启与换曲后沿用。
 - 元数据匹配覆盖层用同一套候选搜索（依次查询网易云与 QQ，单家失败不影响另一家），选中后回填标题、艺人、专辑、
   封面与时长，删除旧歌词缓存并在当前曲目上立即重取歌词，同时更新播放队列中的曲目副本但不中断播放。
+- 音乐标签由 `TrackMetadataRepository` 匹配候选后读取网易云音乐百科与 QQ 详情，合并曲风、标签、BPM 与语种；
+  播放开始时自动补取一次，元数据覆盖层也可手动刷新并展示结果。
 
 ### 界面与方向键操作
 
@@ -114,10 +118,11 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
   `PLAYER`（播放与歌词）、`SETTINGS`（接收开关、设备信息、清空缓存与存储路径）。
 - 曲库与歌单列表使用 `ListView` + `BaseAdapter` 并持有焦点；按确认键播放或进入，按右方向键或菜单键弹出曲目/歌单操作
   （播放、加入歌单、匹配元数据、移除；歌单支持重命名、删除与播放全部）。
-- 顶部操作栏为可聚焦按钮；返回键按层级退回（覆盖层、播放页、歌单详情、歌单/设置、曲库），
-  收到推送确认层显示期间返回键不关闭。
+- 顶部操作栏为可聚焦按钮；播放页顶栏提供返回、选择歌词、歌词偏移、元数据与曲库入口；返回键按层级退回
+  （覆盖层、播放页、歌单详情、歌单/设置、曲库），收到推送确认层显示期间返回键不关闭。
+- 界面使用深色渐变背景、圆角面板卡片、焦点描边按钮与自定义进度条；右下角常驻 TV 徽章，应用图标与横幅也使用安卓端四条声波 logo 并在右下角带 TV 徽章。
 - 文本输入与确认使用平台 `AlertDialog` 与 `EditText`；提示使用 `Toast`；界面锁定横屏，主题为 Holo 深色。
-- 收到推送确认与元数据匹配使用 `FrameLayout` 覆盖层叠在内容之上，覆盖层随状态刷新重建。
+- 收到推送确认、元数据、歌词选择与歌词偏移使用 `FrameLayout` 覆盖层叠在内容之上，覆盖层随状态刷新重建。
 
 ### 前台生命周期与接收开关
 
@@ -140,6 +145,7 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
 - `targetSdk = 35`：满足应用商店最低目标版本要求，避开 `ExpiredTargetSdkVersion`；同时避开 API 36+ 的
   预测返回手势检查 `GestureBackNavigation`（当前返回键实现仍走 `onBackPressed`）。compileSdk 37 与 targetSdk 35
   的差值会保留一条 `OldTargetApi` 警告。
+- 图标与横幅使用多密度 PNG（`mipmap-*` 与 `drawable-*`），不依赖 API 21+ 矢量绘制；应用图标与横幅右下角带 TV 徽章。
 - 清单声明 INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE、CHANGE_WIFI_MULTICAST_STATE 权限，
   `android:usesCleartextTraffic="true"`（API 23+ 生效），launcher 与 leanback launcher 双入口，banner 适用于 API 21+。
 - 版本号支持 `-PfollowVersionName/-PfollowVersionCode` 注入，默认值与安卓端一致。
@@ -165,9 +171,10 @@ Ktor、JmDNS 与协程库，运行时第三方依赖只有 `kotlin-stdlib`。
 已验证：
 
 - `:tvApp:lintDebug` 通过（0 errors，仅剩 `OldTargetApi`、清单属性低版本不生效、Gradle 依赖版本提示等 warning）。
-- 单元测试 6 个测试类共 40 项通过：`CoreTest`（载荷编解码与校验、歌单合并占位、曲库 JSON、LRC）、
+- 单元测试 7 个测试类共 44 项通过：`CoreTest`（载荷编解码与校验、歌单合并占位、曲库 JSON 与新增字段、LRC）、
   `LanPushEdgeTest`（歌单与字段边界、去重、id 冲突）、`LrcParserEdgeTest`（多时间戳、offset、翻译 800ms 边界）、
-  `HttpLiteTest`（本地 HTTP 模拟服务与非法 URL）、`HttpPushServerTest`（info/push 状态码 200/400/403/404/405/413/429）、
+  `HttpLiteTest`（本地 HTTP 模拟服务与非法 URL）、`TrackMetadataParserTest`（网易云百科与 QQ 详情解析）、
+  `HttpPushServerTest`（info/push 状态码 200/400/403/404/405/413/429）、
   `MdnsWireTest`（名称编解码、压缩指针、查询解析、TXT/SRV/PTR/A 记录与响应结构）。
 - 开发过程中用真实 JmDNS 3.6.5 客户端验证 mDNS 响应可解析出实例名、端口、地址与中文 TXT。
 - Android API 37 模拟器（1920x1080 / density 320，模拟 TV 逻辑尺寸 960x540dp）实测：

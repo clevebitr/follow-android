@@ -71,6 +71,12 @@ object TvJsonCodec {
         track.localAudioPath?.let { put("localAudioPath", it) }
         put("pendingSource", track.pendingSource)
         track.lyricSource?.let { put("lyricSource", it) }
+        put("lyricOffsetMs", track.lyricOffsetMs)
+        put("genres", JSONArray().apply { track.genres.forEach { put(it) } })
+        put("tags", JSONArray().apply { track.tags.forEach { put(it) } })
+        put("bpm", track.bpm)
+        put("language", track.language)
+        put("musicMetadataFetched", track.musicMetadataFetched)
     }
 
     private fun trackFromJson(obj: JSONObject): TvTrack? {
@@ -89,6 +95,12 @@ object TvJsonCodec {
             localAudioPath = obj.optString("localAudioPath", "").takeIf { it.isNotEmpty() },
             pendingSource = obj.optBoolean("pendingSource", false),
             lyricSource = obj.optString("lyricSource", "").takeIf { it.isNotEmpty() },
+            lyricOffsetMs = obj.optLong("lyricOffsetMs", 0L),
+            genres = obj.optJSONArray("genres").stringList(),
+            tags = obj.optJSONArray("tags").stringList(),
+            bpm = obj.optInt("bpm", 0).coerceAtLeast(0),
+            language = obj.optString("language", ""),
+            musicMetadataFetched = obj.optBoolean("musicMetadataFetched", false),
         )
     }
 
@@ -118,6 +130,16 @@ object TvJsonCodec {
             description = obj.optString("description", ""),
             createdAtMs = obj.optLong("createdAtMs", 0L),
         )
+    }
+
+    private fun JSONArray?.stringList(): List<String> {
+        if (this == null) return emptyList()
+        val result = mutableListOf<String>()
+        for (index in 0 until length()) {
+            val value = optString(index, "")
+            if (value.isNotEmpty()) result += value
+        }
+        return result
     }
 
     private fun JSONArray?.objects(): List<JSONObject> {

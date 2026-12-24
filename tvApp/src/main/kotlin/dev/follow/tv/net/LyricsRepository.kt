@@ -25,10 +25,10 @@ class LyricsRepository(private val storage: TvStorage) {
 
     /**
      * 自动匹配歌词：已有本地缓存直接返回，否则按曲目信息检索并校验时长。
-     * 匹配或写入失败时返回 null，不抛异常。
+     * [writeCache] 为真时把新匹配结果写入缓存；由调用方统一写入时传假。匹配失败返回 null。
      */
-    fun autoMatch(track: TvTrack): TvLyricDocument? = try {
-        storage.readLyrics(track.id) ?: matchFromProviders(track)
+    fun autoMatch(track: TvTrack, writeCache: Boolean = true): TvLyricDocument? = try {
+        storage.readLyrics(track.id) ?: matchFromProviders(track, writeCache)
     } catch (error: Exception) {
         null
     }
@@ -80,12 +80,12 @@ class LyricsRepository(private val storage: TvStorage) {
         return secureImageUrl(fetched)
     }
 
-    private fun matchFromProviders(track: TvTrack): TvLyricDocument? {
+    private fun matchFromProviders(track: TvTrack, writeCache: Boolean): TvLyricDocument? {
         for (term in LyricQueryBuilder.terms(track.title, track.artist)) {
             val matched = matchWithProvider(searchNetease(term, MATCH_SEARCH_LIMIT), track)
                 ?: matchWithProvider(searchQq(term, MATCH_SEARCH_LIMIT), track)
             if (matched != null) {
-                storage.writeLyrics(track.id, matched)
+                if (writeCache) storage.writeLyrics(track.id, matched)
                 return matched
             }
         }
