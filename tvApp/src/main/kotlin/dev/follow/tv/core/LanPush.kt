@@ -72,7 +72,8 @@ private fun LanPushTrack.toJson(): JSONObject = JSONObject().apply {
 /** 解析并校验推送载荷；与手机端使用相同的版本、数量与字段长度限制。 */
 fun decodeLanPushPayload(text: String): LanPushPayload? {
     val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
-    val version = root.optInt("version", -1)
+    // 手机/桌面端默认序列化会省略与默认值相同的字段，缺少 version 时按当前协议版本处理。
+    val version = if (root.has("version")) root.optInt("version", -1) else LAN_PUSH_PROTOCOL_VERSION
     if (version <= 0 || version > LAN_PUSH_PROTOCOL_VERSION) return null
     val senderName = root.stringOrEmpty("senderName")
     val tracks = root.optJSONArray("tracks").trackList()

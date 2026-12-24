@@ -11,3 +11,11 @@
 - 曲目无 `pageUrl` 且无 `bvid` 时生成 `pendingSource = true` 的占位条目，只保留元数据；
   新曲目 id 优先用 `bvid`，否则用带种子前缀的 `lan-<seed>`，冲突时追加序号。
 - 解析与校验在 `decodeLanPushPayload` 中完成，失败返回 null；合并只做增量返回，持久化由状态中枢负责。
+
+# 跨端默认值省略兼容
+
+- kotlinx.serialization 默认不编码等于默认值的字段，旧版手机/桌面端发送的 `LanPushPayload` 会省略 `version`；
+  TV 端用 org.json 手写解析若把缺失 `version` 当非法，会把所有手机端推送拒成 400。两端口径必须一致：
+  `version` 缺失按当前 `LAN_PUSH_PROTOCOL_VERSION` 处理，显式 0、负数或高于支持的版本才拒绝。
+- 共享层 `LanPushJson` 已开启 `encodeDefaults = true`，后续发送端显式携带 `version` 等默认字段；
+  但接收端仍需兼容省略默认值的旧客户端。

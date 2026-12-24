@@ -28,7 +28,9 @@ class LanPushTest {
                 LanPushTrack(title = "晴天", artist = "周杰伦", album = "叶惠美", pageUrl = "https://www.bilibili.com/video/BV1xx", bvid = "BV1xx"),
             ),
         )
-        val decoded = decodeLanPushPayload(encodeLanPushPayload(payload))
+        val encoded = encodeLanPushPayload(payload)
+        assertTrue(encoded.contains("\"version\":1"))
+        val decoded = decodeLanPushPayload(encoded)
         assertEquals(payload, decoded)
     }
 

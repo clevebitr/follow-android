@@ -86,6 +86,8 @@ internal val LanPushJson = Json {
     ignoreUnknownKeys = true
     isLenient = true
     explicitNulls = false
+    // 默认值字段也要显式写出，避免 version 等协议字段在跨端传输时被省略。
+    encodeDefaults = true
 }
 
 /** 把选中的本地曲库条目转换为推送载荷。 */

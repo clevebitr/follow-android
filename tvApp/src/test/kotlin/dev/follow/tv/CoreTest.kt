@@ -38,6 +38,16 @@ class CoreTest {
     }
 
     @Test
+    fun payloadWithoutVersionDefaultsToCurrent() {
+        val decoded = decodeLanPushPayload(
+            """{"senderName":"手机","tracks":[{"title":"晴天","artist":"周杰伦"}]}""",
+        )
+        assertNotNull(decoded)
+        assertEquals(1, decoded!!.version)
+        assertEquals("晴天", decoded.items.single().title)
+    }
+
+    @Test
     fun payloadValidation() {
         assertNull(decodeLanPushPayload("""{"version":99,"tracks":[{"title":"a"}]}"""))
         assertNull(decodeLanPushPayload("""{"version":1,"tracks":[]}"""))
