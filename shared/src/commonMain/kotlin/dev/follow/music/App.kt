@@ -1775,6 +1775,7 @@ private fun MainShell(
                         state.detailStack.isNotEmpty() ||
                         !state.screen.hasAmbientBackdrop()
                 },
+                rhythmEnabled = { state.appearance.backdropRhythmEnabled },
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(AmbientHeightFraction),

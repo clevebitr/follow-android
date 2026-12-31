@@ -166,7 +166,7 @@ class FollowPlaybackService : MediaSessionService() {
             }
             // 界面尚未创建时也要读取律动背景开关，关闭时避免无谓的分析计算。
             runCatching {
-                MusicRhythm.enabled = AppearanceStore.load().panelRhythmEnabled
+                MusicRhythm.setAnalysisEnabled(AppearanceStore.load().rhythmAnalysisEnabled)
             }
             val loaded = runCatching { LoudnessStore.load() }.getOrDefault(emptyMap())
             loudnessRecords.putAll(loaded)

@@ -26,9 +26,12 @@ Android 侧用两个一阶低通滤波器拆分：250 Hz 低通输出为低频�
 
 ## 界面侧
 
-`ControlPanelStardust` 的粒子按颜色组响应不同频段：主色粒子跟随低频（位移与光晕），
-辅色粒子跟随中频（漂移与摆动速度），基色粒子跟随高频（闪烁速度与高频起拍脉冲）。
-新增频段时同步修改 `StardustMotion` 的平滑字段与 `isSettled` 判定。
+- `MusicRhythmSmoother`（`core/MusicRhythm.kt`）是粒子与光晕共用的第二层平滑：
+  更慢的起落时间、频段 smoothstep、脉冲幂曲线，单帧响应受限；新增频段时同步修改该类的字段与 `isSettled`。
+- `ControlPanelStardust` 的粒子按颜色组响应不同频段：主色粒子跟随低频（位移与光晕），
+  辅色粒子跟随中频（漂移与摆动速度），基色粒子跟随高频（闪烁速度与高频起拍脉冲）。
+- 动态背景光晕（`Backdrop.kt` 的 `FluidField`）用同一平滑器驱动三团柔光的半径与透明度，
+  与漂移共用 80ms 节拍，只在 `backdropRhythmEnabled` 开启时更新。
 
 ## 涉及文件
 

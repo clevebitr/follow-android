@@ -88,6 +88,8 @@ data class AppearanceSettings(
     val panelRhythmEnabled: Boolean = true,
     /** 律动强度（0..1）：映射到粒子亮度、扩散幅度与尺寸。 */
     val panelRhythmIntensity: Float = 0.5f,
+    /** 动态流体背景与环境色场的光晕是否跟随音乐律动，默认关闭。 */
+    val backdropRhythmEnabled: Boolean = false,
 ) {
     /** 当前预制方案的种子色，仅在配色来源为 [ColorSource.Preset] 时使用。 */
     val presetSeed: androidx.compose.ui.graphics.Color
@@ -96,4 +98,8 @@ data class AppearanceSettings(
     /** 将律动强度限制在 0..1 范围内。 */
     val panelRhythmStrength: Float
         get() = panelRhythmIntensity.coerceIn(0f, 1f)
+
+    /** 任一界面启用律动时，音频侧都需要继续分析并发布快照。 */
+    val rhythmAnalysisEnabled: Boolean
+        get() = panelRhythmEnabled || backdropRhythmEnabled
 }

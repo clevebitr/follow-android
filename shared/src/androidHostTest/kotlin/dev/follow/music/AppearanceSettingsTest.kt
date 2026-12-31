@@ -27,9 +27,11 @@ class AppearanceSettingsTest {
         assertEquals(ColorSource.Preset, settings.colorSource)
         assertEquals(PresetPalette.Ocean, settings.preset)
         assertEquals(BackdropStyle.Fluid, settings.backdrop)
-        // 旧数据同样缺少律动背景字段时，按默认开启和标准强度补齐。
+        // 旧数据同样缺少律动背景字段时，按默认开启和标准强度补齐，光晕律动默认关闭。
         assertEquals(true, settings.panelRhythmEnabled)
         assertEquals(0.5f, settings.panelRhythmIntensity)
+        assertEquals(false, settings.backdropRhythmEnabled)
+        assertEquals(true, settings.rhythmAnalysisEnabled)
     }
 
     @Test

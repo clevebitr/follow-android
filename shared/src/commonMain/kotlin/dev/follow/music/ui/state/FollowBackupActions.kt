@@ -221,7 +221,7 @@ private suspend fun FollowAppState.applyLocalBackup(pending: PendingBackupRestor
     AppLog.setEnabled(logEnabled)
     sync = SyncState(config = restoredConfig)
     syncFloatingLyricsAfterRestore()
-    MusicRhythm.enabled = appearance.panelRhythmEnabled
+    MusicRhythm.setAnalysisEnabled(appearance.rhythmAnalysisEnabled)
     refreshStorage()
 }
 

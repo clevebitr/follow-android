@@ -372,6 +372,7 @@ private fun DesktopShell(
                     state.screen !is Screen.PlaylistDetail &&
                     state.screen !is Screen.FloatingLyrics
             },
+            rhythmEnabled = { state.appearance.backdropRhythmEnabled },
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(DesktopAmbientHeightFraction),

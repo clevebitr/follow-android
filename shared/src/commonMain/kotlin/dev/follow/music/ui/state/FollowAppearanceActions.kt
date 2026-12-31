@@ -69,7 +69,7 @@ fun FollowAppState.selectThemeMode(mode: ThemeMode) {
 fun FollowAppState.previewAppearance(settings: AppearanceSettings) {
     if (appearance == settings) return
     appearance = settings
-    syncPanelRhythm(settings)
+    syncMusicRhythm(settings)
 }
 
 fun FollowAppState.commitAppearance() {
@@ -78,6 +78,11 @@ fun FollowAppState.commitAppearance() {
 
 fun FollowAppState.setPanelRhythmEnabled(enabled: Boolean) {
     updateAppearance(appearance.copy(panelRhythmEnabled = enabled))
+}
+
+fun FollowAppState.setBackdropRhythmEnabled(enabled: Boolean) {
+    if (appearance.backdropRhythmEnabled == enabled) return
+    updateAppearance(appearance.copy(backdropRhythmEnabled = enabled))
 }
 
 fun FollowAppState.selectColorSource(source: ColorSource) {
@@ -150,12 +155,11 @@ fun FollowAppState.selectBackdrop(style: BackdropStyle) {
 
 private fun FollowAppState.updateAppearance(settings: AppearanceSettings) {
     appearance = settings
-    syncPanelRhythm(settings)
+    syncMusicRhythm(settings)
     AppearanceStore.save(settings)
 }
 
-/** 关闭面板律动时同时停止音频侧的律动分析，避免无谓消耗。 */
-private fun FollowAppState.syncPanelRhythm(settings: AppearanceSettings) {
-    MusicRhythm.enabled = settings.panelRhythmEnabled
-    if (!settings.panelRhythmEnabled) MusicRhythm.silence()
+/** 面板律动与背景光晕律动都关闭时停止音频分析，避免无谓消耗。 */
+private fun FollowAppState.syncMusicRhythm(settings: AppearanceSettings) {
+    MusicRhythm.setAnalysisEnabled(settings.rhythmAnalysisEnabled)
 }

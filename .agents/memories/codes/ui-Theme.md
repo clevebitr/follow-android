@@ -107,6 +107,16 @@
 - 注意配色不能推迟到播放页关闭后再更新：用户会看到封面/背景已经变色而主题色不跟随，
   表现为「取色坏了」；只能延迟到展开动画结束之后。
 
+# 光晕律动
+
+- 动态流体背景与整窗环境色场的光晕共用 `FluidField.advanceRhythm` 与 `MusicRhythmSmoother`：
+  三团柔光分别跟随低、中、高频，半径与透明度只做小幅调制，不做位置抖动，
+  并与相位、换色共用 `DriftTickMs`（80ms）节拍，不额外启动重绘。
+- 光晕律动由外观设置 `backdropRhythmEnabled` 单独开关，默认关闭；开关关闭时律动回落到零后停止写入状态，
+  面板律动关闭也不影响它，两者都关闭才把 `MusicRhythm.enabled` 置 false 停止音频分析。
+- 画刷改为不带透明度的径向渐变，透明度量每帧通过 `drawCircle(alpha = ...)` 传入：
+  静止时 alpha 仍为原 `FluidBlobSpec.alpha`，律动时只在原值上小幅叠加，不重建 Shader。
+
 # 整窗环境色场与滚动衔接
 
 - 环境色场（`AmbientBackdrop`）是应用级背景：画在 `App.kt` 根容器的第一个子层，

@@ -136,6 +136,7 @@ internal fun DesktopPlayerPanel(
     FollowBackdrop(
         style = state.appearance.backdrop,
         coverUrl = coverUrl,
+        rhythmEnabled = { state.appearance.backdropRhythmEnabled },
         modifier = modifier,
     ) {
         Column(

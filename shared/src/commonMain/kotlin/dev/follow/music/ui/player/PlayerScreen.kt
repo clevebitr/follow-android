@@ -441,6 +441,7 @@ fun PlayerScreen(
                 style = state.appearance.backdrop,
                 coverUrl = trackView.coverUrl ?: playbackCover.value,
                 paused = pauseRhythm,
+                rhythmEnabled = { state.appearance.backdropRhythmEnabled && !pauseRhythm() },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) },

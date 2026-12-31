@@ -27,7 +27,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.follow.music.core.MusicRhythm
-import dev.follow.music.core.MusicRhythmSnapshot
+import dev.follow.music.core.MusicRhythmSmoother
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FluidColors
 import dev.follow.music.ui.theme.LocalArtworkPalette
@@ -35,7 +35,6 @@ import dev.follow.music.ui.theme.rememberFluidColors
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
@@ -145,10 +144,11 @@ internal fun ControlPanelStardustBackground(
         )
 
         // 不同频段驱动不同颜色组：低频推动位移与光晕，中频加快漂移与摆动，高频提亮闪烁。
-        val rhythmAlpha = 0.24f + 0.5f * level + 0.35f * pulse + 0.2f * highPulse
-        val radiusBoost = 0.7f + level * 0.45f + pulse * 0.4f
-        val bassPushBase = bass * strength * minDimension * 0.06f
-        val midPushBase = mid * strength * minDimension * 0.02f
+        // 律动量已由平滑曲线收敛，这里再压低脉冲与频段的调制幅度，避免粒子在鼓点处突然跳变。
+        val rhythmAlpha = 0.22f + 0.42f * level + 0.18f * pulse + 0.10f * highPulse
+        val radiusBoost = 0.74f + level * 0.32f + pulse * 0.16f
+        val bassPushBase = bass * strength * minDimension * 0.045f
+        val midPushBase = mid * strength * minDimension * 0.015f
 
         particles.forEach { particle ->
             val bandEnergy = when (particle.colorIndex) {
@@ -157,30 +157,30 @@ internal fun ControlPanelStardustBackground(
                 else -> high
             }
             val sparkle = if (particle.colorIndex == 2) highPulse else 0f
-            val driftBoost = 1f + mid * 0.55f * particle.bandReactivity
+            val driftBoost = 1f + mid * 0.32f * particle.bandReactivity
             // 每颗粒子独立上升并摆动，在边缘淡出后从另一侧进入，避免位置突然跳变。
             val xNorm = wrap01(
                 particle.baseX +
                     particle.velocityX * time * driftBoost +
-                    sin(time * (particle.wobbleSpeed + mid * 0.8f * particle.bandReactivity) + particle.phase) *
-                    particle.wobbleAmp * (1f + mid * 0.6f),
+                    sin(time * (particle.wobbleSpeed + mid * 0.35f * particle.bandReactivity) + particle.phase) *
+                    particle.wobbleAmp * (1f + mid * 0.3f),
             )
             val yNorm = wrap01(
                 particle.baseY +
                     particle.velocityY * time * driftBoost +
                     cos(
-                        time * (particle.wobbleSpeed * 0.9f + mid * 0.7f * particle.bandReactivity) +
+                        time * (particle.wobbleSpeed * 0.9f + mid * 0.3f * particle.bandReactivity) +
                             particle.phase * 1.3f,
-                    ) * particle.wobbleAmp * 0.75f * (1f + mid * 0.5f),
+                    ) * particle.wobbleAmp * 0.75f * (1f + mid * 0.25f),
             )
             val edgeFade = (minOf(xNorm, 1f - xNorm, yNorm, 1f - yNorm) / EdgeFadeWidth)
                 .coerceIn(0f, 1f)
             if (edgeFade <= 0.01f) return@forEach
 
             val twinkle = 0.62f + 0.38f * sin(
-                time * (particle.twinkleSpeed + high * 2.2f * particle.bandReactivity) + particle.twinklePhase,
+                time * (particle.twinkleSpeed + high * 0.8f * particle.bandReactivity) + particle.twinklePhase,
             )
-            val bandAlpha = rhythmAlpha + bandEnergy * 0.32f + sparkle * 0.3f
+            val bandAlpha = rhythmAlpha + bandEnergy * 0.24f + sparkle * 0.16f
             val alpha = (particle.alpha * twinkle * edgeFade * bandAlpha * strength * reveal).coerceIn(0f, 0.95f)
             if (alpha <= 0.01f) return@forEach
 
@@ -188,7 +188,8 @@ internal fun ControlPanelStardustBackground(
             val push = (bassPushBase + midPushBase) * particle.reactivity * (0.6f + bandEnergy * 0.8f)
             val x = xNorm * width + cos(particle.pushAngle) * push
             val y = yNorm * height + sin(particle.pushAngle) * push
-            val glowRadius = particle.glowScale * minDimension * (radiusBoost + bandEnergy * 0.28f + sparkle * 0.22f)
+            val glowRadius =
+                particle.glowScale * minDimension * (radiusBoost + bandEnergy * 0.16f + sparkle * 0.12f)
 
             drawSoftGlow(
                 brush = palette.glows[particle.colorIndex],
@@ -334,7 +335,7 @@ private fun seedStardustParticles(seed: Int): List<StardustParticle> {
     }
 }
 
-/** 界面侧的律动平滑处理：对音频线程约 50Hz 的更新再平滑一次，避免数值跳变。 */
+/** 粒子背景的律动状态：复用共用平滑曲线，只把结果写进绘制阶段读取的状态。 */
 private class StardustMotion {
     var time by mutableFloatStateOf(0f)
         private set
@@ -351,41 +352,23 @@ private class StardustMotion {
     var highPulse by mutableFloatStateOf(0f)
         private set
 
-    private var smoothLevel = 0f
-    private var smoothBass = 0f
-    private var smoothMid = 0f
-    private var smoothHigh = 0f
-    private var smoothPulse = 0f
-    private var smoothHighPulse = 0f
+    private val smoother = MusicRhythmSmoother()
 
     fun advance(dt: Float, active: Boolean) {
         time += dt
-        val snapshot = if (active) MusicRhythm.snapshot else MusicRhythmSnapshotZero
-        smoothLevel = approach(smoothLevel, snapshot.level, dt, attack = 0.06f, release = 0.24f)
-        smoothBass = approach(smoothBass, snapshot.bass, dt, attack = 0.05f, release = 0.22f)
-        smoothMid = approach(smoothMid, snapshot.mid, dt, attack = 0.07f, release = 0.26f)
-        smoothHigh = approach(smoothHigh, snapshot.high, dt, attack = 0.04f, release = 0.16f)
-        smoothPulse = approach(smoothPulse, snapshot.pulse, dt, attack = 0.03f, release = 0.16f)
-        smoothHighPulse = approach(smoothHighPulse, snapshot.highPulse, dt, attack = 0.03f, release = 0.12f)
-        level = smoothLevel
-        bass = smoothBass
-        mid = smoothMid
-        high = smoothHigh
-        pulse = smoothPulse
-        highPulse = smoothHighPulse
+        if (active) smoother.update(dt, MusicRhythm.snapshot) else smoother.decay(dt)
+        level = smoother.level
+        bass = smoother.bass
+        mid = smoother.mid
+        high = smoother.high
+        pulse = smoother.pulse
+        highPulse = smoother.highPulse
     }
 
-    fun isSettled(): Boolean =
-        smoothLevel < 0.004f && smoothBass < 0.004f && smoothMid < 0.004f &&
-            smoothHigh < 0.004f && smoothPulse < 0.004f && smoothHighPulse < 0.004f
+    fun isSettled(): Boolean = smoother.isSettled
 
     fun settle() {
-        smoothLevel = 0f
-        smoothBass = 0f
-        smoothMid = 0f
-        smoothHigh = 0f
-        smoothPulse = 0f
-        smoothHighPulse = 0f
+        smoother.reset()
         level = 0f
         bass = 0f
         mid = 0f
@@ -393,21 +376,13 @@ private class StardustMotion {
         pulse = 0f
         highPulse = 0f
     }
-
-    private fun approach(current: Float, target: Float, dt: Float, attack: Float, release: Float): Float {
-        val timeConstant = if (target > current) attack else release
-        val factor = (1.0 - exp(-dt / timeConstant)).toFloat().coerceIn(0f, 1f)
-        return current + (target - current) * factor
-    }
 }
-
-private val MusicRhythmSnapshotZero = MusicRhythmSnapshot()
 
 private const val StardustParticleCount = 42
 private const val EdgeFadeWidth = 0.07f
 private const val PlayingTickMs = 32L
 private const val PausedTickMs = 64L
-private const val PausedDecayTicks = 12
+private const val PausedDecayTicks = 30
 private const val PlayingDtSeconds = 0.032f
 private const val PausedDtSeconds = 0.064f
 private const val TwoPi = (PI * 2.0).toFloat()

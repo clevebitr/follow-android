@@ -34,6 +34,8 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.follow.music.core.ImageThumbLarge
+import dev.follow.music.core.MusicRhythm
+import dev.follow.music.core.MusicRhythmSmoother
 import dev.follow.music.core.imageUrlFor
 import dev.follow.music.ui.components.scrimBrush
 import kotlinx.coroutines.delay
@@ -49,7 +51,8 @@ import kotlin.math.sin
  * 性能约束如下：
  *  1. 使用 `Modifier.blur` 的图层必须保持静止，缩放或位移会让 RenderEffect 每帧重新计算；
  *  2. 光斑的柔边用径向渐变绘制，不使用 `Modifier.blur`，之后只修改绘制参数；
- *  3. 驱动量不跟随帧时钟，按固定间隔更新，慢速流动不需要每帧重绘。
+ *  3. 驱动量不跟随帧时钟，按固定间隔更新，慢速流动不需要每帧重绘；
+ *  4. 光晕律动与漂移共用同一更新节拍，只修改半径与透明度，不重建画刷。
  */
 // 流体档不用封面图，模糊层保持静止
 // agents see: .agents/memories/codes/ui-Theme.md#流体背景的三条约束
@@ -60,13 +63,15 @@ fun FollowBackdrop(
     modifier: Modifier = Modifier,
     scrim: Color = MaterialTheme.colorScheme.surface,
     paused: () -> Boolean = { false },
+    rhythmEnabled: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalPlatformContext.current
     val surface = MaterialTheme.colorScheme.surface
     val fluid = style == BackdropStyle.Fluid
     val dark = currentIsDarkTheme
-    val field = if (fluid) rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused) else null
+    val fluidColors = if (fluid) rememberFluidColors(LocalArtworkPalette.current) else null
+    val field = if (fluidColors != null) rememberFluidField(fluidColors, paused, rhythmEnabled) else null
     val scrimShader = remember(scrim, fluid, dark) {
         when {
             fluid -> fluidScrimBrush(scrim, dark)
@@ -173,11 +178,12 @@ private fun BoxScope.FluidBackdrop(
 fun AmbientBackdrop(
     modifier: Modifier = Modifier,
     paused: () -> Boolean = { false },
+    rhythmEnabled: () -> Boolean = { false },
     alpha: () -> Float = { 1f },
 ) {
     val surface = MaterialTheme.colorScheme.surface
     val dark = currentIsDarkTheme
-    val field = rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused)
+    val field = rememberFluidField(rememberFluidColors(LocalArtworkPalette.current), paused, rhythmEnabled)
     val scrim = remember(surface, dark) { ambientScrimBrush(surface, dark) }
 
     Box(modifier = modifier) {
@@ -244,16 +250,17 @@ private fun fluidBaseBrush(colors: FluidColors, surface: Color, dark: Boolean): 
 
 /** 三团柔光的单位圆径向渐变画刷；位移与尺寸由画布矩阵处理，每次更新不重建 Shader。 */
 private fun fluidBlobBrushes(colors: FluidColors): List<Brush> = FluidBlobSpecs.map { blob ->
-    val blobColor = colors.of(blob.slot).copy(alpha = blob.alpha)
     Brush.radialGradient(
-        0f to blobColor,
+        0f to colors.of(blob.slot),
         1f to Color.Transparent,
         center = Offset.Zero,
         radius = 1f,
     )
 }
 
-/** 绘制底层色场与三团柔光；相位在绘制阶段读取，相位变化不重建画刷。 */
+// 光晕律动与漂移共用节拍且只改半径透明度
+// agents see: .agents/memories/codes/ui-Theme.md#光晕律动
+/** 绘制底层色场与三团柔光；相位与律动在绘制阶段读取，变化不重建画刷。 */
 private fun DrawScope.drawFluidField(
     field: FluidField,
     baseBrush: Brush,
@@ -262,11 +269,25 @@ private fun DrawScope.drawFluidField(
     drawRect(brush = baseBrush)
 
     val travel = field.phase * 2f * PI.toFloat()
+    val level = field.level
     FluidBlobSpecs.forEachIndexed { index, blob ->
         val t = (sin(travel + blob.phaseOffset) + 1f) / 2f
         val centerX = (blob.fromX + (blob.toX - blob.fromX) * t) * size.width
         val centerY = (blob.fromY + (blob.toY - blob.fromY) * t) * size.height
-        val radius = size.width * blob.radiusFraction
+        // 三团光晕分别跟随低、中、高频，幅度保持很小，只改变半径与透明度，不做位置抖动。
+        val energy = when (index) {
+            0 -> field.bass
+            1 -> field.mid
+            else -> field.high
+        }
+        val pulse = when (index) {
+            0 -> field.pulse
+            1 -> 0f
+            else -> field.highPulse
+        }
+        val radiusScale = 1f + level * 0.04f + energy * 0.06f + pulse * 0.03f
+        val alpha = (blob.alpha + level * 0.06f + energy * 0.10f + pulse * 0.05f).coerceIn(0f, 0.92f)
+        val radius = size.width * blob.radiusFraction * radiusScale
         withTransform({
             translate(centerX, centerY)
             scale(radius, radius, pivot = Offset.Zero)
@@ -275,6 +296,7 @@ private fun DrawScope.drawFluidField(
                 brush = blobBrushes[index],
                 radius = 1f,
                 center = Offset.Zero,
+                alpha = alpha,
             )
         }
     }
@@ -332,16 +354,30 @@ private val FluidBlobSpecs = listOf(
 )
 
 /**
- * 流体背景的驱动量：相位与配色。
+ * 流体背景的驱动量：相位、配色与光晕律动。
  *
  * 不使用 `InfiniteTransition`，因为它每帧推进状态会导致整帧重绘。
- * 色场变化缓慢，这里按 [BackdropDefaults.DriftTickMs] 的间隔同时推进相位与换曲插值，
+ * 色场变化缓慢，这里按 [BackdropDefaults.DriftTickMs] 的间隔同时推进相位、换曲插值与律动，
  * 每秒只重绘十几次，观感差异很小，换曲时也不会多出一段满帧动画。
  */
 private class FluidField(initial: FluidColors) {
     var phase by mutableFloatStateOf(0f)
     var colors by mutableStateOf(initial)
+    var level by mutableFloatStateOf(0f)
+        private set
+    var bass by mutableFloatStateOf(0f)
+        private set
+    var mid by mutableFloatStateOf(0f)
+        private set
+    var high by mutableFloatStateOf(0f)
+        private set
+    var pulse by mutableFloatStateOf(0f)
+        private set
+    var highPulse by mutableFloatStateOf(0f)
+        private set
 
+    private val smoother = MusicRhythmSmoother()
+    private var rhythmActive = false
     private var from = initial
     private var target = initial
     private var blend = 1f
@@ -360,13 +396,40 @@ private class FluidField(initial: FluidColors) {
         blend = (blend + BackdropDefaults.ColorFadeStep).coerceAtMost(1f)
         colors = lerpFluidColors(from, target, blend)
     }
+
+    /** 按漂移节拍推进光晕律动；关闭后回落到零并停止写入律动状态。 */
+    fun advanceRhythm(dtSeconds: Float, enabled: Boolean) {
+        if (enabled) {
+            smoother.update(dtSeconds, MusicRhythm.snapshot)
+            rhythmActive = true
+        } else if (rhythmActive) {
+            smoother.decay(dtSeconds)
+            if (smoother.isSettled) {
+                smoother.reset()
+                rhythmActive = false
+            }
+        } else {
+            return
+        }
+        level = smoother.level
+        bass = smoother.bass
+        mid = smoother.mid
+        high = smoother.high
+        pulse = smoother.pulse
+        highPulse = smoother.highPulse
+    }
 }
 
 @Composable
-private fun rememberFluidField(target: FluidColors, paused: () -> Boolean): FluidField {
+private fun rememberFluidField(
+    target: FluidColors,
+    paused: () -> Boolean,
+    rhythmEnabled: () -> Boolean,
+): FluidField {
     val field = remember { FluidField(target) }
     val latest = rememberUpdatedState(target)
     val latestPaused = rememberUpdatedState(paused)
+    val latestRhythmEnabled = rememberUpdatedState(rhythmEnabled)
 
     LaunchedEffect(Unit) {
         var phase = 0f
@@ -379,6 +442,7 @@ private fun rememberFluidField(target: FluidColors, paused: () -> Boolean): Flui
             field.phase = phase
             field.retarget(latest.value)
             field.advanceColor()
+            field.advanceRhythm(BackdropDefaults.DriftTickMs / 1000f, latestRhythmEnabled.value())
         }
     }
 

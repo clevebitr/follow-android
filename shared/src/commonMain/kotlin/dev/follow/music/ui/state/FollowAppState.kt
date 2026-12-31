@@ -458,7 +458,7 @@ class FollowAppState(
         AppLog.setEnabled(snapshot.logEnabled)
         // 后台播放服务可能先于界面启动，因此读取完成后要把音频设置同步给运行时。
         AudioProcessingRuntime.update(audioSettings)
-        MusicRhythm.enabled = appearance.panelRhythmEnabled
+        MusicRhythm.setAnalysisEnabled(appearance.rhythmAnalysisEnabled)
         refreshStats()
         bootLoaded = true
         refreshLanRuntime()

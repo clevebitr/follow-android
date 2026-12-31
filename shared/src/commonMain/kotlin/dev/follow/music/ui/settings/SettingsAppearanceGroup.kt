@@ -60,7 +60,8 @@ private val AppearanceHelp = HelpContent(
         "配色来源：封面取色从当前曲目封面生成整套配色；系统取色跟随壁纸（Android 12 起，不可用时回退到封面取色）；预制调色板从下方方案中选一套。",
         "预制方案：紫灰为默认方案，中性偏冷；海蓝清透，松绿沉静，暮橙温暖，樱粉柔和。圆形预览上半部为主色，下半部左为次色、右为三级色。",
         "背景样式：静态模糊使用封面模糊后铺满整页；动态流体不用封面图，按封面取色绘制流动色场，不受配色来源设置影响。",
-        "控制面板律动：播放页控制面板的星尘粒子背景跟随音乐律动，粒子颜色取自封面，亮度与扩散随音频响度与低频变化；关闭后不再绘制也不再分析音频。",
+        "控制面板律动：播放页控制面板的星尘粒子背景跟随音乐律动，粒子颜色取自封面，亮度与扩散随音频响度与低频变化。",
+        "背景光晕律动：动态流体背景与分区环境色场的光晕随音频频率轻微起伏，变化幅度小于粒子效果；默认关闭，与前一项都关闭时才停止音频分析。",
     ),
 )
 
@@ -86,6 +87,7 @@ internal fun AppearanceGroup(
     onSelectPreset: (PresetPalette) -> Unit,
     onSelectBackdrop: (BackdropStyle) -> Unit,
     onSetPanelRhythmEnabled: (Boolean) -> Unit,
+    onSetBackdropRhythmEnabled: (Boolean) -> Unit,
     onPreviewAppearance: (AppearanceSettings) -> Unit,
     onCommitAppearance: () -> Unit,
 ) {
@@ -224,6 +226,18 @@ internal fun AppearanceGroup(
                     onChangeFinished = onCommitAppearance,
                 )
             }
+            ListSectionItem(
+                title = "背景光晕律动",
+                icon = Icons.Rounded.AutoAwesome,
+                divider = false,
+                trailing = {
+                    Switch(
+                        checked = appearance.backdropRhythmEnabled,
+                        onCheckedChange = onSetBackdropRhythmEnabled,
+                    )
+                },
+                onClick = { onSetBackdropRhythmEnabled(!appearance.backdropRhythmEnabled) },
+            )
         }
     }
 }
