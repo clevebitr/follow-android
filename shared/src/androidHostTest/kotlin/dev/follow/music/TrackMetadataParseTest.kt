@@ -3,6 +3,7 @@ package dev.follow.music
 import dev.follow.music.metadata.TrackMetadataLoader
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** 音乐标签接口的响应解析。 */
 class TrackMetadataParseTest {
@@ -47,6 +48,25 @@ class TrackMetadataParseTest {
         assertEquals(listOf("Dance"), metadata?.genres)
         assertEquals(89, metadata?.bpm)
         assertEquals("英语", metadata?.language)
+    }
+
+    @Test
+    fun 解析QQ歌曲详情的简介唱片公司与发行时间() {
+        val body = """
+            {"code":0,"req":{"code":0,"data":{
+              "info":{
+                "company":{"content":[{"value":"杰威尔音乐有限公司"}]},
+                "intro":{"content":[{"value":"《晴天》是一首偏校园怀旧风的歌曲。"}]},
+                "pub_time":{"content":[{"value":"2003-07-31"}]}
+              },
+              "track_info":{"name":"晴天","bpm":0,"time_public":"2003-07-31","album":{"name":"叶惠美"}}
+            }}}
+        """.trimIndent()
+        val background = TrackMetadataLoader.parseQqBackground(body)
+        assertEquals("《晴天》是一首偏校园怀旧风的歌曲。", background?.intro)
+        assertEquals("杰威尔音乐有限公司", background?.company)
+        assertEquals("叶惠美", background?.albumName)
+        assertTrue((background?.publishedAtMs ?: 0L) > 0L)
     }
 
     @Test

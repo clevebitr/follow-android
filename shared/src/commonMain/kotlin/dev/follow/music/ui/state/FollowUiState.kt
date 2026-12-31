@@ -152,6 +152,24 @@ data class ArtistProfileState(
     val failure: String? = null,
 )
 
+/** 曲目背景信息：歌曲简介、专辑介绍、发行时间与唱片公司。 */
+data class TrackBackgroundInfo(
+    val trackId: String = "",
+    val albumName: String = "",
+    val albumDescription: String = "",
+    val company: String = "",
+    val publishedAtMs: Long = 0L,
+    val songDescription: String = "",
+    val descriptionSource: String = "",
+)
+
+/** 歌曲背景卡片的加载状态，按当前曲目缓存。 */
+data class TrackBackgroundState(
+    val trackId: String? = null,
+    val info: TrackBackgroundInfo? = null,
+    val loading: Boolean = false,
+)
+
 /** 全屏详情层的页面：艺术家与专辑，可逐层进入。 */
 sealed interface DetailPage {
     data class Artist(val name: String, val artistId: Long? = null) : DetailPage

@@ -52,6 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -66,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ArtistRef
+import dev.follow.music.core.Track
 import dev.follow.music.core.ImageThumbSmall
 import dev.follow.music.core.imageUrlFor
 import dev.follow.music.core.formatClock
@@ -85,6 +87,8 @@ import dev.follow.music.ui.theme.FollowTypeEmphasized
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.follow.music.ui.state.loadArtistProfile
+import dev.follow.music.ui.state.TrackBackgroundInfo
+import dev.follow.music.ui.state.loadTrackBackground
 import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.openAlbum
 import dev.follow.music.ui.state.openArtistPicker
@@ -373,6 +377,11 @@ private fun CoverStatsCards(
     ArtistProfileLoader(primaryArtist, activeProvider, loadGate) {
         state.loadArtistProfile(primaryArtist)
     }
+    TrackBackgroundLoader(trackId, activeProvider, loadGate) {
+        if (trackId != null) state.loadTrackBackground(trackId)
+    }
+    val background = state.trackBackground.info.takeIf { state.trackBackground.trackId == trackId }
+    val backgroundLoading = state.trackBackground.loading && state.trackBackground.trackId == trackId
 
     Column(modifier = Modifier.fillMaxWidth()) {
         InfoCard(
@@ -455,6 +464,17 @@ private fun CoverStatsCards(
 
         Spacer(Modifier.height(12.dp))
 
+        TrackBackgroundCard(
+            track = track,
+            background = background,
+            loading = backgroundLoading,
+            containerColor = cardColors,
+            contentColor = playerForeground(),
+            border = cardBorder,
+        )
+
+        Spacer(Modifier.height(12.dp))
+
         InfoCard(
             title = "艺人",
             containerColor = cardColors,
@@ -510,6 +530,151 @@ private fun CoverStatsCards(
                 )
             }
         }
+    }
+}
+
+// 歌曲背景在卡片页可见后懒加载，腾讯音乐简介写回曲目
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#卡片页歌曲背景
+/** 封面页可见且展开过渡结束后才拉取歌曲背景，避免请求结果落在动画帧上触发卡片重组。 */
+@Composable
+private fun TrackBackgroundLoader(
+    trackId: String?,
+    activeProvider: () -> Boolean,
+    loadGate: () -> Boolean,
+    load: () -> Unit,
+) {
+    val latestActive = rememberUpdatedState(activeProvider)
+    val latestGate = rememberUpdatedState(loadGate)
+    val latestLoad = rememberUpdatedState(load)
+    LaunchedEffect(trackId) {
+        if (trackId.isNullOrBlank()) return@LaunchedEffect
+        snapshotFlow { latestActive.value() && latestGate.value() }
+            .distinctUntilChanged()
+            .collect { ready -> if (ready) latestLoad.value() }
+    }
+}
+
+/** 歌曲背景卡片：专辑与发行信息，以及可展开的歌曲简介和专辑介绍。 */
+@Composable
+private fun TrackBackgroundCard(
+    track: Track?,
+    background: TrackBackgroundInfo?,
+    loading: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    border: BorderStroke,
+) {
+    val albumName = background?.albumName?.takeIf { it.isNotBlank() }
+        ?: track?.album?.takeIf { it.isNotBlank() }
+        ?: "—"
+    val publishedAt = background?.publishedAtMs?.takeIf { it > 0L }
+        ?: track?.publishedAtMs?.takeIf { it > 0L }
+        ?: 0L
+    val source = when {
+        track == null -> "—"
+        track.isLocal -> "本地文件"
+        else -> "哔哩哔哩"
+    }
+    val company = background?.company?.takeIf { it.isNotBlank() } ?: "—"
+    val songDescription = background?.songDescription?.takeIf { it.isNotBlank() }
+        ?: track?.description?.takeIf { it.isNotBlank() }
+        .orEmpty()
+    val albumDescription = background?.albumDescription?.takeIf { it.isNotBlank() }.orEmpty()
+    val descriptionSource = background?.descriptionSource.orEmpty()
+
+    InfoCard(
+        title = "歌曲背景",
+        containerColor = containerColor,
+        contentColor = contentColor,
+        border = border,
+    ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            InfoPair(
+                label = "专辑",
+                value = albumName,
+                modifier = Modifier.weight(1f),
+            )
+            InfoPair(
+                label = "发行时间",
+                value = if (publishedAt > 0L) formatDate(publishedAt) else "—",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            InfoPair(
+                label = "来源",
+                value = source,
+                modifier = Modifier.weight(1f),
+            )
+            InfoPair(
+                label = "唱片公司",
+                value = company,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (songDescription.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            BackgroundSectionLabel(
+                if (descriptionSource.isNotBlank()) "歌曲简介 · $descriptionSource" else "歌曲简介",
+            )
+            Spacer(Modifier.height(4.dp))
+            BackgroundDescriptionText(songDescription)
+        }
+        if (albumDescription.isNotBlank() && albumDescription != songDescription) {
+            Spacer(Modifier.height(12.dp))
+            BackgroundSectionLabel(if (songDescription.isBlank()) "专辑简介" else "专辑背景")
+            Spacer(Modifier.height(4.dp))
+            BackgroundDescriptionText(albumDescription)
+        }
+        if (songDescription.isBlank() && albumDescription.isBlank()) {
+            Spacer(Modifier.height(12.dp))
+            val pending = loading || (background == null && track != null)
+            Text(
+                text = if (pending) "正在获取简介…" else "暂无简介",
+                style = MaterialTheme.typography.bodySmall,
+                color = playerForeground(0.6f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BackgroundSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = playerForeground(0.5f),
+        maxLines = 1,
+    )
+}
+
+/** 可展开的长文本，使用播放页前景色以适配卡片底色。 */
+@Composable
+private fun BackgroundDescriptionText(text: String) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = playerForeground(0.82f),
+        maxLines = if (expanded) Int.MAX_VALUE else 4,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FollowRadius.small))
+            .clickable { expanded = !expanded },
+    )
+    if (text.length > 60) {
+        Text(
+            text = if (expanded) "收起" else "展开",
+            style = FollowTypeEmphasized.labelMedium,
+            color = playerForeground(),
+            modifier = Modifier
+                .clip(RoundedCornerShape(FollowRadius.small))
+                .clickable { expanded = !expanded }
+                .padding(top = 4.dp, bottom = 2.dp),
+        )
     }
 }
 

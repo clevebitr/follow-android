@@ -52,6 +52,10 @@ data class Track(
     val listenedMs: Long = 0L,
     /** 元数据来源的接口名称，仅用于界面显示来源。 */
     val metadataSource: String? = null,
+    /** 歌曲简介；空表示尚未获取。 */
+    val description: String = "",
+    /** 歌曲发行时间（毫秒）；未知时为 0。 */
+    val publishedAtMs: Long = 0L,
     /**
      * 拆分后的作者名列表，由 [ArtistNames.parse] 生成。
      *

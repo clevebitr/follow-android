@@ -21,6 +21,9 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlin.math.abs
 
 /** 曲目的音乐标签：曲风、推荐标签、BPM 与语种；缺失项用空值表示。 */
@@ -37,6 +40,17 @@ data class TrackMetadata(
     /** 核心字段是否齐全：齐全时不再请求备用数据源。 */
     val isComplete: Boolean
         get() = genres.isNotEmpty() && bpm > 0 && language.isNotBlank()
+}
+
+/** 腾讯音乐歌曲详情中的背景资料：简介、唱片公司、发行时间与专辑名。 */
+data class TrackBackgroundMetadata(
+    val intro: String = "",
+    val company: String = "",
+    val publishedAtMs: Long = 0L,
+    val albumName: String = "",
+) {
+    val hasAny: Boolean
+        get() = intro.isNotBlank() || company.isNotBlank() || publishedAtMs > 0L || albumName.isNotBlank()
 }
 
 // 网易云百科优先，QQ 兑底
@@ -81,6 +95,22 @@ object TrackMetadataLoader {
             val match = pickBestCandidate(candidates, track) ?: continue
             val metadata = fetchQqDetail(match.id) ?: continue
             if (metadata.hasAny) return metadata
+        }
+        return null
+    }
+
+    /**
+     * 获取歌曲背景：腾讯音乐歌曲详情中的简介、唱片公司、发行时间与专辑名。
+     *
+     * 复用与音乐标签相同的搜索与候选匹配规则，按候选歌曲 mid 查询详情；
+     * 全部候选都没有有效背景时返回 null。
+     */
+    suspend fun fetchBackground(track: Track): TrackBackgroundMetadata? {
+        for (term in searchTerms(track)) {
+            val candidates = runCatching { QqMusicProvider.search(term, limit = 6) }.getOrNull().orEmpty()
+            val match = pickBestCandidate(candidates, track) ?: continue
+            val background = fetchQqBackground(match.id) ?: continue
+            if (background.hasAny) return background
         }
         return null
     }
@@ -191,6 +221,9 @@ object TrackMetadataLoader {
     private data class QqDetailInfo(
         val genre: QqInfoBlock? = null,
         val lan: QqInfoBlock? = null,
+        val intro: QqInfoBlock? = null,
+        val company: QqInfoBlock? = null,
+        val pub_time: QqInfoBlock? = null,
     )
 
     @Serializable
@@ -200,20 +233,36 @@ object TrackMetadataLoader {
     private data class QqInfoItem(val value: String? = null)
 
     @Serializable
-    private data class QqTrackInfo(val bpm: Int? = null)
+    private data class QqTrackInfo(
+        val bpm: Int? = null,
+        val time_public: String = "",
+        val album: QqAlbumRef? = null,
+    )
+
+    @Serializable
+    private data class QqAlbumRef(val name: String = "")
 
     /** QQ 详情接口一次返回曲风名称、语种名称与 BPM。 */
     private suspend fun fetchQqDetail(songMid: String): TrackMetadata? {
+        val body = fetchQqDetailBody(songMid) ?: return null
+        return parseQqDetail(body)
+    }
+
+    private suspend fun fetchQqBackground(songMid: String): TrackBackgroundMetadata? {
+        val body = fetchQqDetailBody(songMid) ?: return null
+        return parseQqBackground(body)
+    }
+
+    private suspend fun fetchQqDetailBody(songMid: String): String? {
         val payload = """{"comm":{"ct":24,"cv":0},"req":{"module":"music.pf_song_detail_svr",""" +
             """"method":"get_song_detail_yqq","param":{"song_mid":"$songMid"}}}"""
-        val body = runCatching {
+        return runCatching {
             FollowHttp.post("https://u.y.qq.com/cgi-bin/musicu.fcg") {
                 header("Referer", QQ_REFERER)
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }.bodyAsText()
-        }.getOrNull() ?: return null
-        return parseQqDetail(body)
+        }.getOrNull()
     }
 
     /** 解析 QQ 歌曲详情；独立出来便于离线测试。 */
@@ -228,6 +277,36 @@ object TrackMetadataLoader {
             .orEmpty()
         val bpm = data.track_info?.bpm?.takeIf { it > 0 } ?: 0
         return TrackMetadata(genres = genres.distinct(), bpm = bpm, language = language)
+    }
+
+    /** 解析 QQ 歌曲详情里的简介、唱片公司、发行时间与专辑名；独立出来便于离线测试。 */
+    internal fun parseQqBackground(body: String): TrackBackgroundMetadata? {
+        val data = runCatching { FollowJson.decodeFromString<QqDetailRoot>(stripJsonpWrapper(body)) }
+            .getOrNull()?.req?.data ?: return null
+        val intro = data.info?.intro?.content.orEmpty()
+            .firstNotNullOfOrNull { item -> item.value?.trim()?.takeIf { it.isNotEmpty() } }
+            .orEmpty()
+        val company = data.info?.company?.content.orEmpty()
+            .firstNotNullOfOrNull { item -> item.value?.trim()?.takeIf { it.isNotEmpty() } }
+            .orEmpty()
+        val publishedText = data.info?.pub_time?.content.orEmpty()
+            .firstNotNullOfOrNull { item -> item.value?.trim()?.takeIf { it.isNotEmpty() } }
+            ?: data.track_info?.time_public?.trim().orEmpty()
+        val albumName = data.track_info?.album?.name?.trim().orEmpty()
+        return TrackBackgroundMetadata(
+            intro = intro,
+            company = company,
+            publishedAtMs = parseDateStartMs(publishedText),
+            albumName = albumName,
+        ).takeIf { it.hasAny }
+    }
+
+    /** 把 `yyyy-MM-dd` 形式的发行日期转为当天零点的时间戳，格式不符时返回 0。 */
+    private fun parseDateStartMs(text: String): Long {
+        val dateText = text.trim().take(10)
+        if (dateText.length != 10) return 0L
+        val date = runCatching { LocalDate.parse(dateText) }.getOrNull() ?: return 0L
+        return date.atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
     }
 
     /**

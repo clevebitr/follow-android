@@ -390,6 +390,12 @@ class FollowAppState(
     /** 歌手资料请求的请求编号：切换歌手后，旧请求的结果不能写回新歌手的资料。 */
     internal var profileRequestToken: Long = 0L
 
+    /** 当前曲目的背景信息，由卡片页可见后懒加载。 */
+    var trackBackground by mutableStateOf(TrackBackgroundState())
+        internal set
+    internal val trackBackgroundCache = mutableMapOf<String, TrackBackgroundInfo>()
+    internal var backgroundRequestToken: Long = 0L
+
     /** 详情层返回栈。艺术家与专辑可逐层进入，系统返回键逐层退回。 */
     var detailStack by mutableStateOf<List<DetailPage>>(emptyList())
         internal set
@@ -574,6 +580,8 @@ class FollowAppState(
         playCount = stored.playCount,
         listenedMs = stored.listenedMs,
         metadataSource = stored.metadataSource,
+        description = stored.description.ifBlank { fresh.description },
+        publishedAtMs = stored.publishedAtMs.takeIf { it > 0L } ?: fresh.publishedAtMs,
         genres = stored.genres,
         tags = stored.tags,
         bpm = stored.bpm,
@@ -585,7 +593,7 @@ class FollowAppState(
     internal fun replaceTrack(track: Track, persist: Boolean = true) {
         val previous = library.tracks.firstOrNull { it.id == track.id }
 
-        // 标题或作者变化后旧的音乐标签不再可信，清空并允许下次播放重新获取。
+        // 标题或作者变化后旧的音乐标签与背景简介不再可信，清空并允许下次播放重新获取。
         val updatedTrack = if (
             previous != null && (previous.title != track.title || previous.artist != track.artist)
         ) {
@@ -594,10 +602,22 @@ class FollowAppState(
                 tags = emptyList(),
                 bpm = 0,
                 language = "",
+                description = "",
+                publishedAtMs = 0L,
                 musicMetadataFetched = false,
             )
         } else {
             track
+        }
+
+        // 标题、作者或专辑变化后，旧背景信息不再可信，下次进入卡片页重新获取。
+        if (
+            previous != null &&
+            (previous.title != updatedTrack.title ||
+                previous.artist != updatedTrack.artist ||
+                previous.album != updatedTrack.album)
+        ) {
+            trackBackgroundCache.remove(updatedTrack.id)
         }
 
         // 本地曲目更换封面（如匹配元数据后改为在线封面）时，删除原有的本地封面文件。
