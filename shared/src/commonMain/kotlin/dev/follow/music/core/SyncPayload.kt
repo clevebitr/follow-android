@@ -186,7 +186,12 @@ private fun mergeHistory(
         merged[key] = if (existing == null) {
             record
         } else {
-            existing.copy(listenedMs = maxOf(existing.listenedMs, record.listenedMs))
+            val listened = maxOf(existing.listenedMs, record.listenedMs)
+            existing.copy(
+                listenedMs = listened,
+                completed = existing.completed || record.completed,
+                source = if (record.listenedMs > existing.listenedMs) record.source else existing.source,
+            )
         }
     }
     return merged.values.sortedBy { it.startedAtMs }.takeLast(historyLimit)

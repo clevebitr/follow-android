@@ -1,9 +1,13 @@
 package dev.follow.music.ui.state
 
+import dev.follow.music.core.PlaySource
 import dev.follow.music.core.Playlist
 import dev.follow.music.core.QueueMode
 import dev.follow.music.core.QueueRecommendationInput
 import dev.follow.music.core.QueueRecommender
+import dev.follow.music.core.RadioMode
+import dev.follow.music.core.RadioRecommendationInput
+import dev.follow.music.core.RadioRecommender
 import dev.follow.music.core.Track
 import dev.follow.music.core.playableOnly
 import dev.follow.music.data.QueueSettings
@@ -14,6 +18,9 @@ import dev.follow.music.player.RepeatMode
 
 /** 无限模式希望保留的待播曲目数，低于此值时在队尾补一批。 */
 private const val InfiniteQueueAheadTarget = 6
+
+/** 电台模式希望保留的待播曲目数。 */
+private const val RadioQueueAheadTarget = 6
 
 /** 智能推荐与无限模式每批追加的曲目数。 */
 private const val RecommendedBatchSize = 6
@@ -90,6 +97,7 @@ internal fun FollowAppState.ensureQueueContinuation(currentId: String) {
     when (queueMode) {
         QueueMode.Smart -> if (upcoming.isNotEmpty()) return
         QueueMode.Infinite -> if (upcoming.size >= InfiniteQueueAheadTarget) return
+        QueueMode.Radio -> if (upcoming.size >= RadioQueueAheadTarget) return
         QueueMode.Normal -> return
     }
 
@@ -105,22 +113,40 @@ internal fun FollowAppState.ensureQueueContinuation(currentId: String) {
     val limit = when (queueMode) {
         QueueMode.Smart -> RecommendedBatchSize
         QueueMode.Infinite -> maxOf(RecommendedBatchSize, InfiniteQueueAheadTarget - remaining.size + 2)
+        QueueMode.Radio -> maxOf(RecommendedBatchSize, RadioQueueAheadTarget - remaining.size + 2)
         QueueMode.Normal -> 0
     }
-    val batch = QueueRecommender.recommend(
-        QueueRecommendationInput(
-            mode = queueMode,
-            tracks = library.tracks,
-            artistStats = library.artistStats,
-            history = library.history,
-            currentTrackId = seedId,
-            // 整个队列里的 id 都排除，保证同一首不会在队列中重复出现。
-            queuedIds = playContext,
-            hiddenIds = hiddenFromQueue,
-            nowMs = nowMs(),
-            limit = limit,
-        ),
-    )
+    val batch = if (queueMode == QueueMode.Radio) {
+        RadioRecommender.recommend(
+            RadioRecommendationInput(
+                mode = RadioMode.Taste,
+                tracks = library.tracks,
+                history = library.history,
+                artistStats = library.artistStats,
+                playlists = library.playlists,
+                dislikedIds = radioDislikedIds,
+                seedTrackIds = listOf(seedId),
+                excludeIds = playContext.toSet(),
+                nowMs = nowMs(),
+                limit = limit,
+            ),
+        )
+    } else {
+        QueueRecommender.recommend(
+            QueueRecommendationInput(
+                mode = queueMode,
+                tracks = library.tracks,
+                artistStats = library.artistStats,
+                history = library.history,
+                currentTrackId = seedId,
+                // 整个队列里的 id 都排除，保证同一首不会在队列中重复出现。
+                queuedIds = playContext,
+                hiddenIds = hiddenFromQueue,
+                nowMs = nowMs(),
+                limit = limit,
+            ),
+        )
+    }
     if (batch.isEmpty()) return
     queueGeneratedIds = queueGeneratedIds + batch
     playContext = playContext + batch
@@ -204,7 +230,7 @@ fun FollowAppState.closeQueuePanel() {
  * 播放器只持有当前曲目与预排的一首，因此清空待播后重新补充一首即可，
  * 正在播放的曲目不受影响。
  */
-private fun FollowAppState.refreshUpcomingQueue() {
+internal fun FollowAppState.refreshUpcomingQueue() {
     queuePrefetchToken += 1
     Playback.controller.clearUpcoming()
     prepared.clear()
@@ -240,6 +266,7 @@ fun FollowAppState.playPlaylist(playlist: Playlist) {
     play(first, context = tracks.map { it.id })
     // 这次收听记到该歌单上，与曲库中逐曲的时长分开累计。
     listeningPlaylistId = playlist.id
+    listeningSource = PlaySource.Playlist
 }
 
 /** 在歌单详情中播放一首曲目：队列按歌单顺序生成，收听时长也记在该歌单上。 */
@@ -251,6 +278,7 @@ fun FollowAppState.playFromPlaylist(playlist: Playlist, track: Track) {
         .map { it.id }
     play(track, context = order.takeIf { it.isNotEmpty() })
     listeningPlaylistId = playlist.id
+    listeningSource = PlaySource.Playlist
 }
 
 /** 调整曲库内顺序，歌单顺序不受影响。 */

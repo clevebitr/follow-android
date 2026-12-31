@@ -56,6 +56,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.follow.music.core.QueueMode
 import dev.follow.music.player.Playback
 import dev.follow.music.data.DesktopPanelStore
 import dev.follow.music.platform.FloatingLyricsHost
@@ -122,6 +123,7 @@ import dev.follow.music.ui.state.regenerateQueue
 import dev.follow.music.ui.state.restoreQueue
 import dev.follow.music.ui.state.savePlaylistName
 import dev.follow.music.ui.state.setAppForeground
+import dev.follow.music.ui.state.dislikeRadioTrack
 import dev.follow.music.ui.state.setQueueMode
 import dev.follow.music.ui.state.toggleLinkPanel
 import dev.follow.music.ui.state.submitInput
@@ -659,6 +661,11 @@ private fun DesktopQueueList(
         onMoveCommitted = { state.commitQueueOrder() },
         onHide = { track -> state.hideFromQueue(track) },
         onRestoreHidden = { state.restoreQueue() },
+        onDislike = if (state.queueMode == QueueMode.Radio) {
+            { track -> state.dislikeRadioTrack(track) }
+        } else {
+            null
+        },
         onRegenerate = { state.regenerateQueue() },
         generatedIds = state.queueGeneratedIds,
         rowColor = MaterialTheme.colorScheme.surfaceContainer,

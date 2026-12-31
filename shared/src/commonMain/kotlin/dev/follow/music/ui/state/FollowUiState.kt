@@ -6,6 +6,7 @@ import dev.follow.music.core.ArtistAlbum
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ChartEntry
+import dev.follow.music.core.DiscoveryEntry
 import dev.follow.music.core.MusicChart
 import dev.follow.music.core.RemoteSong
 import dev.follow.music.core.Track
@@ -220,7 +221,7 @@ data class BatchState(
     val progress: Float get() = if (total <= 0) 0f else done.toFloat() / total
 }
 
-/** 趋势页状态：当前榜单、条目与加载情况。 */
+/** 发现页榜单状态：当前榜单、条目与加载情况。 */
 data class ChartState(
     val chart: MusicChart = MusicChart.Hot,
     val entries: List<ChartEntry> = emptyList(),
@@ -228,6 +229,14 @@ data class ChartState(
     val failure: String? = null,
     /** 榜单地区；目前固定为中国大陆，留字段以便以后扩展。 */
     val region: String = "中国",
+)
+
+/** 发现页的新歌推荐状态：按常听艺人与口味生成的候选列表。 */
+data class DiscoveryState(
+    val entries: List<DiscoveryEntry> = emptyList(),
+    val loading: Boolean = false,
+    val failure: String? = null,
+    val loadedAtMs: Long = 0L,
 )
 
 /** WebDAV 同步状态：配置与当前执行的动作。 */

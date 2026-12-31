@@ -158,7 +158,7 @@ internal object QueueRecommender {
                 (if (neverPlayed) 1.0 else 0.0) -
                 recency * 0.8
 
-            QueueMode.Normal -> 0.0
+            QueueMode.Normal, QueueMode.Radio -> 0.0
         }
     }
 

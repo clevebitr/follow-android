@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.QueueMode
 import dev.follow.music.core.continueListeningTrack
 import dev.follow.music.core.playableOnly
 import dev.follow.music.core.playlistCoverOf
@@ -160,6 +161,7 @@ import dev.follow.music.ui.state.closeMatch
 import dev.follow.music.ui.state.closePlaylistDialog
 import dev.follow.music.ui.state.closeQueuePanel
 import dev.follow.music.ui.state.commitQueueOrder
+import dev.follow.music.ui.state.dislikeRadioTrack
 import dev.follow.music.ui.state.dismissArtistPicker
 import dev.follow.music.ui.state.dismissImportSheet
 import dev.follow.music.ui.state.finishOnboarding
@@ -1527,6 +1529,11 @@ private fun StateQueueList(
         onMoveCommitted = { state.commitQueueOrder() },
         onHide = { track -> state.hideFromQueue(track) },
         onRestoreHidden = { state.restoreQueue() },
+        onDislike = if (state.queueMode == QueueMode.Radio) {
+            { track -> state.dislikeRadioTrack(track) }
+        } else {
+            null
+        },
         onRegenerate = { state.regenerateQueue() },
         generatedIds = state.queueGeneratedIds,
         rowColor = rowColor,

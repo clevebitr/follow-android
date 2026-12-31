@@ -11,6 +11,7 @@ import dev.follow.music.core.BilibiliAccount
 import dev.follow.music.core.BilibiliSession
 import dev.follow.music.core.ArtistProfile
 import dev.follow.music.core.LyricDocument
+import dev.follow.music.core.PlaySource
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.QueueMode
 import dev.follow.music.core.defaultStatsLayout
@@ -147,6 +148,11 @@ class FollowAppState(
     internal var activeRecordAtMs: Long? = null
     /** 当前播放上下文来自哪张歌单；非空时本次收听单独计到该歌单上。 */
     internal var listeningPlaylistId: String? = null
+    /** 本次播放的来源，写入播放记录供推荐画像区分上下文。 */
+    internal var listeningSource: PlaySource = PlaySource.Library
+    /** 电台里标记为不想再听的曲目，生成批次时直接排除。 */
+    var radioDislikedIds by mutableStateOf<Set<String>>(emptySet())
+        internal set
 
     /** 一次性提示：通过独立通道发送，由界面底部提示条展示，展示后即丢弃。 */
     private val mutableNotices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
@@ -338,6 +344,12 @@ class FollowAppState(
     internal var chartJob: Job? = null
     internal var chartRequestToken: Long = 0L
 
+    /** 发现页的新歌推荐状态，由 [loadDiscovery] 后台更新。 */
+    var discovery by mutableStateOf(DiscoveryState())
+        internal set
+    internal var discoveryJob: Job? = null
+    internal var discoveryRequestToken: Long = 0L
+
     var appearance by mutableStateOf(AppearanceSettings())
         internal set
 
@@ -446,6 +458,7 @@ class FollowAppState(
         appearance = snapshot.appearance
         statsLayout = snapshot.statsLayout
         queueMode = snapshot.queueMode
+        radioDislikedIds = snapshot.radioDislikes
         audioSettings = snapshot.audioSettings
         onboardingCompleted = snapshot.onboardingCompleted
         onboardingVisible = !snapshot.onboardingCompleted

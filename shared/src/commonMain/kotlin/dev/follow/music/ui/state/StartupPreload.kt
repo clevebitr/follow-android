@@ -19,6 +19,7 @@ import dev.follow.music.data.LibraryStore
 import dev.follow.music.data.LogSettingsStore
 import dev.follow.music.data.OnboardingStore
 import dev.follow.music.data.QueueStore
+import dev.follow.music.data.RadioStore
 import dev.follow.music.data.RemoteCatalogStore
 import dev.follow.music.data.StatsLayoutStore
 import dev.follow.music.data.WebDavConfig
@@ -47,6 +48,7 @@ internal data class StartupSnapshot(
     val bilibiliAccount: BilibiliAccount,
     val lanPush: LanPushSettings,
     val lanLink: LanLinkSettings,
+    val radioDislikes: Set<String>,
 )
 
 // 启动数据在进程入口预读，首帧直接包含曲库内容
@@ -105,6 +107,7 @@ internal object StartupPreload {
             bilibiliAccount = BilibiliAccountStore.load(),
             lanPush = LanPushStore.load(),
             lanLink = LanLinkStore.load(),
+            radioDislikes = RadioStore.load().dislikedTrackIds,
         )
     }
 }

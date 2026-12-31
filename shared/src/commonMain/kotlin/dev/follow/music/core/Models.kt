@@ -139,12 +139,22 @@ data class LyricDocument(
     }
 }
 
-/** 一条播放记录。只保留曲目 id 与时间，供统计页汇总趋势。 */
+/** 一次播放的来源，供推荐画像区分曲库、歌单与电台。 */
+@Serializable
+enum class PlaySource(val label: String) {
+    Library("曲库"),
+    Playlist("歌单"),
+    Radio("电台"),
+}
+
+/** 一条播放记录。保留曲目 id、时间、收听时长、来源与是否听完。 */
 @Serializable
 data class PlayRecord(
     val trackId: String,
     val startedAtMs: Long,
     val listenedMs: Long = 0L,
+    val source: PlaySource = PlaySource.Library,
+    val completed: Boolean = false,
 )
 
 /** 用户自建歌单。只保存曲目 id，曲目本体留在曲库中。 */

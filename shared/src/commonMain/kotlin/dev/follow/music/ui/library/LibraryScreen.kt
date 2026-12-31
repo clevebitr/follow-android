@@ -149,6 +149,7 @@ import dev.follow.music.ui.state.libraryGrid
 import dev.follow.music.ui.state.toggleLibraryGrid
 import dev.follow.music.ui.state.librarySort
 import dev.follow.music.ui.state.selectLibrarySort
+import dev.follow.music.ui.state.startTrackRadio
 
 /**
  * 曲库分区：曲目与歌单两页。
@@ -393,6 +394,7 @@ private fun TracksPage(
             addToPlaylist = { track -> state.openPlaylistPicker(track) },
             move = { track, delta -> state.moveTrack(track, delta) },
             remove = { track -> state.removeTrack(track) },
+            radio = { track -> state.startTrackRadio(track) },
         )
     }
 
@@ -718,6 +720,7 @@ private class LibraryActions(
     val addToPlaylist: (Track) -> Unit,
     val move: (Track, Int) -> Unit,
     val remove: (Track) -> Unit,
+    val radio: (Track) -> Unit,
 )
 
 /**
@@ -1004,6 +1007,10 @@ private fun TrackRow(
                         DropdownMenuItem(
                             text = { Text("下移一位") },
                             onClick = { menuOpen = false; actions.move(track, 1) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("以此开电台") },
+                            onClick = { menuOpen = false; actions.radio(track) },
                         )
                         DropdownMenuItem(
                             text = { Text("移出曲库") },

@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
@@ -78,6 +80,8 @@ import dev.follow.music.ui.state.openPlaylistEditor
 import dev.follow.music.ui.state.play
 import dev.follow.music.ui.state.resumeFrom
 import dev.follow.music.ui.state.shuffleAll
+import dev.follow.music.ui.state.startDailyMix
+import dev.follow.music.ui.state.startTasteRadio
 import dev.follow.music.ui.theme.CapsuleShape
 import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowRadius
@@ -189,6 +193,10 @@ internal fun HomeHeader(
 
         EntranceSection(reveal = reveal, start = 0.08f, end = 0.65f) {
             HomeWidgetRow(state = state, stats = listeningStats)
+        }
+
+        EntranceSection(reveal = reveal, start = 0.14f, end = 0.72f) {
+            HomeRadioSection(state = state)
         }
 
         if (recentAdded.isNotEmpty()) {
@@ -418,6 +426,55 @@ private fun HomeWidgetRow(
             onShuffle = { state.shuffleAll() },
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/** 电台入口：每日推荐与按当前口味生成的连续电台。 */
+@Composable
+private fun HomeRadioSection(
+    state: FollowAppState,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HomeSectionTitle("电台")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            StatCard(
+                label = "每日推荐",
+                value = "今日 20 首",
+                modifier = Modifier.weight(1f).height(WidgetTileHeight),
+                icon = Icons.Rounded.AutoAwesome,
+                iconInlineWithLabel = true,
+                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconSize = 16.dp,
+                onClick = { state.startDailyMix() },
+                shape = RoundedCornerShape(FollowRadius.extraLarge),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                labelStyle = MaterialTheme.typography.labelMedium,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                valueStyle = MaterialTheme.typography.titleLarge,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+            )
+            StatCard(
+                label = "为你电台",
+                value = "按口味播放",
+                modifier = Modifier.weight(1f).height(WidgetTileHeight),
+                icon = Icons.Rounded.Insights,
+                iconInlineWithLabel = true,
+                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconSize = 16.dp,
+                onClick = { state.startTasteRadio() },
+                shape = RoundedCornerShape(FollowRadius.extraLarge),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                labelStyle = MaterialTheme.typography.labelMedium,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                valueStyle = MaterialTheme.typography.titleLarge,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 

@@ -127,7 +127,7 @@ internal fun DesktopNavRail(
 @Composable
 private fun rememberNavEntries(): List<RailEntry> = listOf(
     RailEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
-    RailEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
+    RailEntry(Screen.Trends, "发现", Icons.Rounded.LocalFireDepartment),
     RailEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
     RailEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
 )

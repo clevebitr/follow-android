@@ -6,6 +6,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -76,6 +79,7 @@ fun QueueList(
     onMoveCommitted: () -> Unit,
     onHide: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
+    onDislike: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onRegenerate: (() -> Unit)? = null,
     generatedIds: Set<String> = emptySet(),
@@ -204,6 +208,7 @@ fun QueueList(
                                 }
                             },
                             onHide = { onHide(track) },
+                            onDislike = onDislike?.let { action -> { action(track) } },
                             onPlay = { onPlay(track) },
                         )
                     }
@@ -233,17 +238,19 @@ fun QueueList(
     }
 }
 
-/** 队列模式切换：常规、智能推荐与无限。 */
+/** 队列模式切换：常规、智能推荐、无限与电台；窄屏时自动换行。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QueueModeChips(
     current: QueueMode,
     onSelect: (QueueMode) -> Unit,
 ) {
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         QueueMode.entries.forEach { mode ->
             FilterChip(
@@ -302,6 +309,7 @@ private fun QueueRow(
     onDragDelta: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onHide: () -> Unit,
+    onDislike: (() -> Unit)?,
     onPlay: () -> Unit,
 ) {
     Surface(
@@ -400,6 +408,13 @@ private fun QueueRow(
                     contentDescription = "拖动排序",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
+                )
+            }
+            if (onDislike != null) {
+                QueueAction(
+                    icon = Icons.Rounded.RemoveCircleOutline,
+                    contentDescription = "不再推荐",
+                    onClick = onDislike,
                 )
             }
             QueueAction(

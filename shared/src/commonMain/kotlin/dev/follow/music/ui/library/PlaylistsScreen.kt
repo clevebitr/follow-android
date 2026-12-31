@@ -110,6 +110,7 @@ import dev.follow.music.ui.state.playlists
 import dev.follow.music.ui.state.removeTrackFromPlaylist
 import dev.follow.music.ui.state.resolvePlaylistMetadata
 import dev.follow.music.ui.state.setPlaylistCover
+import dev.follow.music.ui.state.startPlaylistRadio
 import dev.follow.music.ui.state.togglePlaylistExport
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
@@ -584,6 +585,10 @@ fun PlaylistDetailScreen(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("以此开电台") },
+                        onClick = { menuOpen = false; state.startPlaylistRadio(playlist.id) },
+                    )
                     DropdownMenuItem(
                         text = { Text("推送到…") },
                         onClick = { menuOpen = false; state.openPushPanelForPlaylist(playlist.id) },

@@ -61,7 +61,7 @@ internal fun FloatingNavBar(
 ) {
     val items = listOf(
         NavEntry(Screen.Library, "曲库", Icons.Rounded.LibraryMusic),
-        NavEntry(Screen.Trends, "趋势", Icons.Rounded.LocalFireDepartment),
+        NavEntry(Screen.Trends, "发现", Icons.Rounded.LocalFireDepartment),
         NavEntry(Screen.Stats, "统计", Icons.Rounded.Insights),
         NavEntry(Screen.Settings, "设置", Icons.Rounded.Settings),
     )

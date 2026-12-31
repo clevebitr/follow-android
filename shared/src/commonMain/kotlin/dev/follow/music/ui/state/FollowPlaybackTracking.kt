@@ -3,6 +3,7 @@ package dev.follow.music.ui.state
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.ArtistStat
 import dev.follow.music.core.PlayRecord
+import dev.follow.music.core.PlaySource
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.QueueMode
 import dev.follow.music.core.Track
@@ -80,7 +81,7 @@ internal fun FollowAppState.onPlaybackEvent(snapshot: PlaybackState) {
 private fun FollowAppState.beginListening(trackId: String) {
     val track = trackById(trackId) ?: return
     val now = nowMs()
-    val record = PlayRecord(trackId = trackId, startedAtMs = now)
+    val record = PlayRecord(trackId = trackId, startedAtMs = now, source = listeningSource)
 
     library = library.copy(
         tracks = library.tracks.map {
@@ -187,7 +188,9 @@ private fun FollowAppState.flushProgress(rememberPosition: Boolean?, force: Bool
         } else {
             library.history.map {
                 if (it.trackId == trackId && it.startedAtMs == recordAt) {
-                    it.copy(listenedMs = it.listenedMs + listened)
+                    val totalListened = it.listenedMs + listened
+                    val completed = it.completed || trackReachedEnd(track, position, totalListened)
+                    it.copy(listenedMs = totalListened, completed = completed)
                 } else {
                     it
                 }
@@ -206,6 +209,14 @@ private fun FollowAppState.flushProgress(rememberPosition: Boolean?, force: Bool
         lastProgressFlushMs = nowMs()
         persistLibrary()
     }
+}
+
+/** 播放位置或累计收听达到曲目时长的 85% 即视为听完。 */
+private fun trackReachedEnd(track: Track, positionMs: Long, listenedMs: Long): Boolean {
+    val duration = track.durationMs
+    if (duration <= 0L) return false
+    val reached = maxOf(positionMs, listenedMs)
+    return reached >= duration * 85 / 100
 }
 
 /**

@@ -1,6 +1,7 @@
 package dev.follow.music.ui.state
 
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.PlaySource
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
 import dev.follow.music.core.resumePointMs
@@ -27,6 +28,7 @@ fun FollowAppState.play(track: Track, restart: Boolean = false, context: List<St
     }
     // 通用入口默认不归属任何歌单；从歌单开始播放的路径会在调用后设置归属。
     listeningPlaylistId = null
+    listeningSource = PlaySource.Library
     playFrom(track, startPositionMs = 0L, context = context)
 }
 
@@ -44,6 +46,7 @@ fun FollowAppState.resumePointOf(track: Track): Long = resumePointMs(track)
 /** 换曲与设置起点的公共逻辑：解析音轨后从 [startPositionMs] 开始播放。 */
 private fun FollowAppState.playFrom(track: Track, startPositionMs: Long, context: List<String>? = null) {
     listeningPlaylistId = null
+    listeningSource = PlaySource.Library
     val requestToken = ++playRequestToken
     pendingTrackId = track.id.takeIf { it != playback.value.trackId }
     // 切换到缓存曲目或本地曲目时不会进入 Loading，需要先清除之前解析的加载状态。
