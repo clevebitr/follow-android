@@ -689,7 +689,7 @@ internal const val OpenDragRangeFraction = 0.4f
 
 /** 松手时判断展开或收起是否完成的进度阈值与速度阈值。 */
 internal const val OpenDragCompleteProgress = 0.28f
-internal const val DismissCompleteProgress = 0.72f
+internal const val DismissCompleteProgress = 0.78f
 internal const val DragCompleteVelocityPxPerSec = 900f
 
 /** 胶囊圆角：折叠时等于外胶囊高度的一半，展开后仍保持圆角面板。 */

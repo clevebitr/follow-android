@@ -3,6 +3,7 @@ package dev.follow.music.ui.player
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -92,6 +93,7 @@ import dev.follow.music.core.LyricLine
 import dev.follow.music.core.Track
 import dev.follow.music.player.Playback
 import dev.follow.music.ui.state.QueuePanel
+import dev.follow.music.ui.theme.EmphasizedEasing
 import dev.follow.music.ui.theme.FollowBackdrop
 import dev.follow.music.ui.lyrics.AppleMusicLyrics
 import dev.follow.music.ui.lyrics.LyricLayout
@@ -204,6 +206,7 @@ data class PlayerViewportTransform(
 @Composable
 fun PlayerScreen(
     state: FollowAppState,
+    coverPagerState: PagerState,
     modifier: Modifier = Modifier,
     onCoverBoundsChanged: (Rect) -> Unit = {},
     onPageChanged: (PlayerPage) -> Unit = {},
@@ -265,7 +268,6 @@ fun PlayerScreen(
     // 拖动进度状态由容器对象持有，不在本层读取值；拖动过程中只重组滑块叶子。
     val scrubbingState = remember { mutableStateOf(false) }
     val scrubFractionState = remember { mutableFloatStateOf(0f) }
-    val coverAtTopState = remember { mutableStateOf(true) }
     val pagerState = rememberPagerState(
         initialPage = PlayerPage.Cover.ordinal,
         pageCount = { PlayerPage.entries.size },
@@ -282,6 +284,13 @@ fun PlayerScreen(
             if (isPlayer && pagerState.currentPage != PlayerPage.Cover.ordinal) {
                 pagerState.scrollToPage(PlayerPage.Cover.ordinal)
             }
+        }
+    }
+    LaunchedEffect(coverPagerState, state) {
+        snapshotFlow { state.screen is Screen.Player }.collect { isPlayer ->
+            val front = coverPagerState.currentPage == CoverFrontPage &&
+                coverPagerState.currentPageOffsetFraction == 0f
+            if (isPlayer && !front) coverPagerState.scrollToPage(CoverFrontPage)
         }
     }
     LaunchedEffect(pagerState) {
@@ -371,13 +380,126 @@ fun PlayerScreen(
     }
     val lyricsPositionKey = remember(trackView.id, lyricOffset) { trackView.id to lyricOffset }
 
-    // 封面页整页可下滑收起，其他页仅顶部区域可触发，避免与歌词拖动和列表滚动冲突。
+    // 封面页整页可下滑收起；卡片页从顶部把手下滑时先把卡片页跟手拉回封面，再把剩余位移交给收起进度。
     val dismissModifier = Modifier.pointerInput(pagerState, topDismissZonePx) {
+        fun coverPagerAtFront(): Boolean =
+            coverPagerState.currentPage == CoverFrontPage &&
+                kotlin.math.abs(coverPagerState.currentPageOffsetFraction) < 0.001f
+
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val currentTab = PlayerPage.entries[pagerState.currentPage]
+            val onCoverCardsPage = currentTab == PlayerPage.Cover && !coverPagerAtFront()
+            if (onCoverCardsPage && down.position.y <= topDismissZonePx) {
+                var started = false
+                var released = false
+                var dismissStarted = false
+                var accumulatedDownPx = 0f
+                var pagerMovedDownPx = 0f
+                var velocityDownPxPerSec = 0f
+                var lastY = down.position.y
+                var lastUptime = down.uptimeMillis
+                val pageSizePx = coverPagerState.layoutInfo.pageSize.toFloat().let { size ->
+                    if (size > 0f) size else pagerHeightPx
+                }.coerceAtLeast(1f)
+
+                fun handoffToDismiss(fingerDownPx: Float) {
+                    if (dismissStarted) return
+                    dismissStarted = true
+                    latestDismissStart.value()
+                    accumulatedDownPx = fingerDownPx.coerceAtLeast(0f)
+                    latestDismissChange.value(accumulatedDownPx)
+                    if (!coverPagerAtFront()) {
+                        scope.launch {
+                            coverPagerState.animateScrollToPage(
+                                page = CoverFrontPage,
+                                animationSpec = tween(
+                                    durationMillis = CoverReturnSnapMs,
+                                    easing = EmphasizedEasing,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                fun applyDownDelta(deltaY: Float) {
+                    if (dismissStarted) {
+                        accumulatedDownPx = (accumulatedDownPx + deltaY).coerceAtLeast(0f)
+                        latestDismissChange.value(accumulatedDownPx)
+                        return
+                    }
+                    val remainingPage = (pageSizePx - pagerMovedDownPx).coerceAtLeast(0f)
+                    if (deltaY > 0f && remainingPage <= pageSizePx * CoverReturnHandoffFraction) {
+                        handoffToDismiss(deltaY)
+                        return
+                    }
+                    val consumed = coverPagerState.dispatchRawDelta(-deltaY * CoverReturnDragGain)
+                    val movedDown = -consumed
+                    pagerMovedDownPx += movedDown
+                    if (deltaY > 0f) {
+                        val fingerConsumed = movedDown / CoverReturnDragGain
+                        val leftoverFinger = (deltaY - fingerConsumed).coerceAtLeast(0f)
+                        val remainingAfter = (pageSizePx - pagerMovedDownPx).coerceAtLeast(0f)
+                        if (remainingAfter <= 0.01f && leftoverFinger > 0.01f) {
+                            handoffToDismiss(leftoverFinger)
+                        }
+                    }
+                }
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!started) {
+                        if (!change.pressed) break
+                        val travel = change.position - down.position
+                        if (travel.getDistance() > viewConfiguration.touchSlop) {
+                            if (travel.y > 0f && kotlin.math.abs(travel.y) > kotlin.math.abs(travel.x)) {
+                                started = true
+                                change.consume()
+                                applyDownDelta(travel.y)
+                                lastY = change.position.y
+                                lastUptime = change.uptimeMillis
+                            } else {
+                                break
+                            }
+                        }
+                    } else {
+                        change.consume()
+                        if (!change.pressed) {
+                            released = true
+                            break
+                        }
+                        val dtMs = (change.uptimeMillis - lastUptime).coerceAtLeast(1L)
+                        val deltaY = change.position.y - lastY
+                        velocityDownPxPerSec = velocityDownPxPerSec * 0.6f + (deltaY * 1000f / dtMs) * 0.4f
+                        applyDownDelta(deltaY)
+                        lastY = change.position.y
+                        lastUptime = change.uptimeMillis
+                    }
+                }
+                when {
+                    started && dismissStarted && released -> latestDismissEnd.value(velocityDownPxPerSec)
+                    started && dismissStarted -> latestDismissCancel.value()
+                    started -> {
+                        val settleToFront = velocityDownPxPerSec >= CoverPageSettleVelocityPxPerSec ||
+                            (velocityDownPxPerSec > -CoverPageSettleVelocityPxPerSec &&
+                                pagerMovedDownPx >= pageSizePx * CoverReturnSettleFraction)
+                        val target = if (settleToFront) CoverFrontPage else CoverCardsPage
+                        scope.launch {
+                            coverPagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec = spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 420f,
+                                ),
+                            )
+                        }
+                    }
+                }
+                return@awaitEachGesture
+            }
             val allowed = when (currentTab) {
-                PlayerPage.Cover -> coverAtTopState.value || down.position.y <= topDismissZonePx
+                PlayerPage.Cover -> !onCoverCardsPage
                 else -> down.position.y <= topDismissZonePx
             }
             if (!allowed) return@awaitEachGesture
@@ -423,7 +545,6 @@ fun PlayerScreen(
             if (started && !released) latestDismissCancel.value()
         }
     }
-
     // 播放页内容色统一取 onSurface
     // agents see: .agents/memories/codes/ui-PlayerScreen.md#播放页的内容色
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -556,6 +677,7 @@ fun PlayerScreen(
                                 when (tab) {
                                     PlayerPage.Cover -> CoverPanel(
                                         state = state,
+                                        pageState = coverPagerState,
                                         trackInfo = trackInfo,
                                         coverKey = coverKey,
                                         trackId = trackView.id,
@@ -565,9 +687,6 @@ fun PlayerScreen(
                                         activeProvider = activeProvider,
                                         loadGate = progressEnabled,
                                         onCoverBoundsChanged = onCoverBoundsChanged,
-                                        onCoverAtTopChanged = { atTop ->
-                                            if (atTop != coverAtTopState.value) coverAtTopState.value = atTop
-                                        },
                                     )
 
                                     PlayerPage.Lyrics -> {
@@ -1091,3 +1210,18 @@ internal fun lyricLineCount(lines: List<LyricLine>?): Int = lines?.size ?: 0
 
 /** 展开动画收尾后等多久再预组合歌词页，避免首次组合的耗时紧贴最后一帧。 */
 private const val LyricsPrewarmDelayMs = 700L
+
+/** 卡片页把手回弹吸附的速度阈值：低于此速度按拖动比例决定吸附到封面页或卡片页。 */
+private const val CoverPageSettleVelocityPxPerSec = 450f
+
+/** 卡片页下滑返回封面的拖动增益：手指少滑一段即可把卡片页拉回封面。 */
+private const val CoverReturnDragGain = 1.35f
+
+/** 卡片页距封面剩余不足该比例时，提前吸附并把手势交给收起进度。 */
+private const val CoverReturnHandoffFraction = 0.15f
+
+/** 卡片页提前吸附回封面的时长，避免交接时出现明显等待。 */
+private const val CoverReturnSnapMs = 90
+
+/** 松手时卡片页已下拉超过该比例即吸附回封面页。 */
+private const val CoverReturnSettleFraction = 0.32f

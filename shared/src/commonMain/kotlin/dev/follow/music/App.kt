@@ -129,6 +129,7 @@ import dev.follow.music.ui.lyrics.measureLyricLayoutOffMain
 import dev.follow.music.ui.lyrics.rememberLyricFontFamily
 import dev.follow.music.ui.onboarding.OnboardingScreen
 import dev.follow.music.ui.platform.PlatformBackHandler
+import dev.follow.music.ui.player.CoverFrontPage
 import dev.follow.music.ui.player.LyricOffsetSheet
 import dev.follow.music.ui.player.LyricSearchSheet
 import dev.follow.music.ui.player.MetadataMatchSheet
@@ -137,6 +138,7 @@ import dev.follow.music.ui.player.PlayerPage
 import dev.follow.music.ui.player.PlayerScreen
 import dev.follow.music.ui.player.PlayerViewportTransform
 import dev.follow.music.ui.player.PlaylistPickerSheet
+import dev.follow.music.ui.player.rememberCoverPagerState
 import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.link.LanLinkIslandHost
 import dev.follow.music.ui.link.LinkPairDialog
@@ -452,6 +454,7 @@ fun App(
     val playerProgress = remember { Animatable(0f) }
     val ambientReady = remember { mutableStateOf(false) }
     var playerPage by remember { mutableStateOf(PlayerPage.Cover) }
+    val coverPagerState = rememberCoverPagerState()
     var capsuleBounds by remember { mutableStateOf<Rect?>(null) }
     var capsuleCoverBounds by remember { mutableStateOf<Rect?>(null) }
     var playerCoverBounds by remember { mutableStateOf<Rect?>(null) }
@@ -464,6 +467,7 @@ fun App(
     val coverContentProgress = remember { Animatable(1f) }
     var closingPlayer by remember { mutableStateOf(false) }
     var dismissDragActive by remember { mutableStateOf(false) }
+    var returningToCoverForCollapse by remember { mutableStateOf(false) }
     val transitionScope = rememberCoroutineScope()
     val openingJob = remember { mutableStateOf<Job?>(null) }
 
@@ -783,11 +787,31 @@ fun App(
                 cleanupAfterExit()
                 state.leavePlayer()
             }
-        } else if (!closingPlayer && keepPlayer) {
+        } else if (!closingPlayer && !returningToCoverForCollapse && keepPlayer) {
             // 打开动画正在播放时取消它，避免两套动画同时修改同一批状态。
             openingJob.value?.cancel()
             openingJob.value = null
-            transitionScope.launch { runCloseSequence() }
+            val needsCoverPage = playerPage == PlayerPage.Cover &&
+                (coverPagerState.currentPage != CoverFrontPage ||
+                    coverPagerState.currentPageOffsetFraction != 0f)
+            transitionScope.launch {
+                if (needsCoverPage) {
+                    returningToCoverForCollapse = true
+                    try {
+                        coverPagerState.animateScrollToPage(
+                            page = CoverFrontPage,
+                            animationSpec = tween(
+                                durationMillis = CoverReturnForCollapseMs,
+                                easing = EmphasizedEasing,
+                            ),
+                        )
+                        withFrameNanos { }
+                    } finally {
+                        returningToCoverForCollapse = false
+                    }
+                }
+                runCloseSequence()
+            }
         }
     }
 
@@ -1142,6 +1166,7 @@ fun App(
                         ) {
                             PlayerScreen(
                                 state = state,
+                                coverPagerState = coverPagerState,
                                 lyricStyle = lyricStyle,
                                 premeasuredLyricLayout = premeasuredLyricLayout,
                                 onCoverBoundsChanged = { bounds ->
@@ -2025,6 +2050,9 @@ private val CloseViewportSpec: FiniteAnimationSpec<Float> =
 
 /** 收起进度低于此值时已与胶囊几乎重合，覆盖层隐藏并提前显示真实迷你胶囊，避免交接跳变。 */
 private const val CloseHandoffProgress = 0.005f
+
+/** 卡片页收起播放页前先快速返回封面页的时长，避免延迟落到收回到胶囊的跟手动画上。 */
+private const val CoverReturnForCollapseMs = 100
 
 /** 歌词页收成胶囊后只显示当前歌词的时长，随后淡入正常的胶囊元素。 */
 private const val CapsuleLyricHoldMs = 1000L

@@ -3,7 +3,12 @@ package dev.follow.music.ui.player
 import dev.follow.music.ui.components.trackCoverTransition
 import dev.follow.music.ui.components.trackTextTransition
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,7 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -44,12 +55,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import dev.follow.music.core.ArtistRef
 import dev.follow.music.core.ImageThumbSmall
@@ -59,6 +73,7 @@ import dev.follow.music.core.formatDate
 import dev.follow.music.core.formatListenDuration
 import dev.follow.music.ui.components.ClickableArtistNames
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.DampedOverscrollEffect
 import dev.follow.music.ui.components.InfoCard
 import dev.follow.music.ui.components.MetricCell
 import dev.follow.music.ui.components.MetricRow
@@ -74,14 +89,23 @@ import dev.follow.music.ui.state.openArtist
 import dev.follow.music.ui.state.openAlbum
 import dev.follow.music.ui.state.openArtistPicker
 
-// 封面页包含展示信息与统计卡片
-// agents see: .agents/memories/codes/ui-PlayerScreen.md#信息视图的跳转与排版
+/** 封面页与卡片页共用的上下分页状态，由外层持有以便收起前先回到封面页。 */
+@Composable
+internal fun rememberCoverPagerState(): PagerState =
+    rememberPagerState(initialPage = CoverFrontPage, pageCount = { CoverPageCount })
+
+// 封面与卡片按上下两页阻尼切换
+// agents see: .agents/memories/codes/ui-PlayerScreen.md#封面与卡片上下分页
 /**
- * 封面页：封面、歌名、艺人与专辑入口，下方接曲目信息、艺人资料与收听统计。
+ * 封面页：上下两页分别为封面展示与信息卡片。
+ *
+ * 向上滑进入卡片页，向下滑回到封面页；两端越界由 [DampedOverscrollEffect] 做阻尼回弹，
+ * 卡片页自身可继续纵向滚动，避免卡片被底部控制面板截断。
  */
 @Composable
 internal fun CoverPanel(
     state: FollowAppState,
+    pageState: PagerState,
     trackInfo: PlayerTrackInfo,
     coverKey: PlayerCoverKey,
     trackId: String?,
@@ -91,19 +115,60 @@ internal fun CoverPanel(
     activeProvider: () -> Boolean,
     loadGate: () -> Boolean,
     onCoverBoundsChanged: (Rect) -> Unit,
-    onCoverAtTopChanged: (Boolean) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.value == 0 }
-            .distinctUntilChanged()
-            .collect { atTop -> onCoverAtTopChanged(atTop) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val overscroll = remember(density) {
+        DampedOverscrollEffect(with(density) { CoverOverscrollMax.toPx() })
     }
-    Column(
+    VerticalPager(
+        state = pageState,
+        beyondViewportPageCount = CoverPageCount - 1,
         modifier = Modifier
             .widthIn(max = maxWidth)
             .fillMaxSize()
-            .verticalScroll(scrollState),
+            .graphicsLayer { translationY = -overscroll.offsetY },
+        overscrollEffect = overscroll,
+    ) { page ->
+        if (page == CoverFrontPage) {
+            CoverFrontPageContent(
+                state = state,
+                trackInfo = trackInfo,
+                coverKey = coverKey,
+                hideCover = hideCover,
+                detailsAlpha = detailsAlpha,
+                onCoverBoundsChanged = onCoverBoundsChanged,
+                onOpenCards = { scope.launch { pageState.animateScrollToPage(CoverCardsPage) } },
+            )
+        } else {
+            CoverCardsPageContent(
+                state = state,
+                trackId = trackId,
+                activeProvider = activeProvider,
+                loadGate = loadGate,
+            )
+        }
+    }
+}
+
+/** 封面页上半：大封面、歌名、艺人与专辑入口。 */
+@Composable
+private fun CoverFrontPageContent(
+    state: FollowAppState,
+    trackInfo: PlayerTrackInfo,
+    coverKey: PlayerCoverKey,
+    hideCover: () -> Boolean,
+    detailsAlpha: () -> Float,
+    onCoverBoundsChanged: (Rect) -> Unit,
+    onOpenCards: () -> Unit,
+) {
+    var showHintLabel by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(CoverHintAutoHideMs)
+        showHintLabel = false
+    }
+    Column(
+        modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
@@ -212,20 +277,75 @@ internal fun CoverPanel(
                     }
                 }
             }
-
-            Spacer(Modifier.height(24.dp))
-
-            CoverStatsCards(
-                state = state,
-                trackId = trackId,
-                activeProvider = activeProvider,
-                loadGate = loadGate,
-            )
         }
 
+        Spacer(Modifier.weight(1f))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .graphicsLayer { alpha = detailsAlpha().coerceIn(0f, 1f) }
+                .clip(RoundedCornerShape(FollowRadius.large))
+                .clickable(onClick = onOpenCards)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "上滑查看详情",
+                tint = playerForeground(0.55f),
+                modifier = Modifier.size(18.dp),
+            )
+            AnimatedVisibility(
+                visible = showHintLabel,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = "上滑查看详情",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = playerForeground(0.55f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/** 封面页下半：曲目信息、艺人资料与收听统计卡片。 */
+@Composable
+private fun CoverCardsPageContent(
+    state: FollowAppState,
+    trackId: String?,
+    activeProvider: () -> Boolean,
+    loadGate: () -> Boolean,
+) {
+    val scrollState = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState, overscrollEffect = DampedOverscrollEffect.None),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        CoverStatsCards(
+            state = state,
+            trackId = trackId,
+            activeProvider = activeProvider,
+            loadGate = loadGate,
+        )
         Spacer(Modifier.height(28.dp))
     }
 }
+
+internal const val CoverFrontPage = 0
+internal const val CoverCardsPage = 1
+private const val CoverPageCount = 2
+private val CoverOverscrollMax = 56.dp
+private const val CoverHintAutoHideMs = 2600L
 
 /**
  * 封面页下方的信息卡片：曲目信息、艺人资料与收听统计。
