@@ -6,7 +6,7 @@
 - 解析与歌词协程用 `importToken` / `importLyricToken` 世代号守卫；关闭面板会取消任务并复位，
   旧回调即使被取消后落到 `onFailure` 也不会改新会话的状态。
 - 面板里的歌单用 `FilterChip` 直接勾选与取消，新建歌单复用 `openPlaylistEditorFromPicker`；
-  编辑信息与匹配元数据复用已有弹层，App 中 `ImportMusicSheet` 必须排在这些弹层之前。
+  编辑信息与匹配元数据复用已有弹层（匹配先经过标题分词窗口），App 中 `ImportMusicSheet` 必须排在这些弹层之前。
 - 面板把曲目 id 存在会话里、标题封面每次从曲库读，元数据改动后卡片自动刷新。
 
 # 通用加载指示器

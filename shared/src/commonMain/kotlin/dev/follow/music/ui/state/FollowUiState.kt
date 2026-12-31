@@ -86,10 +86,22 @@ data class TrackEditState(
     val visible: Boolean get() = track != null
 }
 
-/** 元数据匹配面板：按标题与作者搜索，选中后写回曲目信息。 */
+/** 元数据匹配的两个阶段：先给标题分词选词，确认后再搜索候选。 */
+enum class MatchPhase { Segment, Search }
+
+/** 分词窗口中的一个可选项：来自艺人名或标题分词，按原文本参与检索。 */
+data class MatchToken(
+    val text: String,
+    val fromArtist: Boolean = false,
+)
+
+/** 元数据匹配面板：分词确认后按选中的词搜索，选中候选后写回曲目信息。 */
 data class MatchState(
     val visible: Boolean = false,
     val trackId: String? = null,
+    val phase: MatchPhase = MatchPhase.Search,
+    val tokens: List<MatchToken> = emptyList(),
+    val selectedTokens: Set<Int> = emptySet(),
     val query: String = "",
     val loading: Boolean = false,
     val results: List<LyricCandidate> = emptyList(),

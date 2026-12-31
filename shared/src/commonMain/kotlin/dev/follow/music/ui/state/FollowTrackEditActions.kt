@@ -2,6 +2,7 @@ package dev.follow.music.ui.state
 
 import dev.follow.music.core.AppLog
 import dev.follow.music.core.Track
+import dev.follow.music.core.segmentTitleWords
 import dev.follow.music.core.withParsedArtists
 import dev.follow.music.lyrics.LyricCandidate
 import kotlinx.coroutines.launch
@@ -50,11 +51,64 @@ fun FollowAppState.saveEditTrack() {
 }
 
 fun FollowAppState.openMatch(track: Track) {
-    // 预填第一位作者：整串「A/B/C 歌名」在歌词和元数据接口中都搜不到。
-    val query = "${track.artists.firstOrNull().orEmpty()} ${track.title}".trim()
-    match = MatchState(visible = true, trackId = track.id, query = query)
-    if (query.isNotBlank()) runMatch(query)
+    val titleTokens = segmentTitleWords(track.title)
+        .ifEmpty { listOf(track.title.trim()) }
+        .filter { it.isNotBlank() }
+        .map { MatchToken(it) }
+    val artistTokens = track.artists
+        .filter { it.isNotBlank() }
+        .map { MatchToken(it, fromArtist = true) }
+    val tokens = (artistTokens + titleTokens).distinctBy { it.fromArtist to it.text.lowercase() }
+    match = MatchState(
+        visible = true,
+        trackId = track.id,
+        phase = MatchPhase.Segment,
+        tokens = tokens,
+    )
 }
+
+/** 在分词窗口切换一个词的选中状态。 */
+fun FollowAppState.toggleMatchToken(index: Int) {
+    if (index !in match.tokens.indices) return
+    match = match.copy(
+        selectedTokens = if (index in match.selectedTokens) {
+            match.selectedTokens - index
+        } else {
+            match.selectedTokens + index
+        },
+    )
+}
+
+fun FollowAppState.selectAllMatchTokens() {
+    match = match.copy(selectedTokens = match.tokens.indices.toSet())
+}
+
+fun FollowAppState.clearMatchTokens() {
+    match = match.copy(selectedTokens = emptySet())
+}
+
+/** 分词确认：只有选中的词参与拼词并进入候选搜索。 */
+fun FollowAppState.confirmMatchSegments() {
+    val query = matchQueryFromSelection(match.tokens, match.selectedTokens)
+    if (query.isBlank()) return
+    match = match.copy(phase = MatchPhase.Search, query = query, results = emptyList(), message = null)
+    runMatch(query)
+}
+
+/** 从候选搜索返回分词窗口，取消尚未完成的搜索并保留上次选中的词。 */
+fun FollowAppState.reopenMatchSegments() {
+    matchRequestToken += 1
+    match = match.copy(phase = MatchPhase.Segment, loading = false, message = null)
+}
+
+/** 按原顺序拼接选中的词，未选中的词不会进入检索词。 */
+internal fun matchQueryFromSelection(tokens: List<MatchToken>, selected: Set<Int>): String =
+    tokens.indices
+        .asSequence()
+        .filter { it in selected }
+        .map { tokens[it].text }
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
 
 fun FollowAppState.closeMatch() {
     matchRequestToken += 1
