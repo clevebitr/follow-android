@@ -140,7 +140,9 @@ import dev.follow.music.ui.player.PlayerViewportTransform
 import dev.follow.music.ui.player.PlaylistPickerSheet
 import dev.follow.music.ui.player.rememberCoverPagerState
 import dev.follow.music.ui.player.TrackEditDialog
+import dev.follow.music.ui.link.LanLinkAnchor
 import dev.follow.music.ui.link.LanLinkIslandHost
+import dev.follow.music.ui.link.LocalLanLinkAnchor
 import dev.follow.music.ui.link.LinkPairDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
@@ -1060,6 +1062,7 @@ fun App(
         }
     }
     val themeCoverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl ?: homeCoverUrl
+    val lanLinkAnchor = remember { LanLinkAnchor() }
 
     AppThemeHost(
         appearance = state.appearance,
@@ -1086,48 +1089,51 @@ fun App(
                     if (position != rootOrigin) rootOrigin = position
                 },
         ) {
-            // 分区壳常驻，播放页叠在它上面：收起时下方页面保持原状，
-            // 动画不会被整屏内容的重新组合打断。
-            MainShell(
-                state = state,
-                trackId = trackDisplay?.id,
-                capsulePresent = capsulePresent,
-                capsuleEnterProgress = { capsuleEnter.value },
-                onBarsHeightChanged = { height -> bottomBarsInset.value = height },
-                title = trackDisplay?.title ?: displayPlayback.title,
-                artist = trackDisplay?.artist ?: displayPlayback.artist,
-                coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
-                onCapsuleBoundsChanged = { bounds -> if (bounds != capsuleBounds) capsuleBounds = bounds },
-                onCapsuleCoverBoundsChanged = { bounds ->
-                    if (bounds != capsuleCoverBounds) capsuleCoverBounds = bounds
-                },
-                hideMiniCapsule = {
-                    playerTransitionActive && capsuleBounds != null &&
-                        !(closingPlayer && progressProvider() <= CloseHandoffProgress)
-                },
-                lyricPeekActive = capsuleLyricPeekActive,
-                lyricPeekAmount = {
-                    if (capsuleLyricPeekActive) capsuleLyricPeekAmount.value else 0f
-                },
-                capsuleElementReveal = { capsuleElementReveal.value },
-                capsuleProgressReveal = { capsuleProgressReveal.value },
-                onNavigate = {
-                    dismissCapsuleLyricPeek()
-                    state.closeQueuePanel()
-                },
-                onOpenDragStart = onOpenDragStart,
-                onOpenDragChange = onOpenDragChange,
-                onOpenDragEnd = onOpenDragEnd,
-                onOpenDragCancel = onOpenDragCancel,
-            ) { screen -> TabContent(state = state, screen = screen) }
+            // 互联胶囊在顶栏动作区内上报位置，面板宿主在根层读取同一份矩形作为展开起点。
+            CompositionLocalProvider(LocalLanLinkAnchor provides lanLinkAnchor) {
+                // 分区壳常驻，播放页叠在它上面：收起时下方页面保持原状，
+                // 动画不会被整屏内容的重新组合打断。
+                MainShell(
+                    state = state,
+                    trackId = trackDisplay?.id,
+                    capsulePresent = capsulePresent,
+                    capsuleEnterProgress = { capsuleEnter.value },
+                    onBarsHeightChanged = { height -> bottomBarsInset.value = height },
+                    title = trackDisplay?.title ?: displayPlayback.title,
+                    artist = trackDisplay?.artist ?: displayPlayback.artist,
+                    coverUrl = trackDisplay?.coverUrl ?: displayPlayback.coverUrl,
+                    onCapsuleBoundsChanged = { bounds -> if (bounds != capsuleBounds) capsuleBounds = bounds },
+                    onCapsuleCoverBoundsChanged = { bounds ->
+                        if (bounds != capsuleCoverBounds) capsuleCoverBounds = bounds
+                    },
+                    hideMiniCapsule = {
+                        playerTransitionActive && capsuleBounds != null &&
+                            !(closingPlayer && progressProvider() <= CloseHandoffProgress)
+                    },
+                    lyricPeekActive = capsuleLyricPeekActive,
+                    lyricPeekAmount = {
+                        if (capsuleLyricPeekActive) capsuleLyricPeekAmount.value else 0f
+                    },
+                    capsuleElementReveal = { capsuleElementReveal.value },
+                    capsuleProgressReveal = { capsuleProgressReveal.value },
+                    onNavigate = {
+                        dismissCapsuleLyricPeek()
+                        state.closeQueuePanel()
+                    },
+                    onOpenDragStart = onOpenDragStart,
+                    onOpenDragChange = onOpenDragChange,
+                    onOpenDragEnd = onOpenDragEnd,
+                    onOpenDragCancel = onOpenDragCancel,
+                ) { screen -> TabContent(state = state, screen = screen) }
 
-            // 顶栏上方的互联胶囊：固定在根层，不随分区顶栏标题折叠滚动而移动。
-            if (
-                state.screen !is Screen.Player &&
-                state.detailStack.isEmpty() &&
-                !state.onboardingVisible
-            ) {
-                LanLinkIslandHost(state = state, modifier = Modifier.fillMaxSize())
+                // 互联面板浮在内容之上；胶囊本身位于各页面顶栏右侧。
+                if (
+                    state.screen !is Screen.Player &&
+                    state.detailStack.isEmpty() &&
+                    !state.onboardingVisible
+                ) {
+                    LanLinkIslandHost(state = state, modifier = Modifier.fillMaxSize())
+                }
             }
 
             // 播放页隐藏准备期间挡住分区手势，避免快速滑动被曲库分页接收而切走页面。

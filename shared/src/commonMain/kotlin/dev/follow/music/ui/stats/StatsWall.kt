@@ -93,6 +93,7 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.topEdgeFade
+import dev.follow.music.ui.link.LanLinkTopBarAction
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.commitStatsLayout
 import dev.follow.music.ui.state.previewStatsLayout
@@ -193,6 +194,7 @@ fun StatsWall(
                         }
                     }
                 }
+                LanLinkTopBarAction(state = state)
             },
         )
 

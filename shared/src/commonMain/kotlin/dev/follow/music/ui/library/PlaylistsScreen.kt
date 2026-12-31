@@ -91,6 +91,7 @@ import dev.follow.music.ui.components.MediaSheetAction
 import dev.follow.music.ui.components.MetricCell
 import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.desktop.LocalDesktopLayout
+import dev.follow.music.ui.link.LanLinkTopBarAction
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlaylistDialogState
 import dev.follow.music.ui.state.Screen
@@ -597,6 +598,11 @@ fun PlaylistDetailScreen(
                     )
                 }
             }
+            // 收起动画期间歌单详情仍绘制，改由当前页面判定是否渲染胶囊
+            LanLinkTopBarAction(
+                state = state,
+                active = state.screen == Screen.PlaylistDetail(playlistId),
+            )
         }
 
         val twoColumn = LocalDesktopLayout.current &&

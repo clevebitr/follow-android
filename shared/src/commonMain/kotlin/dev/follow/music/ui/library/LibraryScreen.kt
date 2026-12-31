@@ -114,6 +114,7 @@ import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.SelectionAction
 import dev.follow.music.ui.components.SelectionActionBar
 import dev.follow.music.ui.components.TagBadge
+import dev.follow.music.ui.link.LanLinkTopBarAction
 import dev.follow.music.ui.state.BatchState
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.PlayingUi
@@ -218,6 +219,7 @@ fun LibraryScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            LanLinkTopBarAction(state = state)
                         }
 
                         LibraryPage.Playlists -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -229,6 +231,7 @@ fun LibraryScreen(
                                 onImport = { state.pickSharedPlaylist() },
                                 onExport = { state.openPlaylistExport() },
                             )
+                            LanLinkTopBarAction(state = state)
                         }
                     }
                 },

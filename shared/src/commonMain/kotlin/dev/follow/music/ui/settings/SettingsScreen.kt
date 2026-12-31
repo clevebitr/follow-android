@@ -51,6 +51,7 @@ import dev.follow.music.ui.components.ListSectionItem
 import dev.follow.music.ui.components.ListSectionSubgroup
 import dev.follow.music.ui.components.TextPromptDialog
 import dev.follow.music.ui.components.rememberFollowTopBarState
+import dev.follow.music.ui.link.LanLinkTopBarAction
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.saveWebDavConfig
 import dev.follow.music.ui.state.setWebDavAllowInsecureHttp
@@ -141,6 +142,7 @@ fun SettingsScreen(
         FollowTopBar(
             title = "设置",
             state = topBar,
+            actions = { LanLinkTopBarAction(state = state) },
         )
 
         LazyColumn(

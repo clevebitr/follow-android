@@ -478,7 +478,11 @@ private fun DesktopShell(
                         .width(380.dp)
                         .heightIn(max = 520.dp),
                 ) {
-                    LinkPanelContent(state = state, onClose = { state.closeLinkPanel() })
+                    LinkPanelContent(
+                        state = state,
+                        onClose = { state.closeLinkPanel() },
+                        collapsibleControls = false,
+                    )
                 }
             }
         }

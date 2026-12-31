@@ -56,6 +56,7 @@ import dev.follow.music.ui.components.LocalBottomBarsInset
 import dev.follow.music.ui.components.rememberFollowTopBarState
 import dev.follow.music.ui.components.topEdgeFade
 import dev.follow.music.ui.components.roundedHoverClickable
+import dev.follow.music.ui.link.LanLinkTopBarAction
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.back
 import dev.follow.music.ui.state.commitFloatingLyricsStyle
@@ -97,7 +98,10 @@ fun FloatingLyricsStyleScreen(state: FollowAppState, modifier: Modifier = Modifi
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                 }
             },
-            actions = { HelpHint(help = FloatingLyricsHelp) },
+            actions = {
+                HelpHint(help = FloatingLyricsHelp)
+                LanLinkTopBarAction(state = state)
+            },
         )
 
         LazyColumn(

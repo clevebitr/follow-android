@@ -1,6 +1,9 @@
 package dev.follow.music.ui.link
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Pause
@@ -49,21 +54,42 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LinkPlayback
 import dev.follow.music.ui.components.CoverArt
+import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
+import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.state.FollowAppState
 import dev.follow.music.ui.state.LINK_ERROR_UNAUTHORIZED
 import dev.follow.music.ui.state.LanLinkDeviceView
@@ -83,8 +109,34 @@ import dev.follow.music.ui.state.linkTogglePlayback
 import dev.follow.music.ui.state.toggleLinkPanel
 import dev.follow.music.ui.state.unpairLanLink
 import dev.follow.music.ui.theme.CapsuleShape
+import dev.follow.music.ui.theme.EmphasizedEasing
+import dev.follow.music.ui.theme.FollowMotion
 import dev.follow.music.ui.theme.FollowRadius
 import dev.follow.music.ui.theme.FollowTypeEmphasized
+import dev.follow.music.ui.theme.LocalWindowSize
+import kotlinx.coroutines.flow.first
+
+/** 手机端胶囊高度与顶栏图标按钮同高。 */
+private val LanLinkCapsuleHeight = 48.dp
+
+/** 面板顶边相对状态栏的偏移，与 64dp 顶栏行高对齐，位于胶囊下方 8dp。 */
+private val LanLinkPanelTopPadding = 64.dp
+private val LinkPanelMaxWidth = 380.dp
+private val LinkPanelMaxHeight = 460.dp
+private const val LinkPanelScrimAlpha = 0.24f
+
+/** 收起动画与播放页缩回胶囊共用同一时长和缓动曲线。 */
+private val LinkPanelCloseSpec: FiniteAnimationSpec<Float> =
+    tween(durationMillis = 240, easing = EmphasizedEasing)
+
+/** 手机端胶囊在根坐标中的矩形，供面板展开动效作为起点。 */
+@Stable
+class LanLinkAnchor {
+    var bounds by mutableStateOf(Rect.Zero)
+}
+
+/** 顶栏胶囊位置的传递通道；为空时胶囊入口与面板宿主不渲染。 */
+val LocalLanLinkAnchor = compositionLocalOf<LanLinkAnchor?> { null }
 
 /** 互联胶囊是否应当显示：开启互联且至少配对过一台设备。 */
 @Composable
@@ -92,7 +144,7 @@ fun rememberLanLinkCapsuleVisible(state: FollowAppState): Boolean =
     state.lanLinkSettings.enabled && state.lanLinkSettings.paired.isNotEmpty()
 
 /**
- * 互联状态胶囊：手机端显示在顶栏上方，桌面端显示在侧边导航栏空白处。
+ * 互联状态胶囊：手机端嵌入顶栏动作区且无背景，桌面端显示在侧边导航栏空白处。
  *
  * 只展示在线设备数与图标；点击由调用方展开或收起互联面板。
  */
@@ -107,18 +159,20 @@ fun LanLinkCapsule(
     val devices = state.linkDevices.filter { it.paired }
     val online = devices.count { it.online }
     val dotColor = if (online > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-    val shape = if (compact) RoundedCornerShape(FollowRadius.large) else CapsuleShape
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick),
-    ) {
-        if (compact) {
+    if (compact) {
+        Surface(
+            shape = RoundedCornerShape(FollowRadius.large),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = modifier
+                .clip(RoundedCornerShape(FollowRadius.large))
+                .clickable(
+                    onClickLabel = if (expanded) "收起互联面板" else "展开互联面板",
+                    onClick = onClick,
+                ),
+        ) {
             Column(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -146,45 +200,77 @@ fun LanLinkCapsule(
                     maxLines = 1,
                 )
             }
-        } else {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Devices,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = "互联 $online/${devices.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
         }
+        return
     }
+    Row(
+        modifier = modifier
+            .clip(CapsuleShape)
+            .clickable(
+                onClickLabel = if (expanded) "收起互联面板" else "展开互联面板",
+                onClick = onClick,
+            )
+            .height(LanLinkCapsuleHeight)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Icon(
+            imageVector = Icons.Rounded.Devices,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = "$online/${devices.size}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 顶栏动作区里的互联胶囊入口，应放在页面原有动作之后。
+ *
+ * 桌面端由侧边导航栏胶囊接管，后台分页不重复渲染也不上报位置。
+ */
+@Composable
+fun LanLinkTopBarAction(
+    state: FollowAppState,
+    active: Boolean = true,
+) {
+    if (LocalDesktopLayout.current || !active || !LocalTabContentVisible.current) return
+    if (!rememberLanLinkCapsuleVisible(state)) return
+    val anchor = LocalLanLinkAnchor.current ?: return
+    LanLinkCapsule(
+        state = state,
+        expanded = state.linkPanelExpanded,
+        onClick = { state.toggleLinkPanel() },
+        modifier = Modifier.onGloballyPositioned { coordinates ->
+            anchor.bounds = coordinates.boundsInRoot()
+        },
+    )
 }
 
 /**
  * 互联面板内容：在线设备概览、播放状态、播放控制、推送与歌单管理。
  *
  * 手机端显示在顶部胶囊展开后的浮层中，桌面端显示在侧边导航栏右侧的浮层中。
+ * 桌面端传入 `collapsibleControls = false`，设备控制区保持常显。
  */
 @Composable
 fun LinkPanelContent(
     state: FollowAppState,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    collapsibleControls: Boolean = true,
 ) {
     val devices = state.linkDevices.filter { it.paired }
     val online = devices.count { it.online }
@@ -245,7 +331,11 @@ fun LinkPanelContent(
 
         devices.forEach { device ->
             key(device.id) {
-                LinkDeviceCard(state = state, device = device)
+                LinkDeviceCard(
+                    state = state,
+                    device = device,
+                    collapsibleControls = collapsibleControls,
+                )
             }
         }
     }
@@ -255,9 +345,11 @@ fun LinkPanelContent(
 private fun LinkDeviceCard(
     state: FollowAppState,
     device: LanLinkDeviceView,
+    collapsibleControls: Boolean,
 ) {
     var confirmUnpair by remember { mutableStateOf(false) }
     var playlistsExpanded by remember { mutableStateOf(false) }
+    var controlsExpanded by remember { mutableStateOf(!collapsibleControls) }
     var dragPositionMs by remember(device.id) { mutableStateOf<Long?>(null) }
 
     Surface(
@@ -321,31 +413,75 @@ private fun LinkDeviceCard(
                 )
             } else {
                 NowPlayingSection(device = device)
-                PlaybackControlRow(state = state, device = device)
-                ProgressControl(
-                    device = device,
-                    dragPositionMs = dragPositionMs,
-                    onDrag = { dragPositionMs = it },
-                    onDragFinished = {
-                        dragPositionMs?.let { position ->
-                            dragPositionMs = null
-                            state.linkSeek(device.id, position)
-                        }
-                    },
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TextButton(onClick = { state.linkPushCurrentTrack(device.id) }) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(4.dp))
-                        Text("推送当前曲目")
+                if (collapsibleControls) {
+                    // 控制区默认折叠，避免多台设备时面板内容过长
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(FollowRadius.medium))
+                            .clickable { controlsExpanded = !controlsExpanded }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "播放控制",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = if (controlsExpanded) {
+                                Icons.Rounded.ExpandLess
+                            } else {
+                                Icons.Rounded.ExpandMore
+                            },
+                            contentDescription = if (controlsExpanded) "收起播放控制" else "展开播放控制",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                    TextButton(onClick = { state.linkHandoffTo(device.id) }) {
-                        Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(4.dp))
-                        Text("把播放交给它")
+                }
+                AnimatedVisibility(
+                    visible = controlsExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaybackControlRow(state = state, device = device)
+                        ProgressControl(
+                            device = device,
+                            dragPositionMs = dragPositionMs,
+                            onDrag = { dragPositionMs = it },
+                            onDragFinished = {
+                                dragPositionMs?.let { position ->
+                                    dragPositionMs = null
+                                    state.linkSeek(device.id, position)
+                                }
+                            },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(onClick = { state.linkPushCurrentTrack(device.id) }) {
+                                Icon(
+                                    Icons.Rounded.Send,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text("推送当前曲目")
+                            }
+                            TextButton(onClick = { state.linkHandoffTo(device.id) }) {
+                                Icon(
+                                    Icons.Rounded.SwapHoriz,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text("把播放交给它")
+                            }
+                        }
                     }
                 }
                 TextButton(onClick = { playlistsExpanded = !playlistsExpanded }) {
@@ -542,12 +678,13 @@ private fun PlaylistManagementSection(state: FollowAppState, device: LanLinkDevi
     }
 }
 
-// 胶囊固定在根层，展开面板浮在内容之上
+// 面板固定在根层，从胶囊位置变形展开，浮在内容之上
 // agents see: .agents/memories/codes/ui-LinkPanel.md#顶部胶囊与桌面侧栏
 /**
- * 手机端顶部互联胶囊宿主：不随顶栏标题滚动而移动。
+ * 手机端互联面板宿主：面板固定在根层，不随顶栏标题折叠滚动而移动。
  *
- * 收起时只占一颗胶囊；展开后在下方浮出互联面板，点击面板外区域收起。
+ * 胶囊位于各页面顶栏右侧；展开后从胶囊矩形向左下方弹簧变形为面板，点击面板外区域收起。
+ * 收起进度归零后移除面板，动效期间各项插值只在绘制阶段读取。
  */
 @Composable
 fun LanLinkIslandHost(
@@ -555,50 +692,140 @@ fun LanLinkIslandHost(
     modifier: Modifier = Modifier,
 ) {
     if (!rememberLanLinkCapsuleVisible(state)) return
+    val anchor = LocalLanLinkAnchor.current ?: return
     val expanded = state.linkPanelExpanded
+    // 收起动画期间面板保持组合，动画结束再移除
+    var panelPresent by remember { mutableStateOf(expanded) }
+    val progress = remember { Animatable(0f) }
+    var panelOrigin by remember { mutableStateOf(Offset.Zero) }
+    var panelSize by remember { mutableStateOf(IntSize.Zero) }
+    val window = LocalWindowSize.current
+    val density = LocalDensity.current
+    val capsuleRadiusPx = with(density) { (LanLinkCapsuleHeight / 2).toPx() }
+    val panelRadiusPx = with(density) { FollowRadius.extraLarge.toPx() }
+    val borderPx = with(density) { 1.dp.toPx() }
+    val panelColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f)
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    val panelClip = remember { Path() }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            if (!panelPresent) {
+                panelPresent = true
+                panelSize = IntSize.Zero
+                progress.snapTo(0f)
+            }
+            // 面板完成首次测量后再启动插值，否则缺少终点矩形
+            snapshotFlow { panelSize != IntSize.Zero }.first { it }
+            progress.animateTo(1f, FollowMotion.slowSpatial)
+        } else if (panelPresent) {
+            progress.animateTo(0f, LinkPanelCloseSpec)
+            panelPresent = false
+            panelSize = IntSize.Zero
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        if (expanded) {
+        if (panelPresent) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .drawBehind {
+                        drawRect(Color.Black.copy(alpha = LinkPanelScrimAlpha * progress.value))
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { state.closeLinkPanel() })
                     },
             )
         }
-        Column(
+        // 限宽约束写在填充尺寸之前，面板右边缘与限宽后的顶栏右边缘对齐
+        Box(
             modifier = Modifier
+                .widthIn(max = window.contentMaxWidth)
+                .fillMaxSize()
                 .statusBarsPadding()
-                .padding(top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(top = LanLinkPanelTopPadding),
+            contentAlignment = Alignment.TopEnd,
         ) {
-            LanLinkCapsule(
-                state = state,
-                expanded = expanded,
-                onClick = { state.toggleLinkPanel() },
-            )
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(FollowRadius.extraLarge),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 4.dp,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
-                        .widthIn(max = 380.dp)
-                        .heightIn(max = 460.dp),
-                ) {
-                    LinkPanelContent(state = state, onClose = { state.closeLinkPanel() })
+            if (panelPresent) {
+                Box(modifier = Modifier.padding(end = 12.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = LinkPanelMaxWidth)
+                            .heightIn(max = LinkPanelMaxHeight)
+                            .onGloballyPositioned { coordinates ->
+                                panelOrigin = coordinates.positionInRoot()
+                                panelSize = coordinates.size
+                            }
+                            .drawWithContent {
+                                if (panelSize == IntSize.Zero) return@drawWithContent
+                                val p = progress.value.coerceIn(0f, 1f)
+                                val capsuleBounds = anchor.bounds
+                                val target = Rect(
+                                    left = 0f,
+                                    top = 0f,
+                                    right = size.width,
+                                    bottom = size.height,
+                                )
+                                val source = Rect(
+                                    left = capsuleBounds.left - panelOrigin.x,
+                                    top = capsuleBounds.top - panelOrigin.y,
+                                    right = capsuleBounds.right - panelOrigin.x,
+                                    bottom = capsuleBounds.bottom - panelOrigin.y,
+                                )
+                                val rect = lerpPanelRect(source, target, p)
+                                val radius = capsuleRadiusPx + (panelRadiusPx - capsuleRadiusPx) * p
+                                val corner = CornerRadius(radius, radius)
+                                // 投影随容器矩形变化，Surface 阴影只跟随固定布局尺寸
+                                val spread = 4.dp.toPx()
+                                drawRoundRect(
+                                    color = Color.Black.copy(alpha = 0.10f * p),
+                                    topLeft = Offset(rect.left - spread, rect.top - spread * 0.5f),
+                                    size = Size(rect.width + spread * 2, rect.height + spread * 2),
+                                    cornerRadius = CornerRadius(radius + spread, radius + spread),
+                                )
+                                drawRoundRect(
+                                    color = panelColor,
+                                    topLeft = rect.topLeft,
+                                    size = rect.size,
+                                    cornerRadius = corner,
+                                )
+                                // 描边随展开淡出，起点与胶囊描边衔接
+                                if (p < 0.999f) {
+                                    drawRoundRect(
+                                        color = borderColor.copy(alpha = 0.5f * (1f - p)),
+                                        topLeft = rect.topLeft,
+                                        size = rect.size,
+                                        cornerRadius = corner,
+                                        style = Stroke(width = borderPx),
+                                    )
+                                }
+                                panelClip.reset()
+                                panelClip.addRoundRect(RoundRect(rect, corner))
+                                val contentScope = this
+                                clipPath(panelClip) {
+                                    with(contentScope) { drawContent() }
+                                }
+                            },
+                    ) {
+                        LinkPanelContent(state = state, onClose = { state.closeLinkPanel() })
+                    }
                 }
             }
         }
     }
+}
+
+/** 在胶囊矩形与面板矩形之间插值，[progress] 为 0 时与胶囊重合。 */
+private fun lerpPanelRect(from: Rect, to: Rect, progress: Float): Rect {
+    val p = progress.coerceIn(0f, 1f)
+    return Rect(
+        left = from.left + (to.left - from.left) * p,
+        top = from.top + (to.top - from.top) * p,
+        right = from.right + (to.right - from.right) * p,
+        bottom = from.bottom + (to.bottom - from.bottom) * p,
+    )
 }
