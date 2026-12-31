@@ -143,6 +143,7 @@ import dev.follow.music.ui.player.TrackEditDialog
 import dev.follow.music.ui.link.LanLinkAnchor
 import dev.follow.music.ui.link.LanLinkIslandHost
 import dev.follow.music.ui.link.LocalLanLinkAnchor
+import dev.follow.music.ui.link.LocalLinkCapsuleActive
 import dev.follow.music.ui.link.LinkPairDialog
 import dev.follow.music.ui.settings.SettingsScreen
 import dev.follow.music.ui.state.AppState
@@ -1759,6 +1760,7 @@ private fun MainShell(
     CompositionLocalProvider(
         LocalBottomBarsInset provides barsHeight,
         LocalTabContentVisible provides (state.screen !is Screen.Player && state.detailStack.isEmpty()),
+        LocalLinkCapsuleActive provides state.detailStack.isEmpty(),
         LocalExpandOrigins provides playlistOrigins,
     ) {
         // 滚动期间暂停环境色场的相位推进，把渲染时间留给内容，停止滚动一小段后再恢复。
@@ -1904,6 +1906,9 @@ private fun MainShell(
                                 state.screen !is Screen.Player &&
                                     state.detailStack.isEmpty() &&
                                     tabs[index] == activeScreen
+                                ),
+                            LocalLinkCapsuleActive provides (
+                                state.detailStack.isEmpty() && tabs[index] == activeScreen
                                 ),
                         ) {
                             content(tabs[index])

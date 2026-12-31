@@ -76,6 +76,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -87,7 +88,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.follow.music.core.LinkPlayback
 import dev.follow.music.ui.components.CoverArt
-import dev.follow.music.ui.components.LocalTabContentVisible
 import dev.follow.music.ui.components.formatDuration
 import dev.follow.music.ui.desktop.LocalDesktopLayout
 import dev.follow.music.ui.state.FollowAppState
@@ -129,6 +129,10 @@ private const val LinkPanelScrimAlpha = 0.24f
 private val LinkPanelCloseSpec: FiniteAnimationSpec<Float> =
     tween(durationMillis = 240, easing = EmphasizedEasing)
 
+/** 展开到该进度前不绘制面板底色与内容，避免起点处与透明胶囊重叠时出现突兀色块。 */
+private fun panelContentReveal(progress: Float): Float =
+    ((progress.coerceIn(0f, 1f) - 0.25f) / 0.55f).coerceIn(0f, 1f)
+
 /** 手机端胶囊在根坐标中的矩形，供面板展开动效作为起点。 */
 @Stable
 class LanLinkAnchor {
@@ -137,6 +141,9 @@ class LanLinkAnchor {
 
 /** 顶栏胶囊位置的传递通道；为空时胶囊入口与面板宿主不渲染。 */
 val LocalLanLinkAnchor = compositionLocalOf<LanLinkAnchor?> { null }
+
+/** 当前页面是否属于前台分区；播放页展开期间底部分区仍需显示胶囊，由外层自然遮住。 */
+val LocalLinkCapsuleActive = compositionLocalOf { true }
 
 /** 互联胶囊是否应当显示：开启互联且至少配对过一台设备。 */
 @Composable
@@ -246,8 +253,8 @@ fun LanLinkTopBarAction(
     state: FollowAppState,
     active: Boolean = true,
 ) {
-    if (LocalDesktopLayout.current || !active || !LocalTabContentVisible.current) return
-    if (!rememberLanLinkCapsuleVisible(state)) return
+    if (LocalDesktopLayout.current || !active || !LocalLinkCapsuleActive.current) return
+    if (state.onboardingVisible || !rememberLanLinkCapsuleVisible(state)) return
     val anchor = LocalLanLinkAnchor.current ?: return
     LanLinkCapsule(
         state = state,
@@ -779,24 +786,27 @@ fun LanLinkIslandHost(
                                 val rect = lerpPanelRect(source, target, p)
                                 val radius = capsuleRadiusPx + (panelRadiusPx - capsuleRadiusPx) * p
                                 val corner = CornerRadius(radius, radius)
+                                // 容器底色与投影随进度淡入，收起到底时透明胶囊下不会残留色块
+                                val shellAlpha = p
                                 // 投影随容器矩形变化，Surface 阴影只跟随固定布局尺寸
                                 val spread = 4.dp.toPx()
                                 drawRoundRect(
-                                    color = Color.Black.copy(alpha = 0.10f * p),
+                                    color = Color.Black.copy(alpha = 0.10f * shellAlpha),
                                     topLeft = Offset(rect.left - spread, rect.top - spread * 0.5f),
                                     size = Size(rect.width + spread * 2, rect.height + spread * 2),
                                     cornerRadius = CornerRadius(radius + spread, radius + spread),
                                 )
                                 drawRoundRect(
-                                    color = panelColor,
+                                    color = panelColor.copy(alpha = panelColor.alpha * shellAlpha),
                                     topLeft = rect.topLeft,
                                     size = rect.size,
                                     cornerRadius = corner,
                                 )
-                                // 描边随展开淡出，起点与胶囊描边衔接
-                                if (p < 0.999f) {
+                                // 描边在展开中段最明显，两端都淡出
+                                val borderAlpha = 0.5f * shellAlpha * (1f - p)
+                                if (borderAlpha > 0.001f) {
                                     drawRoundRect(
-                                        color = borderColor.copy(alpha = 0.5f * (1f - p)),
+                                        color = borderColor.copy(alpha = borderAlpha),
                                         topLeft = rect.topLeft,
                                         size = rect.size,
                                         cornerRadius = corner,
@@ -811,7 +821,13 @@ fun LanLinkIslandHost(
                                 }
                             },
                     ) {
-                        LinkPanelContent(state = state, onClose = { state.closeLinkPanel() })
+                        LinkPanelContent(
+                            state = state,
+                            onClose = { state.closeLinkPanel() },
+                            modifier = Modifier.graphicsLayer {
+                                alpha = panelContentReveal(progress.value)
+                            },
+                        )
                     }
                 }
             }
