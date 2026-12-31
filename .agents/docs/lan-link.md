@@ -30,9 +30,10 @@ JSON 包模型、Echo Music 的 6 位 PIN 限时配对、Rufin Connect 的设备
 - `core/LinkCrypto.kt`（expect）与 `jvmCommonMain/core/LinkCryptoJvm.kt`：SHA-256、HMAC-SHA256 与安全随机。
 - `lan/LanLinkHttp.kt`：内嵌服务侧的互联请求/响应类型；`lan/LanPushServer.kt` 新增 `/follow/link/*` 路由。
 - `data/LanLinkStore.kt`：互联开关与已配对设备（含共享密钥）存入 `kv` 表。
-- `ui/state/FollowLinkActions.kt`、`LinkUiState.kt`：配对流程、扫描轮询、远端控制与推送动作。
+- `ui/state/FollowLinkActions.kt`、`LinkUiState.kt`：配对流程、扫描轮询、远端控制与推送动作；
+  已配对请求统一经 `signedLinkCall` 生成签名并发送，推送入库复用 `applyLanPushPayload`。
 - `ui/link/LinkPairDialog.kt`、`LinkPanel.kt`：配对面板、互联胶囊与展开面板内容。
-- `ui/settings/SettingsLanLinkGroup.kt`：设置页「局域网互联」与「设备管理」分组。
+- `ui/settings/SettingsLanGroup.kt`：设置页「局域网互通」分组，合并互联开关、推送接收开关、本机地址与设备管理。
 - `App.kt` 与 `ui/desktop/DesktopApp.kt`：手机端根层浮层胶囊、桌面侧栏胶囊与展开面板。
 
 ### 配对与密钥
@@ -84,8 +85,8 @@ JSON 包模型、Echo Music 的 6 位 PIN 限时配对、Rufin Connect 的设备
 
 ### 界面入口
 
-- 设置页「局域网互联」：开关与监听地址；「设备管理」：列出局域网中全部设备、
-  已配对/在线/等待配对码状态，提供互联、取消、解除与重新扫描入口。
+- 设置页「局域网互通 → 服务与开关」：互联开关、推送接收开关、监听地址与权限入口共用；
+  「设备管理」列出局域网中全部设备、已配对/在线/等待配对码状态，提供互联、取消、解除与重新扫描入口。
 - 配对面板：收到请求时输入配对码；本机发起时显示生成的 6 位配对码与 2 分钟有效期说明。
 - 手机端互联胶囊固定在根层顶部中央，不随各分区顶栏标题滚动移动；点击展开互联面板并浮在内容之上。
 - 桌面端胶囊放在左侧导航栏条目与底部之间的空白处；点击后在导航栏右侧展开同一份互联面板。

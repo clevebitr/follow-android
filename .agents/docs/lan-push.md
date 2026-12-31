@@ -32,7 +32,7 @@ DLNA 设备通过 SSDP 发现，经 AVTransport 的 `SetAVTransportURI` 与 `Pla
 - `platform/LanMediaFiles.kt`（androidMain / desktopMain）：本地音频长度、MIME 与范围读取。
 - `data/LanPushStore.kt`：接收开关与本机随机设备标识，存入 `kv` 表。
 - `ui/state/FollowLanHost.kt`、`ui/state/FollowLanActions.kt`、`ui/state/LanUiState.kt`：状态、宿主、发送与接收动作。
-- `ui/library/PushPanelSheet.kt`、`ui/library/IncomingPushSheet.kt`、`ui/settings/SettingsLanPushGroup.kt`：界面。
+- `ui/library/PushPanelSheet.kt`、`ui/library/IncomingPushSheet.kt`、`ui/settings/SettingsLanGroup.kt`：界面；推送与互联共用同一张设置分组与状态展示。
 - Android 侧额外声明 `ACCESS_WIFI_STATE` 与 `CHANGE_WIFI_MULTICAST_STATE`，扫描与广告期间持有 WifiManager 多播锁。
 
 ### 设备发现
@@ -76,7 +76,8 @@ DLNA 设备通过 SSDP 发现，经 AVTransport 的 `SetAVTransportURI` 与 `Pla
 
 - `FollowLanHost` 串行同步内嵌服务与广告：应用前台且接收开关开启时启动 HTTP 服务并注册 mDNS；
   开关关闭或退到后台时停止服务、撤广告并清空媒体令牌表。
-- DLNA 投送通过 `ensureMediaServer` 按需拉起媒体代理服务，不注册 mDNS；媒体令牌只在本次前台会话内有效。
+- DLNA 投送与互联配对通过 `ensureServer` 按需拉起内嵌服务，不注册 mDNS；媒体令牌只在本次前台会话内有效。
+- 推送载荷入库统一走状态中枢的 `applyLanPushPayload`，接收确认、互联推送、拉取歌单与接管播放共享同一份合并与持久化逻辑。
 - Android 在 `MainActivity.onStart/onStop` 通知前台状态；桌面端随 `DesktopApp` 组合进入前台、退出前
   `DesktopShutdown` 在 IO 线程停止 LAN 服务再关闭数据库。
 - 收到推送或发送结果一律经状态中枢写回，服务回调线程通过主作用域投递，避免在 Ktor 工作线程直接改界面状态。
@@ -92,7 +93,7 @@ DLNA 设备通过 SSDP 发现，经 AVTransport 的 `SetAVTransportURI` 与 `Pla
 
 ### 设置项
 
-- 设置页新增「局域网推送」分组：开关「允许推送歌曲/歌单到本设备」控制接收，附本机设备名与当前监听地址。
+- 设置页「局域网互通」分组中提供「允许推送歌曲/歌单到本设备」开关，与互联共用本机监听地址、权限入口与状态展示。
 - 设置持久化在数据库 `kv` 表，首次读取生成随机设备标识用于 mDNS 去重。
 
 ### 边界与未实现

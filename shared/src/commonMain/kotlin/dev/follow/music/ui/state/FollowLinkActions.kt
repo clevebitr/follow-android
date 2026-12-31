@@ -25,7 +25,6 @@ import dev.follow.music.core.LinkStateResponse
 import dev.follow.music.core.LanPushPayload
 import dev.follow.music.core.LanPushPlaylist
 import dev.follow.music.core.LanPushTrack
-import dev.follow.music.core.applyLanPushToLibrary
 import dev.follow.music.core.decodeLanPushPayload
 import dev.follow.music.core.decodeLinkCommand
 import dev.follow.music.core.decodeLinkPairAccept
@@ -50,6 +49,7 @@ import dev.follow.music.core.linkPairProof
 import dev.follow.music.core.linkPlaylistSummaries
 import dev.follow.music.core.linkRandomHex
 import dev.follow.music.core.linkRandomPin
+import dev.follow.music.core.lanPushPayloadOf
 import dev.follow.music.core.lanPushPayloadOfPlaylist
 import dev.follow.music.core.normalizeMatchText
 import dev.follow.music.core.parseLinkAuthHeader
@@ -463,7 +463,7 @@ fun FollowAppState.requestLanLink(deviceId: String) {
 
 private suspend fun FollowAppState.ensureLinkServerPort(): Int {
     lanHost.serverPort?.takeIf { it > 0 }?.let { return it }
-    return runCatching { lanHost.ensureMediaServer() }.getOrElse { error ->
+    return runCatching { lanHost.ensureServer() }.getOrElse { error ->
         AppLog.warn("lan", "启动局域网互联服务失败：${error.message}")
         0
     }
@@ -839,18 +839,7 @@ private fun FollowAppState.applyLinkHandoff(remote: LinkPlayback?) {
             notify("无法接管对方的播放：曲目信息不合法")
             return
         }
-        val result = applyLanPushToLibrary(
-            payload = payload,
-            existingTracks = library.tracks,
-            existingPlaylists = library.playlists,
-            nowMs = nowMs(),
-            idSeed = "handoff-${nowMs()}",
-        )
-        if (result.newTracks.isNotEmpty()) {
-            library = library.copy(tracks = library.tracks + result.newTracks)
-            persistLibrary()
-            refreshStats()
-        }
+        val result = applyLanPushPayload(payload, "handoff-${nowMs()}")
         result.newTracks.firstOrNull() ?: library.tracks.lastOrNull(::matches)
     }
     if (track == null) {
@@ -866,21 +855,7 @@ private fun FollowAppState.applyLinkHandoff(remote: LinkPlayback?) {
 }
 
 private fun FollowAppState.applyRemoteLinkPush(payload: LanPushPayload, senderName: String) {
-    val result = applyLanPushToLibrary(
-        payload = payload,
-        existingTracks = library.tracks,
-        existingPlaylists = library.playlists,
-        nowMs = nowMs(),
-        idSeed = "${nowMs()}-${library.tracks.size}",
-    )
-    if (result.newTracks.isNotEmpty() || result.newPlaylists.isNotEmpty()) {
-        library = library.copy(
-            tracks = library.tracks + result.newTracks,
-            playlists = library.playlists + result.newPlaylists,
-        )
-        persistLibrary()
-        refreshStats()
-    }
+    val result = applyLanPushPayload(payload, "${nowMs()}-${library.tracks.size}")
     val playlist = result.newPlaylists.firstOrNull()
     val summary = when {
         playlist != null -> "歌单《${playlist.name}》"
@@ -943,17 +918,9 @@ fun FollowAppState.linkPushCurrentTrack(deviceId: String) {
         notify("本机没有正在播放的曲目")
         return
     }
-    val payload = LanPushPayload(
+    val payload = lanPushPayloadOf(
+        tracks = listOf(track),
         senderName = lanStatus.deviceName.ifBlank { "Follow 设备" },
-        tracks = listOf(
-            LanPushTrack(
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                pageUrl = track.pageUrl,
-                bvid = track.bvid,
-            ),
-        ),
     )
     sendLinkPush(deviceId, payload, track.title)
 }
@@ -975,29 +942,11 @@ fun FollowAppState.linkPushPlaylist(deviceId: String, playlistId: String) {
 
 /** 从已配对设备拉取歌单到本机曲库，新增不存在的曲目并新建歌单。 */
 fun FollowAppState.linkPullPlaylist(deviceId: String, playlistId: String) {
-    val device = linkDevices.firstOrNull { it.id == deviceId } ?: return
-    val paired = lanLinkSettings.paired.firstOrNull { it.id == deviceId } ?: return
-    if (!device.online || device.address.isBlank() || device.port <= 0) {
-        notify(linkOfflineReason(device))
-        return
-    }
-    val selfId = lanPushDeviceInfo().id
+    val target = onlineLinkTarget(deviceId) ?: return
+    val device = target.device
     val body = encodeLinkPlaylistRequest(LinkPlaylistRequest(playlistId = playlistId))
     scope.launch {
-        val auth = linkAuthHeaderValue(
-            deviceId = selfId,
-            keyHex = paired.key,
-            method = "POST",
-            path = LAN_LINK_PATH_PLAYLIST,
-            timestampMs = currentLinkTimeMs(),
-            body = body,
-        )
-        val (status, text) = linkHttpCall(
-            method = "POST",
-            url = linkUrl(device.address, device.port, LAN_LINK_PATH_PLAYLIST),
-            body = body,
-            authHeader = auth,
-        )
+        val (status, text) = signedLinkCall(target, LAN_LINK_PATH_PLAYLIST, body)
         if (status !in 200..299) {
             notify("从 ${device.name} 拉取歌单失败：${linkFailureReason(status)}")
             return@launch
@@ -1019,21 +968,7 @@ fun FollowAppState.linkPullPlaylist(deviceId: String, playlistId: String) {
                 tracks = summary.tracks,
             ),
         )
-        val result = applyLanPushToLibrary(
-            payload = payload,
-            existingTracks = library.tracks,
-            existingPlaylists = library.playlists,
-            nowMs = nowMs(),
-            idSeed = "link-${nowMs()}-${library.tracks.size}",
-        )
-        if (result.newTracks.isNotEmpty() || result.newPlaylists.isNotEmpty()) {
-            library = library.copy(
-                tracks = library.tracks + result.newTracks,
-                playlists = library.playlists + result.newPlaylists,
-            )
-            persistLibrary()
-            refreshStats()
-        }
+        val result = applyLanPushPayload(payload, "link-${nowMs()}-${library.tracks.size}")
         notify(
             "已从 ${device.name} 拉取歌单《${summary.name}》：新增 ${result.newTracks.size} 首，" +
                 "复用 ${result.reusedExistingCount} 首",
@@ -1075,34 +1010,54 @@ fun FollowAppState.linkResumeAllDevices() {
     linkDevices.filter { it.paired && it.online }.forEach { linkTogglePlaybackTo(it.id, true) }
 }
 
+private data class LinkRequestTarget(
+    val device: LanLinkDeviceView,
+    val key: String,
+)
+
+/** 取已在线且带密钥的已配对设备；地址缺失或离线时直接提示，不发请求。 */
+private fun FollowAppState.onlineLinkTarget(deviceId: String): LinkRequestTarget? {
+    val device = linkDevices.firstOrNull { it.id == deviceId } ?: return null
+    val paired = lanLinkSettings.paired.firstOrNull { it.id == deviceId } ?: return null
+    if (!device.online || device.address.isBlank() || device.port <= 0) {
+        notify(linkOfflineReason(device))
+        return null
+    }
+    return LinkRequestTarget(device = device, key = paired.key)
+}
+
+/** 发送已配对请求：统一生成签名头与目标地址，供指令、推送与歌单拉取共用。 */
+private suspend fun FollowAppState.signedLinkCall(
+    target: LinkRequestTarget,
+    path: String,
+    body: String,
+): Pair<Int, String> {
+    val auth = linkAuthHeaderValue(
+        deviceId = lanPushDeviceInfo().id,
+        keyHex = target.key,
+        method = "POST",
+        path = path,
+        timestampMs = currentLinkTimeMs(),
+        body = body,
+    )
+    return linkHttpCall(
+        method = "POST",
+        url = linkUrl(target.device.address, target.device.port, path),
+        body = body,
+        authHeader = auth,
+    )
+}
+
 private fun FollowAppState.sendLinkCommand(
     deviceId: String,
     command: LinkCommand,
     onSuccess: (() -> Unit)? = null,
 ) {
-    val device = linkDevices.firstOrNull { it.id == deviceId } ?: return
-    val paired = lanLinkSettings.paired.firstOrNull { it.id == deviceId } ?: return
-    if (!device.online || device.address.isBlank() || device.port <= 0) {
-        notify(linkOfflineReason(device))
-        return
-    }
-    val selfId = lanPushDeviceInfo().id
+    val target = onlineLinkTarget(deviceId) ?: return
+    val device = target.device
     val body = encodeLinkCommand(command)
     scope.launch {
-        val auth = linkAuthHeaderValue(
-            deviceId = selfId,
-            keyHex = paired.key,
-            method = "POST",
-            path = LAN_LINK_PATH_COMMAND,
-            timestampMs = currentLinkTimeMs(),
-            body = body,
-        )
-        val (status, _) = linkHttpCall(
-            method = "POST",
-            url = linkUrl(device.address, device.port, LAN_LINK_PATH_COMMAND),
-            body = body,
-            authHeader = auth,
-        )
+        val (status, _) = signedLinkCall(target, LAN_LINK_PATH_COMMAND, body)
         if (status !in 200..299) {
             updateLinkDevice(deviceId) {
                 it.copy(
@@ -1113,7 +1068,7 @@ private fun FollowAppState.sendLinkCommand(
             notify("控制 ${device.name} 失败：${linkFailureReason(status)}")
             return@launch
         }
-        refreshDeviceState(device.id, device.address, device.port, paired.key, selfId)
+        refreshDeviceState(target)
         onSuccess?.invoke()
     }
 }
@@ -1123,29 +1078,11 @@ private fun FollowAppState.sendLinkPush(
     payload: LanPushPayload,
     label: String,
 ) {
-    val device = linkDevices.firstOrNull { it.id == deviceId } ?: return
-    val paired = lanLinkSettings.paired.firstOrNull { it.id == deviceId } ?: return
-    if (!device.online || device.address.isBlank() || device.port <= 0) {
-        notify(linkOfflineReason(device))
-        return
-    }
-    val selfId = lanPushDeviceInfo().id
+    val target = onlineLinkTarget(deviceId) ?: return
+    val device = target.device
     val body = encodeLinkPushEnvelope(LinkPushEnvelope(payload = payload))
     scope.launch {
-        val auth = linkAuthHeaderValue(
-            deviceId = selfId,
-            keyHex = paired.key,
-            method = "POST",
-            path = LAN_LINK_PATH_PUSH,
-            timestampMs = currentLinkTimeMs(),
-            body = body,
-        )
-        val (status, _) = linkHttpCall(
-            method = "POST",
-            url = linkUrl(device.address, device.port, LAN_LINK_PATH_PUSH),
-            body = body,
-            authHeader = auth,
-        )
+        val (status, _) = signedLinkCall(target, LAN_LINK_PATH_PUSH, body)
         if (status !in 200..299) {
             notify("推送到 ${device.name} 失败：${linkFailureReason(status)}")
             return@launch
@@ -1155,16 +1092,15 @@ private fun FollowAppState.sendLinkPush(
     }
 }
 
-private suspend fun FollowAppState.refreshDeviceState(
-    deviceId: String,
-    address: String,
-    port: Int,
-    key: String,
-    selfId: String,
-) {
-    val result = fetchLinkState(address, port, selfId, key)
+private suspend fun FollowAppState.refreshDeviceState(target: LinkRequestTarget) {
+    val result = fetchLinkState(
+        address = target.device.address,
+        port = target.device.port,
+        selfId = lanPushDeviceInfo().id,
+        key = target.key,
+    )
     val remote = result.response ?: return
-    updateLinkDevice(deviceId) { view ->
+    updateLinkDevice(target.device.id) { view ->
         view.copy(
             online = true,
             playback = remote.playback,

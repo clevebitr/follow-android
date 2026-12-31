@@ -39,10 +39,10 @@ const val LAN_PUSH_DEFAULT_PORT = 47831
 private const val PORT_ATTEMPTS = 10
 
 /**
- * 局域网推送与 DLNA 媒体代理的内嵌 HTTP 服务。
+ * 局域网推送、互联与 DLNA 媒体代理共用的内嵌 HTTP 服务。
  *
  * 提供三个入口：`/follow/info` 返回设备信息，`/follow/push` 接收推送载荷，
- * `/dlna/audio/{token}` 向 DLNA 渲染器代理音频流。
+ * `/dlna/audio/{token}` 向 DLNA 渲染器代理音频流；`/follow/link/` 下的端点交由共享层处理器鉴权与处理。
  * 接收开关关闭时 `/follow/push` 返回 403；媒体令牌由投送方临时注册，不在服务内解析曲目。
  */
 // 接收开关控制服务启停，DLNA 按需拉起媒体代理

@@ -67,6 +67,7 @@ import dev.follow.music.ui.state.reopenOnboarding
 import dev.follow.music.ui.state.previewAppearance
 import dev.follow.music.ui.state.commitAppearance
 import dev.follow.music.ui.state.setPanelRhythmEnabled
+import dev.follow.music.ui.state.setBackdropRhythmEnabled
 import dev.follow.music.ui.state.selectColorSource
 import dev.follow.music.ui.state.selectPreset
 import dev.follow.music.ui.state.selectBackdrop
@@ -164,6 +165,7 @@ fun SettingsScreen(
                     onSelectPreset = { state.selectPreset(it) },
                     onSelectBackdrop = { state.selectBackdrop(it) },
                     onSetPanelRhythmEnabled = { state.setPanelRhythmEnabled(it) },
+                    onSetBackdropRhythmEnabled = { state.setBackdropRhythmEnabled(it) },
                     onPreviewAppearance = { state.previewAppearance(it) },
                     onCommitAppearance = { state.commitAppearance() },
                 )
@@ -182,11 +184,7 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsLanPushGroup(state = state)
-            }
-
-            item {
-                SettingsLanLinkGroup(state = state)
+                SettingsLanGroup(state = state)
             }
 
             item {

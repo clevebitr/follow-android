@@ -92,6 +92,15 @@ internal val LanPushJson = Json {
     encodeDefaults = true
 }
 
+/** 把本地曲目转换为推送条目，只携带展示元数据与来源链接。 */
+fun lanPushTrackOf(track: Track): LanPushTrack = LanPushTrack(
+    title = track.title,
+    artist = track.artist,
+    album = track.album,
+    pageUrl = track.pageUrl,
+    bvid = track.bvid,
+)
+
 /** 把选中的本地曲库条目转换为推送载荷。 */
 fun lanPushPayloadOf(
     tracks: List<Track>,
@@ -99,15 +108,7 @@ fun lanPushPayloadOf(
 ): LanPushPayload = LanPushPayload(
     version = LAN_PUSH_PROTOCOL_VERSION,
     senderName = senderName.trim(),
-    tracks = tracks.map { track ->
-        LanPushTrack(
-            title = track.title,
-            artist = track.artist,
-            album = track.album,
-            pageUrl = track.pageUrl,
-            bvid = track.bvid,
-        )
-    },
+    tracks = tracks.map(::lanPushTrackOf),
 )
 
 /** 把一张歌单转换为推送载荷；曲库中不存在的条目跳过。 */
@@ -122,14 +123,7 @@ fun lanPushPayloadOfPlaylist(
         name = playlist.name,
         description = playlist.description,
         tracks = playlist.trackIds.mapNotNull { id ->
-            val track = tracksById[id] ?: return@mapNotNull null
-            LanPushTrack(
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                pageUrl = track.pageUrl,
-                bvid = track.bvid,
-            )
+            tracksById[id]?.let(::lanPushTrackOf)
         },
     ),
 )

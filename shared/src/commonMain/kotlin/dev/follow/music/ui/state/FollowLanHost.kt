@@ -25,8 +25,8 @@ import kotlinx.coroutines.withContext
 /**
  * 局域网服务宿主：管理内嵌 HTTP 服务、mDNS 广告与 DLNA 媒体令牌表。
  *
- * 接收开关开启且应用位于前台时启动 HTTP 服务并注册 mDNS；关闭或退到后台时全部停止。
- * DLNA 投送按需启动媒体代理服务，令牌只在本次前台会话内有效。
+ * 推送接收或互联任一开启且应用位于前台时启动 HTTP 服务并注册 mDNS；关闭或退到后台时全部停止。
+ * DLNA 投送与互联配对按需启动内嵌服务，令牌只在本次前台会话内有效。
  */
 // 服务只在前台运行，退后台时清理媒体令牌
 // agents see: .agents/memories/codes/state-FollowLanActions.md#前台生命周期与开关
@@ -101,14 +101,14 @@ internal class FollowLanHost(private val state: FollowAppState) {
         state.updateLanStatus(running = true, advertising = true, port = port, error = null)
     }
 
-    /** DLNA 投送前保证媒体代理服务已启动；不注册 mDNS，不打开接收入口。 */
-    suspend fun ensureMediaServer(): Int = mutex.withLock {
+    /** DLNA 投送与互联配对前按需启动内嵌服务；不注册 mDNS，不打开接收入口。 */
+    suspend fun ensureServer(): Int = mutex.withLock {
         try {
             val port = startServerLocked()
             state.updateLanStatus(running = true, advertising = advertising, port = port, error = null)
             return port
         } catch (error: Throwable) {
-            AppLog.error("lan", "按需启动局域网媒体服务失败", error)
+            AppLog.error("lan", "按需启动局域网服务失败", error)
             state.updateLanStatus(
                 running = false,
                 advertising = advertising,

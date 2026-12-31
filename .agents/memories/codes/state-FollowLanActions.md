@@ -3,7 +3,8 @@
 - `FollowLanHost.sync` 用互斥锁串行结算期望状态，期望值在拿锁后再从状态中枢读取；
   连续切换前后台或开关时，旧协程不会用过期目标覆盖新状态。
 - 前台且启动数据就绪、接收开关开启时启动内嵌服务并注册 mDNS；开关关闭或退到后台立即停止服务、撤广告并清空 DLNA 媒体令牌表。
-- DLNA 投送前调用 `ensureMediaServer` 按需启动媒体代理（不注册 mDNS），关闭接收开关时也会随之停服。
+- DLNA 投送与互联配对前调用 `ensureServer` 按需启动内嵌服务（不注册 mDNS），关闭接收开关时也会随之停服。
+- 接收确认、互联推送、拉取歌单与接管播放统一调用 `applyLanPushPayload` 合并曲库并持久化，只在有新增曲目或歌单时写入。
 - JmDNS 注销与 Ktor 停服都是阻塞调用，必须在 `Dispatchers.IO` 中执行；设备名与网卡地址的解析也不能放在主线程，
   否则 `onStop` 切换前后台会卡顿，并且与 DLNA 请求的 Main 读取互相等待。
 - Android 前台回调放在 `MainActivity.onStart/onStop`，桌面端在 `DesktopApp` 的 `LaunchedEffect`/`DisposableEffect` 中通知；

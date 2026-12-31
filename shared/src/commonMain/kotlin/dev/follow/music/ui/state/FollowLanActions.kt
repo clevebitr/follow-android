@@ -1,6 +1,7 @@
 package dev.follow.music.ui.state
 
 import dev.follow.music.core.AppLog
+import dev.follow.music.core.LanPushApplyResult
 import dev.follow.music.core.LanPushPayload
 import dev.follow.music.core.PlayableTrack
 import dev.follow.music.core.Track
@@ -46,10 +47,10 @@ fun FollowAppState.setAppForeground(foreground: Boolean) {
 }
 
 /**
- * 按当前前台状态与接收开关同步局域网服务。
+ * 按当前前台状态与推送接收、互联开关同步局域网服务。
  *
- * 接收开启且前台时启动 HTTP 服务并注册 mDNS；开关关闭或退后台时停服并清理媒体令牌。
- * DLNA 投送会通过宿主按需拉起媒体代理服务。
+ * 任一开关开启且前台时启动 HTTP 服务并注册 mDNS；全部关闭或退后台时停服并清理媒体令牌。
+ * DLNA 投送与互联配对会通过宿主按需拉起内嵌服务。
  */
 internal fun FollowAppState.refreshLanRuntime() {
     val granted = localNetworkPermissionGranted()
@@ -311,7 +312,7 @@ fun FollowAppState.pushToDlna(renderer: DlnaRenderer) {
     push = push.copy(sendingKey = key, scanFailure = null)
     scope.launch {
         val outcome = runCatching {
-            val port = lanHost.ensureMediaServer()
+            val port = lanHost.ensureServer()
             val track = trackById(trackId) ?: error("曲目已不在曲库")
             if (track.pendingSource) error("这首曲目没有可播放的音频源")
             if (!track.isLocal) {
@@ -378,16 +379,17 @@ internal fun FollowAppState.receiveLanPush(payload: LanPushPayload, remoteAddres
     return true
 }
 
-/** 接收面板确认：单曲或多选曲目入曲库，歌单新建歌单，已有曲目按来源或标题作者复用。 */
-fun FollowAppState.acceptIncomingLanPush(id: String) {
-    val incoming = incomingPushes.firstOrNull { it.id == id } ?: return
-    val now = nowMs()
+/** 把经过校验的推送载荷写入曲库，并统一持久化与刷新统计；无新增时不写库。 */
+internal fun FollowAppState.applyLanPushPayload(
+    payload: LanPushPayload,
+    idSeed: String,
+): LanPushApplyResult {
     val result = applyLanPushToLibrary(
-        payload = incoming.payload,
+        payload = payload,
         existingTracks = library.tracks,
         existingPlaylists = library.playlists,
-        nowMs = now,
-        idSeed = "$now-${library.tracks.size}",
+        nowMs = nowMs(),
+        idSeed = idSeed,
     )
     if (result.newTracks.isNotEmpty() || result.newPlaylists.isNotEmpty()) {
         library = library.copy(
@@ -397,6 +399,14 @@ fun FollowAppState.acceptIncomingLanPush(id: String) {
         persistLibrary()
         refreshStats()
     }
+    return result
+}
+
+/** 接收面板确认：单曲或多选曲目入曲库，歌单新建歌单，已有曲目按来源或标题作者复用。 */
+fun FollowAppState.acceptIncomingLanPush(id: String) {
+    val incoming = incomingPushes.firstOrNull { it.id == id } ?: return
+    val now = nowMs()
+    val result = applyLanPushPayload(incoming.payload, "$now-${library.tracks.size}")
     incomingPushes = incomingPushes.filterNot { it.id == id }
 
     val playlist = result.newPlaylists.firstOrNull()
